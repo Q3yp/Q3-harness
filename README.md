@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="./assets/q3harness/q3harness-web-icon-192x192.png" width="80" height="80" alt="Q3Harness logo" />
+</p>
+
 <h1 align="center">Q3Harness</h1>
 
 <p align="center">An unofficial fork based on the T3 Code source code, adding a permanent Master assistant, agent workspaces, model presets, and memory consolidation.</p>
