@@ -217,7 +217,9 @@ export const layerFromProjectStore: Layer.Layer<
                   ),
                 );
         const activeWorkspace = input.thread.activeWorkspace ?? null;
+        // Delegated child threads must never inherit the parent's Master Constitution.
         const isMasterAssistant =
+          input.thread.lineage.relationshipToParent !== "subagent" &&
           activeWorkspace === null &&
           masterAssistantService !== undefined &&
           (yield* masterAssistantService.isMasterPath(cwd).pipe(Effect.orElseSucceed(() => false)));

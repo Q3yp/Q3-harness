@@ -100,6 +100,7 @@ export function selectMasterDerivedThreads<
     | "hasPendingUserInput"
     | "pendingSubagentRequest"
     | "launchedByMaster"
+    | "createdBy"
   >,
 >(
   threads: ReadonlyArray<T>,
@@ -124,7 +125,7 @@ export function selectMasterDerivedThreads<
       const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
       if (key === options.masterThreadKey) return false;
       return (
-        thread.launchedByMaster === true ||
+        (thread.launchedByMaster === true && thread.createdBy !== "user") ||
         options.masterProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)
       );
     })

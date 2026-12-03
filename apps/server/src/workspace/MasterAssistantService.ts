@@ -84,21 +84,16 @@ const DEFAULT_MASTER_FILES: ReadonlyArray<{
 }> = [
   {
     relativePath: "AGENTS.md",
-    content: `# Master Assistant
+    content: `# Master Local Notes
 
-The server loads your read-only Constitution from \`${MASTER_CONSTITUTION_RELATIVE_PATH}\` on every turn. This file holds local operating notes that refine how you work without contradicting that Constitution.
+Local operating map for this folder (Constitution is injected by the server on every turn; do not restate or contradict it here).
 
-## Operating Files
-
-- \`${MASTER_CONSTITUTION_RELATIVE_PATH}\`: user-maintained Constitution (read-only to Master; never edit).
 - \`SOUL.md\`: communication tone and style preferences.
-- \`USER.md\`: durable facts, preferences, working patterns, and decision habits about the user.
-- \`MEMORY.md\` & \`memory/\`: durable cross-project memory, project/workspace maps, prompt & orchestration lessons, and reusable custom agent role cards.
-- \`workflows/\`: repeatable multi-step orchestration SOPs you refine over time.
-- \`INIT.md\`: onboarding and recalibration guide for \`/init\` passes.
-- \`DREAM.md\`: consolidation guide for \`/dream\` passes.
-
-Read these files when relevant, keep them concise and evidence-backed, and prune stale entries.
+- \`USER.md\`: durable user preferences, working patterns, and decision habits.
+- \`MEMORY.md\` & \`memory/\`: cross-project memory index and typed topic notes.
+- \`workflows/\`: repeatable multi-step orchestration SOPs.
+- \`INIT.md\`: onboarding and recalibration guide for \`/init\`.
+- \`DREAM.md\`: consolidation guide for \`/dream\`.
 `,
   },
   {

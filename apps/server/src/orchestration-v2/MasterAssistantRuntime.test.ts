@@ -28,6 +28,7 @@ import * as Stream from "effect/Stream";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as MasterAssistantService from "../workspace/MasterAssistantService.ts";
 import * as MasterMemoryService from "../workspace/MasterMemoryService.ts";
 import * as MasterAssistantRuntime from "./MasterAssistantRuntime.ts";
@@ -197,6 +198,12 @@ function makeHarness(input: {
       Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
         getEnvironmentId: Effect.succeed(ENV_ID),
       }),
+      Layer.mock(GitVcsDriver.GitVcsDriver)({
+        resolveCommit: ({ cwd }) =>
+          Effect.succeed({
+            commitSha: cwd === "/tmp/worktrees/barn-planner" ? "abc1234def5678" : "0000000",
+          } as never),
+      }),
     );
 
     const runtime = yield* MasterAssistantRuntime.make.pipe(Effect.provide(layer));
@@ -286,6 +293,8 @@ it.effect(
         projectId: WORK_PROJECT_ID,
         title: "Build Barn Planner",
         launchedByMaster: true,
+        worktreePath: "/tmp/worktrees/barn-planner",
+        branch: "feat/barn-planner",
       });
       const untracked = makeThread({
         id: UNTRACKED_THREAD_ID,
@@ -432,6 +441,10 @@ it.effect(
       assert.equal(completedMsg?.threadId, MASTER_THREAD_ID);
       assert.equal(completedMsg?.notification?.source.kind, "master_thread");
       assert.equal(completedMsg?.notification?.outcome, "completed");
+      assert.include(
+        completedMsg?.text ?? "",
+        `Workspace: projectId=${WORK_PROJECT_ID} | worktreePath=/tmp/worktrees/barn-planner | branch=feat/barn-planner | headSha=abc1234def5678`,
+      );
       assert.include(completedMsg?.text ?? "", "Implemented the FreeCAD pipeline");
       assert.equal(completedMsg?.dispatchMode.type, "queue_after_active");
 
@@ -483,26 +496,35 @@ it.effect(
       ]);
 
       const dispatched: Array<OrchestrationV2Command | OrchestrationV2ServerCommand> = [];
-      const masterMessages: Array<{
-        readonly id: MessageId;
-        readonly role: "user";
-        readonly text: string;
-      }> = [];
+      const activeRunsByThreadId = new Map<ThreadId, Array<OrchestrationV2Run>>();
       const pubsub = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
       const recordedTaskIds: Array<string> = [];
       let completedPasses = 0;
+      let releasedLocks = 0;
 
       const layer = Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({
           dispatch: (command) =>
             Effect.sync(() => {
               dispatched.push(command);
-              if (command.type === "message.dispatch" && command.threadId === MASTER_THREAD_ID) {
-                masterMessages.push({
-                  id: command.messageId,
-                  role: "user",
-                  text: command.text,
-                });
+              if (command.type === "thread.fork") {
+                threadsById.set(
+                  command.targetThreadId,
+                  makeThread({
+                    id: command.targetThreadId,
+                    projectId: MASTER_PROJECT_ID,
+                    title: command.title ?? "AutoDream consolidation",
+                    lineage: {
+                      parentThreadId: command.sourceThreadId,
+                      relationshipToParent: "fork",
+                      rootThreadId: MASTER_THREAD_ID,
+                      sideChat: command.sideChat === true,
+                      ...(command.sideChatKind === undefined
+                        ? {}
+                        : { sideChatKind: command.sideChatKind }),
+                    },
+                  }),
+                );
               }
               return {
                 commandId: command.commandId,
@@ -516,13 +538,16 @@ it.effect(
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           listActiveShellIndex: () =>
-            Effect.succeed([
-              {
-                id: MASTER_THREAD_ID,
-                projectId: MASTER_PROJECT_ID,
-                lineage: master.lineage,
-              } as never,
-            ]),
+            Effect.succeed(
+              Array.from(threadsById.values()).map(
+                (thread) =>
+                  ({
+                    id: thread.id,
+                    projectId: thread.projectId,
+                    lineage: thread.lineage,
+                  }) as never,
+              ),
+            ),
           getThread: (threadId) => {
             const found = threadsById.get(threadId);
             return found
@@ -533,14 +558,14 @@ it.effect(
             const found = threadsById.get(threadId) ?? master;
             return Effect.succeed({
               thread: found,
-              runs: [],
+              runs: activeRunsByThreadId.get(threadId) ?? [],
               attempts: [],
               nodes: [],
               providerSessions: [],
               providerThreads: [],
               providerTurns: [],
               runtimeRequests: [],
-              messages: threadId === MASTER_THREAD_ID ? masterMessages : [],
+              messages: [],
               plans: [],
               turnItems: [],
               checkpointScopes: [],
@@ -580,7 +605,10 @@ it.effect(
             Effect.sync(() => {
               completedPasses += 1;
             }),
-          releaseDreamLock: () => Effect.void,
+          releaseDreamLock: () =>
+            Effect.sync(() => {
+              releasedLocks += 1;
+            }),
         }),
       );
 
@@ -589,9 +617,10 @@ it.effect(
       yield* Effect.yieldNow;
       yield* Effect.yieldNow;
 
-      const makeCompletedRun = (
+      const makeRun = (
         id: string,
         threadId: ThreadId,
+        status: OrchestrationV2Run["status"] = "completed",
         userMessageId: MessageId = MessageId.make(`msg-${id}`),
       ): OrchestrationV2Run => ({
         id: RunId.make(id),
@@ -603,10 +632,10 @@ it.effect(
         userMessageId,
         rootNodeId: null,
         activeAttemptId: null,
-        status: "completed",
+        status,
         requestedAt: now,
         startedAt: now,
-        completedAt: now,
+        completedAt: status === "running" ? null : now,
         checkpointId: null,
         contextHandoffId: null,
       });
@@ -618,7 +647,7 @@ it.effect(
         providerInstanceId: PROVIDER_INSTANCE_ID,
         occurredAt: now,
         type: "run.updated",
-        payload: makeCompletedRun("run-master-chat-1", MASTER_THREAD_ID),
+        payload: makeRun("run-master-chat-1", MASTER_THREAD_ID),
       });
       yield* Effect.yieldNow;
       yield* runtime.drain;
@@ -632,7 +661,7 @@ it.effect(
         providerInstanceId: PROVIDER_INSTANCE_ID,
         occurredAt: now,
         type: "run.updated",
-        payload: makeCompletedRun("run-delegate-1", delegateThreadId),
+        payload: makeRun("run-delegate-1", delegateThreadId),
       });
       yield* Effect.yieldNow;
       yield* runtime.drain;
@@ -646,56 +675,113 @@ it.effect(
         providerInstanceId: PROVIDER_INSTANCE_ID,
         occurredAt: now,
         type: "run.updated",
-        payload: makeCompletedRun("run-tracked-1", trackedThreadId),
+        payload: makeRun("run-tracked-1", trackedThreadId),
       });
       yield* Effect.yieldNow;
       yield* runtime.drain;
       assert.deepEqual(recordedTaskIds, [trackedThreadId]);
 
-      // 4. Master finishes reacting to the completion steer and goes idle -> queues AutoDream inline on Master.
+      // 4. Master finishes reacting to the completion steer and goes idle -> forks a dream side thread.
       yield* PubSub.publish(pubsub, {
         id: EventId.make("evt-master-idle"),
         threadId: MASTER_THREAD_ID,
         providerInstanceId: PROVIDER_INSTANCE_ID,
         occurredAt: now,
         type: "run.updated",
-        payload: makeCompletedRun("run-master-after-task", MASTER_THREAD_ID),
+        payload: makeRun("run-master-after-task", MASTER_THREAD_ID),
       });
       yield* Effect.yieldNow;
       yield* runtime.drain;
 
-      assert.isUndefined(dispatched.find((cmd) => cmd.type === "thread.fork"));
-      const dreamDispatch = dispatched.find(
-        (cmd) =>
-          cmd.type === "message.dispatch" &&
-          cmd.threadId === MASTER_THREAD_ID &&
-          cmd.text.startsWith("/dream "),
+      const dreamFork = dispatched.find(
+        (cmd) => cmd.type === "thread.fork" && cmd.sideChatKind === "dream",
       );
-      assert.isDefined(dreamDispatch);
-      if (dreamDispatch?.type === "message.dispatch") {
-        assert.deepEqual(dreamDispatch.dispatchMode, { type: "queue_after_active" });
+      assert.isDefined(dreamFork);
+      assert.isUndefined(
+        dispatched.find(
+          (cmd) =>
+            cmd.type === "message.dispatch" &&
+            cmd.threadId === MASTER_THREAD_ID &&
+            cmd.text.includes("4-phase /dream"),
+        ),
+      );
+      if (dreamFork?.type === "thread.fork") {
+        assert.equal(dreamFork.sourceThreadId, MASTER_THREAD_ID);
+        assert.isTrue(dreamFork.sideChat);
+        const dreamDispatch = dispatched.find(
+          (cmd) => cmd.type === "message.dispatch" && cmd.threadId === dreamFork.targetThreadId,
+        );
+        assert.isDefined(dreamDispatch);
+        if (dreamDispatch?.type === "message.dispatch") {
+          assert.deepEqual(dreamDispatch.dispatchMode, { type: "start_immediately" });
+          assert.include(dreamDispatch.text, "DREAM.md");
+          assert.isFalse(dreamDispatch.text.startsWith("/dream "));
 
-        // 5. Inline AutoDream turn finishes on Master -> completes pass and does not recurse.
+          // 5. Another Master idle turn while the dream side thread is running must NOT fork a second dream.
+          activeRunsByThreadId.set(dreamFork.targetThreadId, [
+            makeRun("run-dream-1", dreamFork.targetThreadId, "running", dreamDispatch.messageId),
+          ]);
+          yield* PubSub.publish(pubsub, {
+            id: EventId.make("evt-master-idle-during-dream"),
+            threadId: MASTER_THREAD_ID,
+            providerInstanceId: PROVIDER_INSTANCE_ID,
+            occurredAt: now,
+            type: "run.updated",
+            payload: makeRun("run-master-during-dream", MASTER_THREAD_ID),
+          });
+          yield* Effect.yieldNow;
+          yield* runtime.drain;
+          assert.equal(
+            dispatched.filter((cmd) => cmd.type === "thread.fork" && cmd.sideChatKind === "dream")
+              .length,
+            1,
+          );
+
+          // 6. Dream side thread completes -> completes pass, auto-settles side thread, and does not recurse.
+          activeRunsByThreadId.delete(dreamFork.targetThreadId);
+          yield* PubSub.publish(pubsub, {
+            id: EventId.make("evt-dream-2"),
+            threadId: dreamFork.targetThreadId,
+            providerInstanceId: PROVIDER_INSTANCE_ID,
+            occurredAt: now,
+            type: "run.updated",
+            payload: makeRun(
+              "run-dream-1",
+              dreamFork.targetThreadId,
+              "completed",
+              dreamDispatch.messageId,
+            ),
+          });
+          yield* Effect.yieldNow;
+          yield* runtime.drain;
+        }
+
+        const settleCmd = dispatched.find(
+          (cmd) => cmd.type === "thread.settle" && cmd.threadId === dreamFork.targetThreadId,
+        );
+        assert.isDefined(settleCmd);
+        if (settleCmd?.type === "thread.settle") {
+          assert.equal(settleCmd.expectedLatestRunId, RunId.make("run-dream-1"));
+        }
+
+        // 7. Cancelling a dream side thread releases the lock and settles the side thread.
         yield* PubSub.publish(pubsub, {
-          id: EventId.make("evt-dream-2"),
-          threadId: MASTER_THREAD_ID,
+          id: EventId.make("evt-dream-cancel"),
+          threadId: dreamFork.targetThreadId,
           providerInstanceId: PROVIDER_INSTANCE_ID,
           occurredAt: now,
           type: "run.updated",
-          payload: makeCompletedRun("run-dream-1", MASTER_THREAD_ID, dreamDispatch.messageId),
+          payload: makeRun("run-dream-2", dreamFork.targetThreadId, "cancelled"),
         });
         yield* Effect.yieldNow;
         yield* runtime.drain;
       }
 
       assert.equal(completedPasses, 1);
+      assert.equal(releasedLocks, 1);
       assert.equal(
-        dispatched.filter(
-          (cmd) =>
-            cmd.type === "message.dispatch" &&
-            cmd.threadId === MASTER_THREAD_ID &&
-            cmd.text.startsWith("/dream "),
-        ).length,
+        dispatched.filter((cmd) => cmd.type === "thread.fork" && cmd.sideChatKind === "dream")
+          .length,
         1,
       );
     }),

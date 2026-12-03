@@ -19,6 +19,7 @@ import {
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FiberSet from "effect/FiberSet";
 import * as Option from "effect/Option";
@@ -29,10 +30,12 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as MasterAssistantService from "../workspace/MasterAssistantService.ts";
 import * as MasterMemoryService from "../workspace/MasterMemoryService.ts";
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 const MAX_EXCERPT_CHARS = 1_600;
@@ -149,6 +152,10 @@ export const make = Effect.gen(function* () {
   const environment = Option.getOrUndefined(
     yield* Effect.serviceOption(ServerEnvironment.ServerEnvironmentIdentity),
   );
+  const projectStore = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProjectStore.ProjectStoreV2),
+  );
+  const gitDriver = Option.getOrUndefined(yield* Effect.serviceOption(GitVcsDriver.GitVcsDriver));
   const workFibers = yield* FiberSet.make<void>();
 
   const resolveMasterProjectId = Effect.fn("MasterAssistantRuntime.resolveMasterProjectId")(
@@ -451,8 +458,32 @@ export const make = Effect.gen(function* () {
     };
   });
 
+  const hasActiveDreamSideThread = Effect.fn("MasterAssistantRuntime.hasActiveDreamSideThread")(
+    function* (masterProjectId: ProjectId) {
+      const index = yield* projections.listActiveShellIndex().pipe(Effect.orElseSucceed(() => []));
+      const dreamEntries = index.filter(
+        (entry) => entry.projectId === masterProjectId && entry.lineage.sideChatKind === "dream",
+      );
+      for (const entry of dreamEntries) {
+        const records = yield* projections
+          .getThreadRecords(entry.id, ["runs", "runtimeRequests"], { turnItemTypes: [] })
+          .pipe(Effect.option);
+        if (Option.isNone(records)) continue;
+        if (
+          records.value.runs.some((run) =>
+            ["queued", "preparing", "starting", "running", "waiting"].includes(run.status),
+          ) ||
+          records.value.runtimeRequests.some((req) => req.status === "pending")
+        ) {
+          return true;
+        }
+      }
+      return false;
+    },
+  );
+
   const maybeTriggerAutoDream = Effect.fn("MasterAssistantRuntime.maybeTriggerAutoDream")(
-    function* (masterThreadId: ThreadId, triggerRunId: string) {
+    function* (masterProjectId: ProjectId, masterThreadId: ThreadId, triggerRunId: string) {
       if (masterAssistant === undefined || masterMemory === undefined) return;
       const enabled =
         serverSettings === undefined
@@ -472,6 +503,7 @@ export const make = Effect.gen(function* () {
           ["queued", "preparing", "starting", "running", "waiting"].includes(run.status),
         ) || masterRecords.value.runtimeRequests.some((req) => req.status === "pending");
       if (busy) return;
+      if (yield* hasActiveDreamSideThread(masterProjectId)) return;
 
       const masterRoot = yield* masterAssistant.masterRoot.pipe(
         Effect.orElseSucceed(() => null as string | null),
@@ -480,17 +512,17 @@ export const make = Effect.gen(function* () {
       const acquired = yield* masterMemory.tryAcquireDreamLock(masterRoot);
       if (!acquired) return;
 
-      // Queue AutoDream directly onto Master's single thread (like an inline skill) so it never races
-      // with active Master turns or concurrent file writes.
-      const started = yield* orchestrator
+      const dreamThreadId = ThreadId.make(`thread:auto-dream:${triggerRunId}`);
+      const forked = yield* orchestrator
         .dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make(`command:master-auto-dream:prompt:${triggerRunId}`),
-          threadId: masterThreadId,
-          messageId: MessageId.make(`message:master-auto-dream:prompt:${triggerRunId}`),
-          text: `/dream ${DEFAULT_DREAM_PROMPT}`,
-          attachments: [],
-          dispatchMode: { type: "queue_after_active" },
+          type: "thread.fork",
+          commandId: CommandId.make(`command:master-auto-dream:fork:${triggerRunId}`),
+          sourceThreadId: masterThreadId,
+          targetThreadId: dreamThreadId,
+          sourcePoint: { type: "latest_stable" },
+          title: "AutoDream consolidation",
+          sideChat: true,
+          sideChatKind: "dream",
           createdBy: "system",
           creationSource: "server",
         })
@@ -499,13 +531,51 @@ export const make = Effect.gen(function* () {
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>
-              Effect.logWarning("Failed to queue Master AutoDream consolidation pass", {
+              Effect.logWarning("Failed to fork Master AutoDream side thread", {
                 masterThreadId,
+                dreamThreadId,
+                cause: Cause.pretty(cause),
+              }).pipe(Effect.as(false)),
+          ),
+        );
+      if (!forked) {
+        yield* masterMemory.releaseDreamLock(masterRoot);
+        return;
+      }
+
+      const started = yield* orchestrator
+        .dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`command:master-auto-dream:prompt:${triggerRunId}`),
+          threadId: dreamThreadId,
+          messageId: MessageId.make(`message:master-auto-dream:prompt:${triggerRunId}`),
+          text: DEFAULT_DREAM_PROMPT,
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "system",
+          creationSource: "server",
+        })
+        .pipe(
+          Effect.as(true),
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              Effect.logWarning("Failed to start Master AutoDream consolidation pass", {
+                masterThreadId,
+                dreamThreadId,
                 cause: Cause.pretty(cause),
               }).pipe(Effect.as(false)),
           ),
         );
       if (!started) {
+        yield* orchestrator
+          .dispatch({
+            type: "thread.delete",
+            commandId: CommandId.make(`command:master-auto-dream:cleanup:${triggerRunId}`),
+            threadId: dreamThreadId,
+            onlyIfUnused: true,
+          })
+          .pipe(Effect.ignore);
         yield* masterMemory.releaseDreamLock(masterRoot);
       }
     },
@@ -515,7 +585,14 @@ export const make = Effect.gen(function* () {
     event: Extract<OrchestrationV2DomainEvent, { readonly type: "run.updated" }>,
   ) {
     const status = event.payload.status;
-    if (status !== "completed" && status !== "failed") return;
+    if (
+      status !== "completed" &&
+      status !== "failed" &&
+      status !== "cancelled" &&
+      status !== "interrupted"
+    ) {
+      return;
+    }
 
     const masterProjectId = yield* resolveMasterProjectId();
     if (masterProjectId !== null && masterAssistant !== undefined && masterMemory !== undefined) {
@@ -531,6 +608,16 @@ export const make = Effect.gen(function* () {
             } else {
               yield* masterMemory.releaseDreamLock(masterRoot);
             }
+            yield* orchestrator
+              .dispatch({
+                type: "thread.settle",
+                commandId: CommandId.make(
+                  `command:master-dream:settle:${eventThread.value.id}:${event.payload.id}`,
+                ),
+                threadId: eventThread.value.id,
+                expectedLatestRunId: event.payload.id,
+              })
+              .pipe(Effect.ignore);
             return;
           }
           if (isListedThreadLineage(eventThread.value.lineage)) {
@@ -561,13 +648,15 @@ export const make = Effect.gen(function* () {
             }
             // Ordinary Master turns do not count toward AutoDream; they only serve as the idle check point.
             if (status === "completed") {
-              yield* maybeTriggerAutoDream(eventThread.value.id, event.payload.id);
+              yield* maybeTriggerAutoDream(masterProjectId, eventThread.value.id, event.payload.id);
             }
           }
         }
         return;
       }
     }
+
+    if (status !== "completed" && status !== "failed") return;
 
     const projection = yield* loadTrackedThread(event.threadId, {
       runId: event.payload.id,
@@ -623,7 +712,50 @@ export const make = Effect.gen(function* () {
       status === "completed"
         ? `Tracked thread completed: ${link}`
         : `Tracked thread failed: ${link}`;
-    const lines: Array<string> = [header];
+    const activeWorkspace = thread.activeWorkspace ?? null;
+    const projectRoot =
+      activeWorkspace !== null || thread.worktreePath !== null || projectStore === undefined
+        ? null
+        : Option.getOrNull(
+            yield* projectStore.get(thread.projectId).pipe(
+              Effect.map(Option.map((project) => project.workspaceRoot)),
+              Effect.orElseSucceed(() => Option.none<string>()),
+            ),
+          );
+    const effectiveCwd = activeWorkspace?.path ?? thread.worktreePath ?? projectRoot;
+    const effectiveBranch =
+      activeWorkspace !== null
+        ? gitDriver !== undefined && effectiveCwd !== null
+          ? yield* gitDriver.readCurrentBranch(effectiveCwd).pipe(
+              Effect.timeoutOption(Duration.seconds(2)),
+              Effect.map(Option.getOrNull),
+              Effect.orElseSucceed(() => null),
+            )
+          : null
+        : thread.branch;
+    const headSha =
+      gitDriver !== undefined && effectiveCwd !== null
+        ? yield* gitDriver.resolveCommit({ cwd: effectiveCwd, revision: "HEAD" }).pipe(
+            Effect.map((resolved) => resolved.commitSha),
+            Effect.timeoutOption(Duration.seconds(2)),
+            Effect.map(Option.getOrNull),
+            Effect.orElseSucceed(() => null),
+          )
+        : null;
+    const workspaceParts: Array<string> = [`projectId=${thread.projectId}`];
+    if (activeWorkspace !== null) {
+      workspaceParts.push(`activeWorkspace=${activeWorkspace.name} (${activeWorkspace.path})`);
+    }
+    if (thread.worktreePath !== null) {
+      workspaceParts.push(`worktreePath=${thread.worktreePath}`);
+    }
+    if (effectiveBranch !== null) {
+      workspaceParts.push(`branch=${effectiveBranch}`);
+    }
+    if (headSha !== null) {
+      workspaceParts.push(`headSha=${headSha}`);
+    }
+    const lines: Array<string> = [header, `Workspace: ${workspaceParts.join(" | ")}`];
     if (failureMessage) {
       lines.push(`Error: ${truncateText(failureMessage, 400).text}`);
     }
@@ -688,7 +820,12 @@ export const make = Effect.gen(function* () {
   const processEvent = (event: OrchestrationV2DomainEvent) => {
     switch (event.type) {
       case "run.updated":
-        if (event.payload.status !== "completed" && event.payload.status !== "failed") {
+        if (
+          event.payload.status !== "completed" &&
+          event.payload.status !== "failed" &&
+          event.payload.status !== "cancelled" &&
+          event.payload.status !== "interrupted"
+        ) {
           return Effect.void;
         }
         return handleRunTerminal(event).pipe(

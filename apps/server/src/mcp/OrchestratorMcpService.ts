@@ -18,6 +18,7 @@ import {
   type OrchestratorMcpCapabilitiesInput,
   type OrchestratorMcpCapabilitiesResult,
   type OrchestratorMcpModelOption,
+  type OrchestratorMcpModelTarget,
   type OrchestratorMcpCreateThreadsInput,
   type OrchestratorMcpCreateThreadsResult,
   type OrchestratorMcpCreatedThread,
@@ -31,7 +32,6 @@ import {
   type OrchestratorMcpScheduledTask,
   type OrchestratorMcpScheduleTaskInput,
   type OrchestratorMcpScheduleTaskResult,
-  type OrchestratorMcpTarget,
   type OrchestratorMcpTaskCancelInput,
   type OrchestratorMcpTaskCancelResult,
   type OrchestratorMcpUpdateScheduledTaskInput,
@@ -62,6 +62,7 @@ import {
   type ServerProvider,
   type ServerProviderModel,
   ThreadId,
+  TrimmedNonEmptyString,
   isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
   resolveProjectProviderInstanceEnabled,
@@ -77,6 +78,7 @@ import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
+import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -84,8 +86,10 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -1443,6 +1447,87 @@ const make = Effect.gen(function* () {
   const masterAssistant = Option.getOrUndefined(
     yield* Effect.serviceOption(MasterAssistantService.MasterAssistantService),
   );
+  const fileSystem = Option.getOrUndefined(yield* Effect.serviceOption(FileSystem.FileSystem));
+  const pathService = Option.getOrUndefined(yield* Effect.serviceOption(Path.Path));
+
+  const isAbsolutePath = (candidate: string) =>
+    pathService !== undefined
+      ? pathService.isAbsolute(candidate)
+      : /^(?:\/|[a-zA-Z]:[\\/]|\\\\)/.test(candidate);
+
+  const normalizeWorktreeKey = (candidate: string) =>
+    normalizeProjectPathForComparison(
+      pathService !== undefined ? pathService.resolve(candidate) : candidate,
+    );
+
+  const realWorktreePath = (candidate: string) => {
+    const resolved = pathService !== undefined ? pathService.resolve(candidate) : candidate;
+    return fileSystem === undefined
+      ? Effect.succeed(resolved)
+      : fileSystem.realPath(resolved).pipe(Effect.orElseSucceed(() => resolved));
+  };
+
+  /**
+   * Ensures `target.worktreePath` stays within a valid checkout of `targetProject`
+   * (its workspace root, a registered git worktree, or a live thread checkout in that project).
+   */
+  const resolveTargetWorktreePath = Effect.fn("OrchestratorMcpService.resolveTargetWorktreePath")(
+    function* (
+      targetProject: { readonly id: ProjectId; readonly workspaceRoot: string },
+      requestedPath: string,
+    ): Effect.fn.Return<
+      {
+        readonly worktreePath: typeof TrimmedNonEmptyString.Type | null;
+        readonly cwd: string;
+      },
+      OrchestratorMcpFailure
+    > {
+      if (!isAbsolutePath(requestedPath)) {
+        return yield* failure(
+          "invalid_request",
+          "target.worktreePath must be an absolute path belonging to the target project.",
+        );
+      }
+      if (fileSystem !== undefined) {
+        const stat = yield* fileSystem.stat(requestedPath).pipe(Effect.orElseSucceed(() => null));
+        if (stat === null || stat.type !== "Directory") {
+          return yield* failure(
+            "invalid_request",
+            `target.worktreePath does not exist as a directory: ${requestedPath}`,
+          );
+        }
+      }
+      const requestedKey = normalizeWorktreeKey(yield* realWorktreePath(requestedPath));
+      const rootKey = normalizeWorktreeKey(yield* realWorktreePath(targetProject.workspaceRoot));
+      if (requestedKey === rootKey) {
+        return { worktreePath: null, cwd: targetProject.workspaceRoot };
+      }
+      const gitWorktrees = yield* gitDriver
+        .listWorktreePaths(targetProject.workspaceRoot)
+        .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+      for (const candidate of gitWorktrees) {
+        if (normalizeWorktreeKey(yield* realWorktreePath(candidate)) === requestedKey) {
+          return { worktreePath: TrimmedNonEmptyString.make(candidate), cwd: candidate };
+        }
+      }
+      const snapshot = yield* threadManagement
+        .getShellSnapshot({ projectId: targetProject.id })
+        .pipe(Effect.orElseSucceed(() => null));
+      for (const thread of snapshot?.threads ?? []) {
+        if (thread.deletedAt !== null || thread.worktreePath === null) continue;
+        if (normalizeWorktreeKey(yield* realWorktreePath(thread.worktreePath)) === requestedKey) {
+          return {
+            worktreePath: TrimmedNonEmptyString.make(thread.worktreePath),
+            cwd: thread.worktreePath,
+          };
+        }
+      }
+      return yield* failure(
+        "invalid_request",
+        "target.worktreePath must be the target project's root, one of its git worktrees, or an active thread checkout in that project. Pass target.projectId if targeting another project's worktree.",
+      );
+    },
+  );
 
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
@@ -1784,13 +1869,15 @@ const make = Effect.gen(function* () {
 
   const resolveTarget = Effect.fn("OrchestratorMcpService.resolveTarget")(function* (input: {
     readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
-    readonly target: OrchestratorMcpTarget | undefined;
+    readonly projectId?: ProjectId | undefined;
+    readonly target: OrchestratorMcpModelTarget | undefined;
     readonly providers: ReadonlyArray<ServerProvider>;
     /** Receipt replays bypass current settings because they start no work. Dispatch must reuse the checked command ID. */
     readonly skipProjectEnablementFilter?: boolean;
     /** A retry replays its accepted command; refusing it here would lose that replay. */
     readonly skipAgentModeRefusal?: boolean;
   }): Effect.fn.Return<ResolvedTarget, OrchestratorMcpFailure> {
+    const targetProjectId = input.projectId ?? input.parent.thread.projectId;
     const requestedInstanceId = input.target?.providerInstanceId;
     const requestedDriver = input.target?.driverKind;
     const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();
@@ -1822,7 +1909,7 @@ const make = Effect.gen(function* () {
         const enabledForProject =
           input.skipProjectEnablementFilter === true ||
           (yield* threadManagement.isProviderInstanceEnabledForProject({
-            projectId: input.parent.thread.projectId,
+            projectId: targetProjectId,
             instanceId: candidate.instanceId,
           }));
         if (enabledForProject) {
@@ -3011,6 +3098,12 @@ const make = Effect.gen(function* () {
           ? undefined
           : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
       if (input.target !== undefined && environmentId !== undefined) {
+        if (input.target.worktreePath !== undefined) {
+          return yield* failure(
+            "invalid_request",
+            "target.worktreePath is only supported for local tasks.",
+          );
+        }
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
         // The task's child runs as an ordinary thread there; this thread keeps the task.
@@ -3024,15 +3117,16 @@ const make = Effect.gen(function* () {
           : readTask(scope, taskId, false, true);
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
-      if (
-        input.target?.projectId !== undefined &&
-        input.target.projectId !== parent.thread.projectId
-      ) {
-        return yield* failure(
-          "invalid_request",
-          "A local task runs in this thread's project. Omit target.projectId, or pass target.environmentId to run it in that environment's project.",
-        );
-      }
+      const targetProjectId = input.target?.projectId ?? parent.thread.projectId;
+      const crossProject = targetProjectId !== parent.thread.projectId;
+      const explicitWorktreePath = input.target?.worktreePath;
+      const needsTargetProject =
+        crossProject || explicitWorktreePath !== undefined || input.isolation === "worktree";
+      const targetProject = needsTargetProject ? yield* requireProject(targetProjectId) : undefined;
+      const resolvedWorktree =
+        explicitWorktreePath !== undefined && targetProject !== undefined
+          ? yield* resolveTargetWorktreePath(targetProject, explicitWorktreePath)
+          : undefined;
       const parentRun =
         ThreadManagementService.latestActiveRun(parent) ??
         (yield* backgroundSubagentRun(scope, parent.thread.id));
@@ -3054,11 +3148,18 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
+      const targetCwd =
+        resolvedWorktree !== undefined
+          ? resolvedWorktree.cwd
+          : crossProject && targetProject !== undefined
+            ? targetProject.workspaceRoot
+            : yield* parentWorkspaceCwd(parent);
       const target = yield* resolveTargetRechecking({
         parent,
+        projectId: targetProjectId,
         target: input.target,
         providers,
-        cwd: yield* parentWorkspaceCwd(parent),
+        cwd: targetCwd,
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
@@ -3071,16 +3172,22 @@ const make = Effect.gen(function* () {
         parent.thread.interactionMode,
         input.interactionMode,
       );
+      const effectiveBaseWorktreePath =
+        resolvedWorktree !== undefined
+          ? resolvedWorktree.worktreePath
+          : crossProject
+            ? null
+            : parent.thread.worktreePath;
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
       if (
         input.isolation === "worktree" &&
         !isRetryOfAcceptedDelegation &&
-        (yield* threadLaunch.isNonGitProject(parent.thread.projectId))
+        (yield* threadLaunch.isNonGitProject(targetProjectId))
       ) {
         const repositories = yield* threadLaunch
           .childWorktreeRepositories({
-            projectId: parent.thread.projectId,
-            parentWorktreePath: parent.thread.worktreePath,
+            projectId: targetProjectId,
+            parentWorktreePath: effectiveBaseWorktreePath,
           })
           .pipe(
             Effect.mapError((error) =>
@@ -3090,18 +3197,21 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
+        const baseBranch =
+          crossProject || resolvedWorktree !== undefined ? null : parent.thread.branch;
         // A plain project folder has no commit of its own: each repository starts from the
         // parent's branch where it has it, and `HEAD` leaves it on its default branch.
         workspaceStrategy = {
           type: "worktree",
-          baseRef: parent.thread.branch ?? "HEAD",
+          baseRef: baseBranch ?? "HEAD",
           ...(repositories === undefined ? {} : { repositories }),
         };
       } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
-        const project = yield* requireProject(parent.thread.projectId);
+        const project = targetProject ?? (yield* requireProject(targetProjectId));
+        const baseCwd = effectiveBaseWorktreePath ?? project.workspaceRoot;
         const base = yield* gitDriver
           .resolveCommit({
-            cwd: parent.thread.worktreePath ?? project.workspaceRoot,
+            cwd: baseCwd,
             revision: "HEAD",
           })
           .pipe(
@@ -3112,7 +3222,7 @@ const make = Effect.gen(function* () {
         // Launch preparation creates the worktree from the project root, so a
         // parent checkout in another repository (such as a Git folder inside
         // Scratch) would hand it a commit it cannot find.
-        if (parent.thread.worktreePath !== null) {
+        if (effectiveBaseWorktreePath !== null) {
           yield* gitDriver
             .resolveCommit({ cwd: project.workspaceRoot, revision: base.commitSha })
             .pipe(
@@ -3125,8 +3235,11 @@ const make = Effect.gen(function* () {
             );
         }
         // Other repositories in the project can only match a branch name, so name the
-        // parent's branch when it still points at the parent's commit.
-        const branch = parent.thread.branch;
+        // checkout's branch when it still points at the base commit.
+        const branch =
+          crossProject || resolvedWorktree !== undefined
+            ? yield* gitDriver.readCurrentBranch(baseCwd).pipe(Effect.orElseSucceed(() => null))
+            : parent.thread.branch;
         const branchAtBase =
           branch !== null &&
           (yield* gitDriver
@@ -3141,6 +3254,19 @@ const make = Effect.gen(function* () {
           startFromOrigin: false,
         };
       }
+      const explicitSharedTarget =
+        workspaceStrategy === undefined && (crossProject || resolvedWorktree !== undefined);
+      const explicitSharedBranch =
+        explicitSharedTarget && targetCwd !== undefined
+          ? yield* gitDriver.readCurrentBranch(targetCwd).pipe(
+              Effect.map((branch) =>
+                branch !== null && branch.trim().length > 0
+                  ? TrimmedNonEmptyString.make(branch.trim())
+                  : null,
+              ),
+              Effect.orElseSucceed(() => null),
+            )
+          : null;
       const parentNodeId = parentRun.rootNodeId;
       // The command commits the child's preparing run, which only this call
       // prepares, so a caller that goes away must not stop it in between.
@@ -3163,6 +3289,13 @@ const make = Effect.gen(function* () {
               modelSelection: target.modelSelection,
               runtimeMode,
               interactionMode,
+              ...(crossProject ? { projectId: targetProjectId } : {}),
+              ...(explicitSharedTarget
+                ? {
+                    worktreePath: resolvedWorktree?.worktreePath ?? null,
+                    branch: explicitSharedBranch,
+                  }
+                : {}),
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
               // Async delegations wake the parent on every child terminal; wait
               // delegations deliver through the blocking tool call until `awaitTask`
@@ -3468,6 +3601,23 @@ const make = Effect.gen(function* () {
           input.threads,
           (request, index) =>
             Effect.gen(function* () {
+              const rawTarget = request.target as
+                | (OrchestratorMcpModelTarget & {
+                    readonly environmentId?: unknown;
+                    readonly projectId?: unknown;
+                    readonly worktreePath?: unknown;
+                  })
+                | undefined;
+              if (
+                rawTarget?.environmentId !== undefined ||
+                rawTarget?.projectId !== undefined ||
+                rawTarget?.worktreePath !== undefined
+              ) {
+                return yield* failure(
+                  "invalid_request",
+                  "create_threads always inherits this thread's environment, project, and checkout; omit environmentId, projectId, and worktreePath (or use t3_thread_launch).",
+                );
+              }
               const commandId = stableCommandId({
                 scope,
                 requestKey: key,

@@ -392,6 +392,39 @@ describe("v2 thread shell lists", () => {
     registry.dispose();
   });
 
+  it("hides settled dream side chats from sideChatsAtom while keeping active ones visible", () => {
+    const { registry, threads, snapshotAtom } = makeHarness();
+    const root = { ...v2ThreadShell, id: ThreadId.make("master-root") };
+    const activeDream = {
+      ...v2ThreadShell,
+      id: ThreadId.make("dream-active"),
+      lineage: {
+        parentThreadId: root.id,
+        relationshipToParent: "fork" as const,
+        rootThreadId: root.id,
+        sideChat: true,
+        sideChatKind: "dream" as const,
+      },
+      settledOverride: null,
+      settledAt: null,
+    };
+    const settledDream = {
+      ...activeDream,
+      id: ThreadId.make("dream-settled"),
+      settledOverride: "settled" as const,
+      settledAt: DateTime.makeUnsafe("2026-04-05T00:05:00.000Z"),
+    };
+    const sideChats = threads.sideChatsAtom({ environmentId, threadId: root.id });
+    const dispose = registry.mount(sideChats);
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [root, activeDream, settledDream],
+    });
+    expect(registry.get(sideChats).map((thread) => thread.id)).toEqual([activeDream.id]);
+    dispose();
+    registry.dispose();
+  });
+
   it("brings a parent back from Working while a nested subagent waits for approval", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
     const child = {

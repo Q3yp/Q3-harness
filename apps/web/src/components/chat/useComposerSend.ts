@@ -3,7 +3,11 @@ import { msg } from "gt-react";
 import { resolveComposerPromptModelPresets } from "@t3tools/client-runtime/composer-model-presets";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
-import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
+import {
+  isClearComposerCommand,
+  parseMasterDreamCommand,
+  parseSideChatCommand,
+} from "@t3tools/shared/composerTrigger";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
 import {
@@ -127,7 +131,7 @@ import {
   validateSubagentPresetSend,
 } from "./composerPresetSend";
 import { useMultipleModelSend } from "./useMultipleModelSend";
-import type { SideChatMessage } from "./useSideChat";
+import type { SideChatMessage, SideChatStartOptions } from "./useSideChat";
 import { type ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import {
   getUploadedAttachments,
@@ -306,7 +310,9 @@ interface ComposerSendInput {
   readonly anchorNewTurn: TimelineFollow["anchorNewTurn"];
   readonly acknowledgeActiveThreadWoke: () => void;
   /** Resolves true once the side chat started and got the message. */
-  readonly onSideChat?: ((message: SideChatMessage | undefined) => Promise<boolean>) | undefined;
+  readonly onSideChat?:
+    | ((message: SideChatMessage | undefined, options?: SideChatStartOptions) => Promise<boolean>)
+    | undefined;
   /** Refuses `/side` with this reason and keeps the draft. */
   readonly sideChatDisabledReason: string | null;
   readonly handleNewThreadInActiveProject: () => void;
@@ -498,10 +504,15 @@ export function useComposerSend(input: ComposerSendInput) {
       ? detachedOverride.sendContext
       : composerRef.current?.getSendContext();
     const isCurrentRouteThread = () => currentRouteThreadKeyRef.current === routeThreadKey;
-    // `/side` and `/btw` beat an open question and a plan follow-up, which would send the text to main.
+    // `/side`, `/btw`, and Master `/dream` beat an open question and a plan follow-up, which would send the text to main.
+    const parsedMasterDreamCommand =
+      activeProject?.isMaster === true ? parseMasterDreamCommand(promptAtSend) : null;
     const sideChatCommand =
       sendCtx && !directAnnotation && !queuedRunEdit.isEditing
-        ? parseSideChatCommand(promptAtSend)
+        ? (parseSideChatCommand(promptAtSend) ??
+          (parsedMasterDreamCommand === null
+            ? null
+            : { kind: "dream" as const, prompt: parsedMasterDreamCommand.prompt }))
         : null;
     const answeringQuestion =
       Boolean(activePendingUserInput) && sendCtx?.answeringPendingUserInput !== false;
@@ -717,7 +728,8 @@ export function useComposerSend(input: ComposerSendInput) {
         }
       }
       const started = await settlePromise(async () => {
-        if (!hasSendableContent) return onSideChat(undefined);
+        const sideChatOptions: SideChatStartOptions = { kind: sideChatCommand.kind };
+        if (!hasSendableContent) return onSideChat(undefined, sideChatOptions);
         const attachments = await prepareTurnAttachments({
           environmentId,
           attachments: snapshot.attachments,
@@ -727,20 +739,26 @@ export function useComposerSend(input: ComposerSendInput) {
         // `onSideChat` forks the thread on screen, which may have changed during the upload.
         if (currentRouteThreadKeyRef.current !== routeThreadKey) return false;
         const attachmentIds = boundAttachmentIds(attachments, snapshot.attachments);
-        return onSideChat({
-          attachments,
-          ...withMessageContext({
-            text: snapshot.messageText || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
-            context: buildMessageContext({
-              ...snapshot,
-              attachments: snapshot.attachments.map((attachment, index) => ({
-                attachment,
-                attachmentId: attachmentIds[index]!,
-              })),
+        return onSideChat(
+          {
+            attachments,
+            ...withMessageContext({
+              text: snapshot.messageText || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+              context: buildMessageContext({
+                ...snapshot,
+                attachments: snapshot.attachments.map((attachment, index) => ({
+                  attachment,
+                  attachmentId: attachmentIds[index]!,
+                })),
+              }),
             }),
-          }),
-          titleSeed: deriveComposerSendTitle(snapshot),
-        });
+            titleSeed:
+              sideChatCommand.kind === "dream"
+                ? "Dream consolidation"
+                : deriveComposerSendTitle(snapshot),
+          },
+          sideChatOptions,
+        );
       }).finally(() => {
         sendInFlightRef.current = false;
       });
@@ -865,8 +883,11 @@ export function useComposerSend(input: ComposerSendInput) {
       appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.settings.modelPresets ??
       [];
     if (queuedRunEdit.isEditing) {
-      // A queued message stays in its thread, so saving `/side`, `/btw`, or `^preset` would send it to main.
-      if (!directAnnotation && parseSideChatCommand(promptAtSend) !== null) {
+      // A queued message stays in its thread, so saving `/side`, `/btw`, Master `/dream`, or `^preset` would send it to main.
+      if (
+        !directAnnotation &&
+        (parseSideChatCommand(promptAtSend) !== null || parsedMasterDreamCommand !== null)
+      ) {
         toastManager.add(
           stackedThreadToast({
             type: "warning",

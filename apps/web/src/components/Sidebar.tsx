@@ -1205,10 +1205,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ? asLaunchingThread(thread)
             : thread,
         );
-  const nonMasterListedThreads =
-    masterThreadKey === null
-      ? listedThreads
-      : listedThreads.filter((thread) => threadShellKey(thread) !== masterThreadKey);
+  const nonMasterListedThreads = listedThreads.filter(
+    (thread) =>
+      threadShellKey(thread) !== masterThreadKey &&
+      !(thread.launchedByMaster === true && thread.createdBy !== "user") &&
+      !masterProjectKeys.has(`${thread.environmentId}:${thread.projectId}`),
+  );
   const routeRowThreadKey =
     routeThreadRef === null
       ? null

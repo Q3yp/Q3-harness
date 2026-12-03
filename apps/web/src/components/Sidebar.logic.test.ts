@@ -1951,4 +1951,34 @@ describe("filterSidebarV2VisibleThreads", () => {
       filterSidebarV2VisibleThreads([left, archived], null, new Set()).map((entry) => entry.id),
     ).toEqual(["thread-left"]);
   });
+
+  it("hides Master-owned threads from regular sidebar lists while keeping user threads and user forks", () => {
+    const here = EnvironmentId.make("environment-here");
+    const make = (
+      id: string,
+      options?: { readonly launchedByMaster?: true; readonly createdBy?: "user" | "agent" },
+    ) => ({
+      environmentId: here,
+      id: ThreadId.make(id),
+      projectId: "project-1",
+      archivedAt: null,
+      ...(options?.launchedByMaster ? { launchedByMaster: options.launchedByMaster } : {}),
+      ...(options?.createdBy ? { createdBy: options.createdBy } : {}),
+      lineage: {
+        rootThreadId: ThreadId.make(id),
+        parentThreadId: null,
+        relationshipToParent: null,
+      },
+    });
+    const visible = filterSidebarV2VisibleThreads(
+      [
+        make("user-thread", { createdBy: "user" }),
+        make("master-launched", { launchedByMaster: true, createdBy: "agent" }),
+        make("legacy-user-fork", { launchedByMaster: true, createdBy: "user" }),
+      ],
+      null,
+      new Set(),
+    );
+    expect(visible.map((entry) => entry.id)).toEqual(["user-thread", "legacy-user-fork"]);
+  });
 });

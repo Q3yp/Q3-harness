@@ -955,6 +955,11 @@ it.effect("search names the calling thread, so an agent can tell its own match a
       currentThreadId: threadId,
       matches: [{ threadId }, { threadId: "earlier-thread" }],
     });
+    const fromThreadText = fromThread.content
+      .map((part) => (part.type === "text" ? part.text : ""))
+      .join("\n");
+    expect(fromThreadText).toContain(`currentThreadId=${threadId}`);
+    expect(fromThreadText).toContain("earlier-thread");
 
     const fromClient = yield* search(clientScope("auto"));
     expect(fromClient.structuredContent).toMatchObject({ currentThreadId: null });

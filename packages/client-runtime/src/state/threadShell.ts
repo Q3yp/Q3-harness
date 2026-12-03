@@ -438,6 +438,13 @@ export function createEnvironmentThreadShellAtoms(input: {
       for (const thread of get(environmentThreadsAtom(environmentId))) {
         const parentId = thread.lineage.parentThreadId;
         if (thread.lineage.sideChat !== true || parentId === null) continue;
+        if (
+          thread.lineage.sideChatKind === "dream" &&
+          (thread.settledOverride === "settled" ||
+            (thread.settledOverride === null && thread.settledAt !== null))
+        ) {
+          continue;
+        }
         byParent ??= new Map();
         const siblings = byParent.get(parentId);
         if (siblings) siblings.push(thread);

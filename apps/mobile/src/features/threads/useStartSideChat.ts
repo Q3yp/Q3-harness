@@ -16,6 +16,7 @@ import {
   MessageId,
   ThreadId,
   type ModelSelection,
+  type OrchestrationV2SideChatKind,
   type RuntimeMode,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -70,34 +71,42 @@ export function useStartSideChat() {
   const start = async (
     source: ScopedThreadRef,
     message: SideChatMessage,
-    settings: { readonly runtimeMode: RuntimeMode; readonly modelSelection: ModelSelection },
+    settings: {
+      readonly runtimeMode: RuntimeMode;
+      readonly modelSelection: ModelSelection;
+      readonly sideChatKind?: OrchestrationV2SideChatKind;
+    },
     reuseUnconfirmed = true,
   ): Promise<boolean> => {
     const readShell = (threadId: ThreadId) =>
       appAtomRegistry.get(
         environmentThreadShells.threadShellAtom(scopeThreadRef(source.environmentId, threadId)),
       );
-    const reused = reuseUnconfirmed ? unconfirmedForks.readReusable(source, readShell) : null;
+    const isDream = settings.sideChatKind === "dream";
+    const reused =
+      reuseUnconfirmed && !isDream ? unconfirmedForks.readReusable(source, readShell) : null;
     const { targetThreadId, commandId } = reused ?? {
       targetThreadId: ThreadId.make(uuidv4()),
       commandId: CommandId.make(uuidv4()),
     };
     // Stored before sending so an app restart while the fork is in flight still resends it.
-    unconfirmedForks.write(source, { targetThreadId, commandId });
+    if (!isDream) unconfirmedForks.write(source, { targetThreadId, commandId });
     const fork = await forkSideChat({
       environmentId: source.environmentId,
       input: {
         commandId,
         sourceThreadId: source.threadId,
         targetThreadId,
-        title: m(msg("Side chat")),
+        // oxlint-disable-next-line t3code/no-untranslated-copy -- stored on the server as the thread title, shared by every viewer
+        title: isDream ? "Dream consolidation" : m(msg("Side chat")),
+        ...(settings.sideChatKind === undefined ? {} : { sideChatKind: settings.sideChatKind }),
         creationSource: "mobile",
       },
     });
     const outcomeUnknown =
       fork._tag === "Failure" &&
       (isAtomCommandOutcomeUnknown(fork) || isAtomCommandInterrupted(fork));
-    if (!outcomeUnknown) unconfirmedForks.write(source, null);
+    if (!isDream && !outcomeUnknown) unconfirmedForks.write(source, null);
     if (fork._tag === "Failure") {
       alertFailure(fork, gt`Could not start a side chat.`);
       return false;
@@ -168,6 +177,10 @@ export function useStartSideChat() {
   return (
     source: ScopedThreadRef,
     message: SideChatMessage,
-    settings: { readonly runtimeMode: RuntimeMode; readonly modelSelection: ModelSelection },
+    settings: {
+      readonly runtimeMode: RuntimeMode;
+      readonly modelSelection: ModelSelection;
+      readonly sideChatKind?: OrchestrationV2SideChatKind;
+    },
   ) => start(source, message, settings);
 }

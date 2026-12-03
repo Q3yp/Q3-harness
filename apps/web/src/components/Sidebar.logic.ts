@@ -642,6 +642,8 @@ export function filterSidebarV2VisibleThreads<
     projectId: string;
     activeWorkspace?: { readonly path: string } | null | undefined;
     handoff?: SidebarThreadSummary["handoff"];
+    launchedByMaster?: true | undefined;
+    createdBy?: SidebarThreadSummary["createdBy"];
   },
 >(
   threads: readonly T[],
@@ -652,6 +654,7 @@ export function filterSidebarV2VisibleThreads<
   const listed = threads.filter(
     (thread) =>
       thread.archivedAt === null &&
+      !(thread.launchedByMaster === true && thread.createdBy !== "user") &&
       !isShownUnderParent(
         { environmentId: thread.environmentId, threadId: thread.id },
         thread.lineage,

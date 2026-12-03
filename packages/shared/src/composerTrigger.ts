@@ -244,7 +244,7 @@ export function parseSideChatCommand(
   };
 }
 
-/** `/dream [focus]` as the whole message (Master-only inline consolidation pass). */
+/** `/dream [focus]` as the whole message (Master-only side consolidation pass). */
 export function parseMasterDreamCommand(
   text: string,
 ): { readonly focus: string; readonly prompt: string } | null {

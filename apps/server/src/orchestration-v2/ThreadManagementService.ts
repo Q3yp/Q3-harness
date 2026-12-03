@@ -808,15 +808,21 @@ const make = Effect.gen(function* () {
           ),
         );
       case "delegated_task.request":
-        return orchestrator.getThreadRecords(command.parentThreadId, []).pipe(
-          Effect.flatMap((parent) =>
-            assertProviderInstanceEnabled({
-              projectId: parent.thread.projectId,
+        return command.projectId !== undefined
+          ? assertProviderInstanceEnabled({
+              projectId: command.projectId,
               commandId: command.commandId,
               instanceId: command.modelSelection.instanceId,
-            }),
-          ),
-        );
+            })
+          : orchestrator.getThreadRecords(command.parentThreadId, []).pipe(
+              Effect.flatMap((parent) =>
+                assertProviderInstanceEnabled({
+                  projectId: parent.thread.projectId,
+                  commandId: command.commandId,
+                  instanceId: command.modelSelection.instanceId,
+                }),
+              ),
+            );
       case "prepared-run.release":
       case "prepared-run.retry":
         return orchestrator

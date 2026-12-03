@@ -197,6 +197,7 @@ export interface EnvironmentThreadShell {
   readonly branch: string | null;
   readonly worktreePath: string | null;
   readonly activeWorkspace: import("@t3tools/contracts").ThreadActiveWorkspace | null;
+  readonly createdBy?: OrchestrationV2ThreadShell["createdBy"] | undefined;
   readonly launchedByMaster?: true;
   readonly lineage: OrchestrationV2ThreadShell["lineage"];
   readonly forkedFrom: OrchestrationV2ThreadShell["forkedFrom"];
@@ -359,7 +360,10 @@ export function presentThreadShell(
     branch: thread.branch,
     worktreePath: thread.worktreePath,
     activeWorkspace: thread.activeWorkspace ?? null,
-    ...(thread.launchedByMaster === true ? { launchedByMaster: true as const } : {}),
+    createdBy: thread.createdBy,
+    ...(thread.launchedByMaster === true && thread.createdBy !== "user"
+      ? { launchedByMaster: true as const }
+      : {}),
     pullRequests,
     linkedPullRequest: thread.linkedPullRequest ?? null,
     branchPullRequest:

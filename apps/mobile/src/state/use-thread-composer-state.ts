@@ -106,7 +106,11 @@ import {
   useComposerDraft,
   useComposerDraftSettings,
 } from "./use-composer-drafts";
-import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
+import {
+  isClearComposerCommand,
+  parseMasterDreamCommand,
+  parseSideChatCommand,
+} from "@t3tools/shared/composerTrigger";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   compactionBlocksSteering,
@@ -243,8 +247,10 @@ export function useThreadComposerState(input: {
     selectedThread: selectedThreadShell,
     selectedThreadCreation,
     selectedThreadDetailRef,
+    selectedThreadProject,
     selectedEnvironmentRuntime,
   } = useThreadSelection();
+  const isMasterThread = selectedThreadProject?.isMaster === true;
   const resolve = useMessages();
   const locale = useLocale();
   const selectedThreadProjection = useSelectedThreadProjection();
@@ -532,8 +538,8 @@ export function useThreadComposerState(input: {
       );
       return;
     }
-    // A queued message stays in its thread, so saving `/side` or `/btw` would send it to main.
-    if (parseSideChatCommand(text)) {
+    // A queued message stays in its thread, so saving `/side`, `/btw`, or Master `/dream` would send it to main.
+    if (parseSideChatCommand(text) || (isMasterThread && parseMasterDreamCommand(text))) {
       Dialog.alert(
         m(msg("Queued message not updated")),
         m(
@@ -697,8 +703,16 @@ export function useThreadComposerState(input: {
       return null;
     }
 
-    // A redirect's text answers its approval, so `/side` or `/btw` there is that text, not the command.
-    const sideChatCommand = beforeDispatch === undefined ? parseSideChatCommand(text) : null;
+    // A redirect's text answers its approval, so `/side`, `/btw`, or `/dream` there is that text, not the command.
+    const parsedMasterDreamCommand =
+      beforeDispatch === undefined && isMasterThread ? parseMasterDreamCommand(text) : null;
+    const sideChatCommand =
+      beforeDispatch === undefined
+        ? (parseSideChatCommand(text) ??
+          (parsedMasterDreamCommand === null
+            ? null
+            : { kind: "dream" as const, prompt: parsedMasterDreamCommand.prompt }))
+        : null;
     if (sideChatCommand) {
       if (sideChatUnavailableReason !== null) {
         Dialog.alert(m(msg("Side chat not started")), sideChatUnavailableReason);
@@ -743,11 +757,15 @@ export function useThreadComposerState(input: {
                 uploadedComposerContext(draft.context, attachments, prepared.attachments),
               ),
               attachments: prepared.attachments,
-              titleSeed: deriveThreadTitleSeed({ text: sideChatCommand.prompt, attachments }, m),
+              titleSeed:
+                sideChatCommand.kind === "dream"
+                  ? "Dream consolidation"
+                  : deriveThreadTitleSeed({ text: sideChatCommand.prompt, attachments }, m),
             },
             {
               runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
               modelSelection,
+              ...(sideChatCommand.kind === "dream" ? { sideChatKind: "dream" as const } : {}),
             },
           );
         });

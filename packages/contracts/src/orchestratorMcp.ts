@@ -97,7 +97,7 @@ export const OrchestratorMcpTargetOptions = Schema.Union([
 ]);
 export type OrchestratorMcpTargetOptions = typeof OrchestratorMcpTargetOptions.Type;
 
-export const OrchestratorMcpTarget = Schema.Struct({
+export const OrchestratorMcpModelTarget = Schema.Struct({
   providerInstanceId: Schema.optional(
     ProviderInstanceId.annotate({
       description: "Provider instance id from `orchestrator_capabilities`.",
@@ -115,6 +115,11 @@ export const OrchestratorMcpTarget = Schema.Struct({
         "Ids vary by provider; see `orchestrator_capabilities`. Given values override inherited. [] or {} clears.",
     }),
   ),
+});
+export type OrchestratorMcpModelTarget = typeof OrchestratorMcpModelTarget.Type;
+
+export const OrchestratorMcpTarget = Schema.Struct({
+  ...OrchestratorMcpModelTarget.fields,
   environmentId: Schema.optional(
     EnvironmentId.annotate({
       description:
@@ -124,7 +129,13 @@ export const OrchestratorMcpTarget = Schema.Struct({
   projectId: Schema.optional(
     ProjectId.annotate({
       description:
-        "With `environmentId`: its project to run in. Default: the one with this project's repository.",
+        "Project id to run in (local or on `environmentId`). Defaults to this thread's project, or the matching repository on `environmentId`.",
+    }),
+  ),
+  worktreePath: Schema.optional(
+    TrimmedNonEmptyString.annotate({
+      description:
+        "Existing checkout or git worktree path inside the target project (local only, e.g. to inspect or review another thread's worktree).",
     }),
   ),
 });
@@ -280,7 +291,7 @@ export type OrchestratorMcpTaskCancelResult = typeof OrchestratorMcpTaskCancelRe
 export const OrchestratorMcpCreateThreadRequest = Schema.Struct({
   prompt: Schema.optional(OrchestratorMcpPrompt),
   title: Schema.optional(OrchestratorMcpTitle),
-  target: Schema.optional(OrchestratorMcpTarget),
+  target: Schema.optional(OrchestratorMcpModelTarget),
   runtimeMode: Schema.optional(OrchestratorMcpRuntimeMode),
   interactionMode: Schema.optional(OrchestratorMcpInteractionMode),
 });

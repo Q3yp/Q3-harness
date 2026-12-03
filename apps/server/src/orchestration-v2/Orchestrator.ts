@@ -6647,8 +6647,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         commandType: command.type,
         cause:
-          "The permanent Master assistant thread cannot be forked into a second visible thread. Use a side chat (/btw), run /dream inline, or launch a task thread in a target project instead.",
+          "The permanent Master assistant thread cannot be forked into a second visible thread. Use a side chat (/btw or /dream) or launch a task thread in a target project instead.",
       });
+    }
+    if (command.sideChatKind === "dream") {
+      const activeIndex = yield* projectionStore
+        .listActiveShellIndex()
+        .pipe(Effect.orElseSucceed(() => []));
+      for (const entry of activeIndex) {
+        if (
+          entry.id === command.targetThreadId ||
+          entry.lineage.sideChatKind !== "dream" ||
+          entry.lineage.rootThreadId !== sourceProjection.thread.lineage.rootThreadId
+        ) {
+          continue;
+        }
+        const existingShell = yield* projectionStore
+          .getThreadShell(entry.id)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (
+          existingShell !== null &&
+          (existingShell.activeRunId !== null || existingShell.pendingRuntimeRequest !== null)
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "A /dream memory consolidation pass is already running.",
+          });
+        }
+      }
     }
     // The fork would copy no worktree path and run in the project checkout.
     if (
@@ -10769,6 +10796,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.title === undefined ? {} : { title: command.title }),
         ordinal: (yield* subagentCount(command.parentThreadId)) + 1,
       });
+      const crossProject =
+        command.projectId !== undefined && command.projectId !== parentProjection.thread.projectId;
       const childThread: OrchestrationV2AppThread = {
         ...makeSubagentChildThread({
           parentThread: parentProjection.thread,
@@ -10784,9 +10813,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
         runtimeMode: command.runtimeMode,
         interactionMode: command.interactionMode,
-        ...(command.workspaceStrategy === undefined
-          ? {}
-          : { branch: null, worktreePath: null, activeWorkspace: null }),
+        ...(command.projectId === undefined ? {} : { projectId: command.projectId }),
+        ...(command.workspaceStrategy !== undefined
+          ? { branch: null, worktreePath: null, activeWorkspace: null }
+          : command.worktreePath !== undefined || crossProject
+            ? {
+                worktreePath: command.worktreePath ?? null,
+                branch: command.branch ?? null,
+                activeWorkspace: null,
+              }
+            : {}),
       };
       const effectiveCompletionWake =
         command.completionWake ?? (isUserInitiated ? ("always" as const) : undefined);

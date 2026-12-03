@@ -54,6 +54,7 @@ import {
   toolOutcome,
 } from "../telemetry/ProviderDimensions.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
+import { formatAgentToolOutput, isAgentFormattedTool } from "./AgentToolOutputFormat.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -1486,6 +1487,53 @@ const provideRegistrationServices = <Services>() =>
   );
 
 /**
+ * Replaces the raw JSON text block of high-noise read-only MCP tools with compact plain text
+ * for thread agents while preserving `outputSchema` and `structuredContent` for machine
+ * consumers (Pi code-mode scripts, `t3` CLI, peer forwarding, external MCP clients).
+ */
+const withAgentFormattedOutput = Effect.fn("McpHttpServer.withAgentFormattedOutput")(function* <
+  A,
+  E,
+  R,
+>(registration: Effect.Effect<A, E, R>) {
+  const server = yield* McpServer.McpServer;
+  const formattingServer = McpServer.McpServer.of({
+    ...server,
+    addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
+      const toolName = options.tool.name;
+      if (!isAgentFormattedTool(toolName)) {
+        return server.addTool(options);
+      }
+      return server.addTool({
+        ...options,
+        handle: Effect.fnUntraced(function* (payload) {
+          const result = yield* options.handle(payload);
+          const scope = Option.getOrUndefined(
+            yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
+          );
+          if (
+            scope?.thread === undefined ||
+            isInputRequired(result) ||
+            result.isError === true ||
+            result.structuredContent === undefined
+          ) {
+            return result;
+          }
+          const formatted = formatAgentToolOutput(toolName, result.structuredContent);
+          if (formatted === undefined) return result;
+          return new McpSchema.CallToolResult({
+            isError: false,
+            structuredContent: result.structuredContent,
+            content: [{ type: "text", text: formatted }],
+          });
+        }),
+      });
+    }),
+  });
+  return yield* registration.pipe(Effect.provideService(McpServer.McpServer, formattingServer));
+});
+
+/**
  * Tools declare their handler services as request-level dependencies. Those
  * built with the server are provided here; `McpInvocationContext` is left to
  * the transport, whose auth middleware resolves it per request.
@@ -1495,11 +1543,16 @@ export const toolkitRegistration = <Tools extends Record<string, Tool.Any>, EX, 
   handlers: McpToolAccess.HandlersLayer<Tools, EX, RX>,
 ) =>
   Layer.effectDiscard(
-    withToolAnalytics(
-      withToolResultCapture(
-        withToolSpans(
-          withClientInput(
-            withAdvertisedSchemas(toolkit, McpServer.registerToolkit(decodeAsAdvertised(toolkit))),
+    withAgentFormattedOutput(
+      withToolAnalytics(
+        withToolResultCapture(
+          withToolSpans(
+            withClientInput(
+              withAdvertisedSchemas(
+                toolkit,
+                McpServer.registerToolkit(decodeAsAdvertised(toolkit)),
+              ),
+            ),
           ),
         ),
       ),

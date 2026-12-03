@@ -438,6 +438,11 @@ it.effect("an agent here works on a linked environment's threads within its own 
           { environmentId: box.environmentId, label: "Box", status: "reachable", access: "auto" },
         ],
       });
+      const listedText = listed.content
+        .map((part) => (part.type === "text" ? part.text : ""))
+        .join("\n");
+      expect(listedText).toContain(box.environmentId);
+      expect(listedText).toContain("access=auto");
 
       const threads = yield* a.call("thread:laptop-full", "t3_thread_list", {
         environmentId: box.environmentId,
@@ -448,6 +453,11 @@ it.effect("an agent here works on a linked environment's threads within its own 
         projectId: boxProject,
         threads: [{ threadId: boxThread, runtimeMode: "auto" }],
       });
+      const threadsText = threads.content
+        .map((part) => (part.type === "text" ? part.text : ""))
+        .join("\n");
+      expect(threadsText).toContain(`projectId=${boxProject}`);
+      expect(threadsText).toContain(boxThread);
 
       // A full-access agent here is held to the link's `auto` there, which
       // the box's `auto` thread is within.

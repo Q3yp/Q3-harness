@@ -4,6 +4,7 @@ import { m } from "~/i18n/messages";
 import {
   CommandId,
   type ModelSelection,
+  type OrchestrationV2SideChatKind,
   type RuntimeMode,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -36,6 +37,10 @@ export type SideChatMessage = Pick<
   StartThreadTurnInput["message"],
   "text" | "attachments" | "context"
 > & { readonly titleSeed: string };
+
+export interface SideChatStartOptions {
+  readonly kind?: OrchestrationV2SideChatKind;
+}
 
 /**
  * Starts side chats from `threadRef`, or offers none when it is null. `open` forks the
@@ -71,20 +76,23 @@ export function useSideChat(input: {
   const start = async (
     threadRef: ScopedThreadRef,
     message: SideChatMessage | undefined,
+    options?: SideChatStartOptions,
     reuseUnconfirmed = true,
   ): Promise<boolean> => {
     const { runtimeMode, modelSelection } = input.readSettings();
-    const reused = reuseUnconfirmed
-      ? unconfirmedForks.readReusable(threadRef, (targetThreadId) =>
-          readThreadShell(scopeThreadRef(threadRef.environmentId, targetThreadId)),
-        )
-      : null;
+    const isDream = options?.kind === "dream";
+    const reused =
+      reuseUnconfirmed && !isDream
+        ? unconfirmedForks.readReusable(threadRef, (targetThreadId) =>
+            readThreadShell(scopeThreadRef(threadRef.environmentId, targetThreadId)),
+          )
+        : null;
     const { targetThreadId, commandId } = reused ?? {
       targetThreadId: newThreadId(),
       commandId: CommandId.make(randomUUID()),
     };
     // Stored before sending so a reload while the fork is in flight still resends it.
-    unconfirmedForks.write(threadRef, { targetThreadId, commandId });
+    if (!isDream) unconfirmedForks.write(threadRef, { targetThreadId, commandId });
     const fork = await forkSideChat({
       environmentId: threadRef.environmentId,
       input: {
@@ -92,13 +100,14 @@ export function useSideChat(input: {
         sourceThreadId: threadRef.threadId,
         targetThreadId,
         // oxlint-disable-next-line t3code/no-untranslated-copy -- stored on the server as the thread title, shared by every viewer
-        title: "Side chat",
+        title: isDream ? "Dream consolidation" : "Side chat",
+        ...(options?.kind === undefined ? {} : { sideChatKind: options.kind }),
       },
     });
     const outcomeUnknown =
       fork._tag === "Failure" &&
       (isAtomCommandOutcomeUnknown(fork) || isAtomCommandInterrupted(fork));
-    if (!outcomeUnknown) unconfirmedForks.write(threadRef, null);
+    if (!isDream && !outcomeUnknown) unconfirmedForks.write(threadRef, null);
     if (fork._tag === "Failure") {
       reportFailure(fork, m(msg("Could not start a side chat.")));
       return false;
@@ -113,7 +122,7 @@ export function useSideChat(input: {
     if (!(await waitForThreadShell(targetRef))) {
       discard();
       // The resent fork's side chat was deleted since; start a new one instead.
-      if (reused !== null) return start(threadRef, message, false);
+      if (reused !== null) return start(threadRef, message, options, false);
       input.onError(m(msg("The side chat was created, but it did not reach this client.")));
       return false;
     }
@@ -124,7 +133,9 @@ export function useSideChat(input: {
       return false;
     }
     // A reused side chat not yet loaded at the retry may turn out to have its own run.
-    if (reused !== null && sideChatHasStarted(sideChat)) return start(threadRef, message, false);
+    if (reused !== null && sideChatHasStarted(sideChat)) {
+      return start(threadRef, message, options, false);
+    }
     if (runtimeMode !== sideChat.runtimeMode) {
       const mode = await setThreadRuntimeMode({
         environmentId: threadRef.environmentId,
@@ -162,11 +173,11 @@ export function useSideChat(input: {
     useRightPanelStore.getState().openThread(threadRef, targetThreadId);
     return true;
   };
-  const open = async (message?: SideChatMessage) => {
+  const open = async (message?: SideChatMessage, options?: SideChatStartOptions) => {
     const { threadRef } = input;
     if (!threadRef || pendingRef.current) return false;
     pendingRef.current = true;
-    return start(threadRef, message).finally(() => {
+    return start(threadRef, message, options).finally(() => {
       pendingRef.current = false;
     });
   };
