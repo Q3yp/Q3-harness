@@ -52,6 +52,8 @@ import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts"
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
+import * as MasterAssistantService from "../workspace/MasterAssistantService.ts";
+import * as MasterMemoryService from "../workspace/MasterMemoryService.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import type { ServerProvider } from "@t3tools/contracts";
@@ -2639,4 +2641,116 @@ it.effect.each([
     );
     assert.isEmpty(persisted);
   }).pipe(Effect.provide(layerFailingWrites(errors))),
+);
+
+it.effect(
+  "clears Master surfaced memory deduplication only when compaction completes on a Master thread",
+  () => {
+    const cleared: Array<string> = [];
+    const masterProjectId = "project:master-compaction";
+    const layerWithMasterMemory = Layer.mergeAll(
+      layerEmptyInstances,
+      layerTestDatabase,
+      layerTestStores,
+      layerTestEventSink,
+      IdAllocator.layer,
+      ThreadCommandExecutor.layer,
+      layerGit,
+      ProviderEventIngestor.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            layerEmptyInstances,
+            layerTestStores,
+            layerTestEventSink,
+            IdAllocator.layer,
+            ThreadCommandExecutor.layer,
+            layerGit,
+            Layer.mock(MasterAssistantService.MasterAssistantService)({
+              isMasterProject: (projectId) => Effect.succeed(projectId === masterProjectId),
+            }),
+            Layer.mock(MasterMemoryService.MasterMemoryService)({
+              clearSurfaced: (threadId) =>
+                Effect.sync(() => {
+                  cleared.push(threadId);
+                }),
+            }),
+          ),
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+
+      const masterThreadEvent = yield* threadCreatedEvent(now);
+      const masterThread: OrchestrationV2DomainEvent = {
+        ...masterThreadEvent,
+        payload: { ...masterThreadEvent.payload, projectId: masterProjectId as never },
+      };
+      const regularThread = yield* threadCreatedEvent(now);
+      const subagentBase = yield* threadCreatedEvent(now);
+      const masterSubagent: OrchestrationV2DomainEvent = {
+        ...subagentBase,
+        payload: {
+          ...subagentBase.payload,
+          projectId: masterProjectId as never,
+          lineage: {
+            parentThreadId: masterThread.threadId,
+            relationshipToParent: "subagent",
+            rootThreadId: masterThread.threadId,
+          },
+        },
+      };
+      yield* eventSink.write({ events: [masterThread, regularThread, masterSubagent] });
+
+      const ingestCompaction = (
+        threadId: typeof masterThread.threadId,
+        itemId: string,
+        status: "running" | "failed" | "completed",
+      ) =>
+        Effect.gen(function* () {
+          return yield* ingestor.ingestNormalized({
+            providerSessionId: yield* idAllocator.allocate.providerSession({
+              providerInstanceId: modelSelection.instanceId,
+              threadId,
+            }),
+            providerInstanceId: modelSelection.instanceId,
+            threadId,
+            event: {
+              type: "turn_item.updated",
+              driver: CODEX_DRIVER,
+              turnItem: {
+                id: TurnItemId.make(itemId),
+                threadId,
+                runId: null,
+                nodeId: null,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 1,
+                status,
+                startedAt: now,
+                completedAt: status === "running" ? null : now,
+                updatedAt: now,
+                type: "compaction",
+                title: "Context compacted",
+                driver: CODEX_DRIVER,
+              },
+            },
+          });
+        });
+
+      yield* ingestCompaction(masterThread.threadId, "item:master-running", "running");
+      yield* ingestCompaction(masterThread.threadId, "item:master-failed", "failed");
+      yield* ingestCompaction(regularThread.threadId, "item:regular-completed", "completed");
+      yield* ingestCompaction(masterSubagent.threadId, "item:subagent-completed", "completed");
+      assert.deepEqual(cleared, []);
+
+      yield* ingestCompaction(masterThread.threadId, "item:master-completed", "completed");
+      assert.deepEqual(cleared, [masterThread.threadId]);
+    }).pipe(Effect.provide(layerWithMasterMemory));
+  },
 );

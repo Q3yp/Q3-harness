@@ -223,6 +223,24 @@ describe("buildRuntimeInstructions", () => {
     assert.include(withCustomConstitution, "Never edit, overwrite, rename, or delete");
     assert.include(withCustomConstitution, "# Custom Constitution\nOnly orchestrate.");
     assert.notInclude(withCustomConstitution, "Three-tier orchestration");
+
+    const omittedMaster = buildRuntimeInstructions({
+      harness: "Antigravity",
+      pullRequestLinking: false,
+      masterAssistant: false,
+      runtimePolicy: {
+        ...base,
+        cwd: "/home/user/.t3/master",
+        masterAssistant: {
+          path: "/home/user/.t3/master",
+          constitutionPath: "/home/user/.t3/master/constitution/CONSTITUTION.md",
+          constitution: "# Custom Constitution\nOnly orchestrate.",
+        },
+      },
+    });
+    assert.include(omittedMaster, "through the Antigravity harness");
+    assert.notInclude(omittedMaster, "<master_assistant>");
+    assert.notInclude(omittedMaster, "# Custom Constitution");
   });
 
   it("chunks Master Constitution sections under Codex's 4,000-byte additionalContext entry cap", () => {

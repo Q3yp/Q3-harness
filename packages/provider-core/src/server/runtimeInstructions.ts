@@ -24,6 +24,8 @@ export function buildRuntimeInstructions(runtime: {
   readonly reasoningEffort?: string | undefined;
   /** False when the session's system prompt already carries the linking instructions. */
   readonly pullRequestLinking?: boolean;
+  /** False when the session's system prompt already carries the Master Constitution. */
+  readonly masterAssistant?: boolean;
   /** Adds the folder list of a multi-folder thread and the Agent Workspaces catalog. */
   readonly runtimePolicy?:
     | Pick<
@@ -50,7 +52,7 @@ export function buildRuntimeInstructions(runtime: {
       ? ""
       : buildAgentWorkspacesInstructions(runtime.runtimePolicy);
   const masterAssistant =
-    runtime.runtimePolicy === undefined
+    runtime.masterAssistant === false || runtime.runtimePolicy === undefined
       ? ""
       : buildMasterAssistantInstructions(runtime.runtimePolicy);
   const linked =

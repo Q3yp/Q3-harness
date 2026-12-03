@@ -47,7 +47,10 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import { makeAcpAdapterV2 } from "@t3tools/provider-acp/server/adapter";
-import { makeAntigravityAcpRuntime } from "../../provider/acp/AntigravityAcpSupport.ts";
+import {
+  antigravitySessionMeta,
+  makeAntigravityAcpRuntime,
+} from "../../provider/acp/AntigravityAcpSupport.ts";
 import { normalizeAntigravitySessionUpdate } from "../../provider/acp/AntigravityProtocol.ts";
 import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE } from "../../provider/antigravityAuthSupport.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -5653,6 +5656,326 @@ describe("AntigravityAdapterV2 session system prompt", () => {
         assert.include(sent, "through the Antigravity harness, as gemini-test-low");
         assert.notInclude(append, "systemPrompt");
         assert.include(sent, "<pull_request_linking>");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect.each([
+    { advertisedAppend: true, isMaster: true, label: "Master thread with systemPrompt.append" },
+    {
+      advertisedAppend: false,
+      isMaster: true,
+      label: "Master thread without systemPrompt.append fallback",
+    },
+    {
+      advertisedAppend: true,
+      isMaster: false,
+      label: "non-Master thread with systemPrompt.append",
+    },
+  ])("handles Master Constitution injection for $label", ({ advertisedAppend, isMaster }) =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const crypto = yield* SecureRandom.SecureRandom;
+      const mockAgentPath = yield* path.fromFileUrl(
+        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+      );
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      const promptReceived = yield* Deferred.make<Parameters<RuntimeService["prompt"]>[0]>();
+      let capturedSystemPromptAppend: string | undefined;
+      let capturedInitializeResult: EffectAcpSchema.InitializeResponse | undefined;
+      const instanceId = ProviderInstanceId.make(
+        `antigravity-master-sp-${String(advertisedAppend)}-${String(isMaster)}`,
+      );
+      const adapter = yield* makeAntigravityAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        makeRuntime: (input) => {
+          capturedSystemPromptAppend = input.sessionSystemPromptAppend;
+          return makeAntigravityAcpRuntime({
+            ...input,
+            childProcessSpawner,
+            spawn: {
+              command: process.execPath,
+              args: [mockAgentPath],
+              cwd: input.cwd,
+              env: {
+                T3_ACP_ANTIGRAVITY: "1",
+                T3_ACP_AGENT_VERSION: "1.5.1",
+                T3_ACP_HANG_PROMPT_FOREVER: "1",
+              },
+            },
+          }).pipe(
+            Effect.provideService(SecureRandom.SecureRandom, crypto),
+            Effect.map((runtime): RuntimeService => ({
+              ...runtime,
+              start: () =>
+                runtime.start().pipe(
+                  Effect.map((started) => {
+                    const initializeResult: EffectAcpSchema.InitializeResponse = advertisedAppend
+                      ? {
+                          ...started.initializeResult,
+                          agentCapabilities: {
+                            ...started.initializeResult.agentCapabilities,
+                            _meta: { antigravity: { systemPrompt: { append: true } } },
+                          },
+                        }
+                      : started.initializeResult;
+                    capturedInitializeResult = initializeResult;
+                    return { ...started, initializeResult };
+                  }),
+                ),
+              prompt: (request) =>
+                Deferred.succeed(promptReceived, request).pipe(
+                  Effect.andThen(runtime.prompt(request)),
+                ),
+            })),
+          );
+        },
+        withProcess: (_stop, task) => task,
+        defaultModel: Effect.undefined,
+      });
+      const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ag-master-sp-" });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: workspace,
+        ...(isMaster
+          ? {
+              masterAssistant: {
+                path: workspace,
+                constitutionPath: path.join(workspace, "constitution", "CONSTITUTION.md"),
+                constitution: "# Master Constitution\nNever edit repos directly.",
+              },
+            }
+          : {}),
+      });
+      const threadId = ThreadId.make(
+        `thread-ag-master-sp-${String(advertisedAppend)}-${String(isMaster)}`,
+      );
+      const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+      const session = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make(
+          `provider-session-ag-master-sp-${String(advertisedAppend)}-${String(isMaster)}`,
+        ),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* session.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const now = yield* DateTime.now;
+      yield* session
+        .startTurn({
+          appThread: {
+            createdBy: "user",
+            creationSource: "web",
+            id: threadId,
+            projectId: ProjectId.make("project-ag-master-sp"),
+            title: "Antigravity master system prompt",
+            providerInstanceId: instanceId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: providerThread.id,
+            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+          threadId,
+          runId: RunId.make("run-ag-master-sp"),
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: RunAttemptId.make("attempt-ag-master-sp"),
+          rootNodeId: NodeId.make("node-ag-master-sp"),
+          providerThread,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make("message-ag-master-sp"),
+            text: "coordinate work",
+            attachments: [],
+          },
+          modelSelection,
+          runtimePolicy,
+        })
+        .pipe(Effect.forkScoped);
+      const sent = JSON.stringify((yield* Deferred.await(promptReceived)).prompt);
+      const meta =
+        capturedInitializeResult === undefined
+          ? undefined
+          : antigravitySessionMeta(capturedInitializeResult, capturedSystemPromptAppend);
+      const appendText = JSON.stringify(meta ?? null);
+
+      assert.include(sent, "through the Antigravity harness, as gemini-test-low");
+      if (advertisedAppend) {
+        assert.include(appendText, "<pull_request_linking>");
+        assert.notInclude(sent, "<pull_request_linking>");
+        if (isMaster) {
+          assert.include(appendText, "<master_assistant>");
+          assert.include(appendText, "Never edit repos directly.");
+          assert.notInclude(sent, "<master_assistant>");
+        } else {
+          assert.notInclude(appendText, "<master_assistant>");
+          assert.notInclude(sent, "<master_assistant>");
+        }
+      } else {
+        assert.isUndefined(meta);
+        assert.include(sent, "<pull_request_linking>");
+        assert.include(sent, "<master_assistant>");
+        assert.include(sent, "Never edit repos directly.");
+      }
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "falls back to per-turn <master_assistant> when the session opened without it or Constitution changed",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const crypto = yield* SecureRandom.SecureRandom;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        const promptReceived = yield* Deferred.make<Parameters<RuntimeService["prompt"]>[0]>();
+        const instanceId = ProviderInstanceId.make("antigravity-master-sp-drift");
+        const adapter = yield* makeAntigravityAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          makeRuntime: (input) =>
+            makeAntigravityAcpRuntime({
+              ...input,
+              childProcessSpawner,
+              spawn: {
+                command: process.execPath,
+                args: [mockAgentPath],
+                cwd: input.cwd,
+                env: {
+                  T3_ACP_ANTIGRAVITY: "1",
+                  T3_ACP_AGENT_VERSION: "1.5.1",
+                  T3_ACP_HANG_PROMPT_FOREVER: "1",
+                },
+              },
+            }).pipe(
+              Effect.provideService(SecureRandom.SecureRandom, crypto),
+              Effect.map((runtime): RuntimeService => ({
+                ...runtime,
+                start: () =>
+                  runtime.start().pipe(
+                    Effect.map((started) => ({
+                      ...started,
+                      initializeResult: {
+                        ...started.initializeResult,
+                        agentCapabilities: {
+                          ...started.initializeResult.agentCapabilities,
+                          _meta: { antigravity: { systemPrompt: { append: true } } },
+                        },
+                      },
+                    })),
+                  ),
+                prompt: (request) =>
+                  Deferred.succeed(promptReceived, request).pipe(
+                    Effect.andThen(runtime.prompt(request)),
+                  ),
+              })),
+            ),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+        });
+        const workspace = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-ag-master-drift-",
+        });
+        // Session opens without masterAssistant (e.g. an activeWorkspace was set initially).
+        const openPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: workspace,
+        });
+        const turnPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: workspace,
+          masterAssistant: {
+            path: workspace,
+            constitutionPath: path.join(workspace, "constitution", "CONSTITUTION.md"),
+            constitution: "# Master Constitution v2\nOnly orchestrate.",
+          },
+        });
+        const threadId = ThreadId.make("thread-ag-master-sp-drift");
+        const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-ag-master-sp-drift"),
+          modelSelection,
+          runtimePolicy: openPolicy,
+        });
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy: openPolicy,
+        });
+        const now = yield* DateTime.now;
+        yield* session
+          .startTurn({
+            appThread: {
+              createdBy: "user",
+              creationSource: "web",
+              id: threadId,
+              projectId: ProjectId.make("project-ag-master-sp-drift"),
+              title: "Antigravity master drift",
+              providerInstanceId: instanceId,
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              activeProviderThreadId: providerThread.id,
+              lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+              forkedFrom: null,
+              createdAt: now,
+              updatedAt: now,
+              archivedAt: null,
+              settledOverride: null,
+              settledAt: null,
+              lastVisitedAt: null,
+              deletedAt: null,
+            },
+            threadId,
+            runId: RunId.make("run-ag-master-sp-drift"),
+            runOrdinal: 1,
+            providerTurnOrdinal: 1,
+            attemptId: RunAttemptId.make("attempt-ag-master-sp-drift"),
+            rootNodeId: NodeId.make("node-ag-master-sp-drift"),
+            providerThread,
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make("message-ag-master-sp-drift"),
+              text: "continue in master",
+              attachments: [],
+            },
+            modelSelection,
+            runtimePolicy: turnPolicy,
+          })
+          .pipe(Effect.forkScoped);
+        const sent = JSON.stringify((yield* Deferred.await(promptReceived)).prompt);
+        assert.notInclude(sent, "<pull_request_linking>");
+        assert.include(sent, "<master_assistant>");
+        assert.include(sent, "Master Constitution v2");
       }).pipe(Effect.provide(layerSession)),
   );
 });
