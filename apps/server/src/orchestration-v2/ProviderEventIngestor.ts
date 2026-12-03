@@ -35,7 +35,6 @@ import {
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
-import * as MasterAssistantService from "../workspace/MasterAssistantService.ts";
 import * as MasterMemoryService from "../workspace/MasterMemoryService.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -261,9 +260,6 @@ export const layer: Layer.Layer<
     const agentScope = yield* AgentScope;
     const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const usageLimitResets = yield* UsageLimitResetFallback;
-    const masterAssistant = Option.getOrUndefined(
-      yield* Effect.serviceOption(MasterAssistantService.MasterAssistantService),
-    );
     const masterMemory = Option.getOrUndefined(
       yield* Effect.serviceOption(MasterMemoryService.MasterMemoryService),
     );
@@ -916,22 +912,7 @@ export const layer: Layer.Layer<
                   ) {
                     return;
                   }
-                  const threadId = input.event.turnItem.threadId;
-                  if (masterAssistant !== undefined) {
-                    const thread = yield* projections
-                      .findThread(threadId)
-                      .pipe(Effect.orElseSucceed(() => null));
-                    if (
-                      thread === null ||
-                      thread.lineage.relationshipToParent === "subagent" ||
-                      !(yield* masterAssistant
-                        .isMasterProject(thread.projectId)
-                        .pipe(Effect.orElseSucceed(() => false)))
-                    ) {
-                      return;
-                    }
-                  }
-                  yield* masterMemory.clearSurfaced(threadId);
+                  yield* masterMemory.clearSurfaced(input.event.turnItem.threadId);
                 }),
               ),
               Effect.tap((storedEvents) =>

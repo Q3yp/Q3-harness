@@ -145,7 +145,6 @@ const layerProviderEventIngestorProvided = ProviderEventIngestor.layer.pipe(
       ProjectionStore.layer,
       ThreadCommandExecutor.layer,
       GitVcsDriver.layer,
-      MasterAssistantService.layerReadOnly,
       layerMasterMemoryProvided,
     ),
   ),
