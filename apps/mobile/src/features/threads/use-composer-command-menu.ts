@@ -160,14 +160,20 @@ export function buildComposerSlashCommandItems(
       });
     }
   }
-  if (input.offersMasterDream && "dream".includes(query)) {
-    items.push({
-      id: "cmd:dream",
-      type: "slash-command",
-      command: "dream",
-      label: "/dream",
-      description: resolve(msg("Consolidate Master memory and workflows in this thread")),
-    });
+  if (input.offersMasterDream) {
+    for (const [command, description] of [
+      ["init", resolve(msg("Initialize or recalibrate Master profile, memory, and workspace map"))],
+      ["dream", resolve(msg("Consolidate Master memory and workflows in this thread"))],
+    ] as const) {
+      if (!command.includes(query)) continue;
+      items.push({
+        id: `cmd:${command}`,
+        type: "slash-command",
+        command,
+        label: `/${command}`,
+        description,
+      });
+    }
   }
   if (input.offersFreshSession && "clear".includes(query)) {
     items.push({
@@ -181,6 +187,7 @@ export function buildComposerSlashCommandItems(
   for (const command of input.selectedProviderStatus?.slashCommands ?? []) {
     if (!command.name.toLowerCase().includes(query)) continue;
     if (command.name === "clear" && input.offersFreshSession) continue;
+    if (command.name === "init" && input.offersMasterDream) continue;
     if (command.name === "compact" && !input.hasCompactableConversation) continue;
     if (command.name === USAGE_LIMITS_COMMAND.name && input.offersUsageLimits && !input.hasThread) {
       continue;

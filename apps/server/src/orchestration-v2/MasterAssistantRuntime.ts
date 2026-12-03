@@ -11,7 +11,11 @@ import {
   type ProjectId,
   type RunId,
 } from "@t3tools/contracts";
-import { DEFAULT_DREAM_PROMPT, parseMasterDreamCommand } from "@t3tools/shared/composerTrigger";
+import {
+  DEFAULT_DREAM_PROMPT,
+  parseMasterDreamCommand,
+  parseMasterInitCommand,
+} from "@t3tools/shared/composerTrigger";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -550,6 +554,9 @@ export const make = Effect.gen(function* () {
               } else {
                 yield* masterMemory.releaseDreamLock(masterRoot);
               }
+              return;
+            }
+            if (runUserMessage !== null && parseMasterInitCommand(runUserMessage.text) !== null) {
               return;
             }
             // Ordinary Master turns do not count toward AutoDream; they only serve as the idle check point.

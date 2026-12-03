@@ -2237,10 +2237,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (applied) setComposerHighlightedItemId(null);
         return;
       }
-      if (item.command === "dream") {
-        const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "/dream ", {
-          expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
-        });
+      if (item.command === "dream" || item.command === "init") {
+        const applied = applyPromptReplacement(
+          trigger.rangeStart,
+          trigger.rangeEnd,
+          `/${item.command} `,
+          {
+            expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+          },
+        );
         if (applied) setComposerHighlightedItemId(null);
         return;
       }

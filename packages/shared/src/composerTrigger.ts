@@ -229,6 +229,9 @@ export function parseAtMentionQuery(rawQuery: string): ParsedAtMentionQuery {
 export const DEFAULT_DREAM_PROMPT =
   "Run a 4-phase /dream memory consolidation pass following DREAM.md. Review recent Master activity and tracked threads, update typed memory files under memory/ with YAML frontmatter, prune stale entries, and keep MEMORY.md under 140 lines. Never modify constitution/.";
 
+export const DEFAULT_MASTER_INIT_PROMPT =
+  "Run a Master /init onboarding and calibration pass following INIT.md. Inventory existing Master files, projects, Agent Workspaces, linked environments, available models/providers, and recent threads first; present a concise summary and ask only high-signal calibration questions before writing preferences or registering/creating projects or workspaces. Never modify constitution/.";
+
 /** `/side [prompt]` or `/btw [prompt]` as the whole message. */
 export function parseSideChatCommand(
   text: string,
@@ -251,5 +254,18 @@ export function parseMasterDreamCommand(
   return {
     focus,
     prompt: focus.length > 0 ? focus : DEFAULT_DREAM_PROMPT,
+  };
+}
+
+/** `/init [focus]` as the whole message (Master-only inline initialization & calibration pass). */
+export function parseMasterInitCommand(
+  text: string,
+): { readonly focus: string; readonly prompt: string } | null {
+  const match = /^\/init(?:\s+([\s\S]*))?$/i.exec(text.trim());
+  if (!match) return null;
+  const focus = match[1]?.trim() ?? "";
+  return {
+    focus,
+    prompt: focus.length > 0 ? focus : DEFAULT_MASTER_INIT_PROMPT,
   };
 }

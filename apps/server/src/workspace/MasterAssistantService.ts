@@ -45,6 +45,39 @@ export class MasterAssistantError extends Schema.TaggedError<MasterAssistantErro
 const masterFolderRoot = (baseDir: string, path: Path.Path) =>
   path.resolve(baseDir, MASTER_DEFAULT_DIR_NAME);
 
+export const DEFAULT_MASTER_INIT_GUIDE = `# Master Initialization & Calibration (\`/init\`)
+
+You are running a \`/init\` initialization or recalibration pass in the Master folder. Never modify anything under \`constitution/\`.
+
+## Phase 1: Inventory Live Environment (Read-Only First)
+- Inspect existing Master files (\`SOUL.md\`, \`USER.md\`, \`MEMORY.md\`, \`memory/\`, \`workflows/\`) so rerunning \`/init\` refines existing context instead of overwriting it.
+- Use T3's live discovery tools to map the user's current environment:
+  - \`t3_project_list\` to see registered projects and their folders/repos.
+  - \`workspace_list\` to see registered Agent Workspaces and their descriptions/paths.
+  - \`t3_environment_links\` (if available) to see linked remote machines.
+  - \`orchestrator_capabilities\` to see available providers, models, and options.
+  - \`t3_thread_list\` (\`allProjects: true\`) and selectively \`t3_thread_read\` on a few recent active threads to understand ongoing work and established conventions.
+- Do not register or create projects or Agent Workspaces yet unless the user explicitly asked for it in this \`/init\` message.
+
+## Phase 2: Calibrate With the User
+- Present a concise snapshot of what you found (projects, Agent Workspaces, available providers/models, recent active sessions, and any gaps in \`SOUL.md\` / \`USER.md\` / \`memory/\`).
+- Ask at most 3 to 5 concise, high-signal questions in a single round, covering only what live state cannot answer:
+  1. Preferred name, language, and communication tone/detail level (\`SOUL.md\`).
+  2. Working habits, quality bar, and autonomy vs confirmation boundaries (\`USER.md\`).
+  3. Preferred provider/model routing or reusable agent roles (e.g. coding vs research vs review) (\`memory/\`).
+  4. Whether any local folders should be registered or created as projects or Agent Workspaces, or any recurring multi-step SOPs should be captured (\`workflows/\`).
+- Stop and wait for the user's answers before writing subjective preferences or creating/registering projects or workspaces.
+
+## Phase 3: Persist, Wire & Index
+- Once the user replies (or if the user gave explicit instructions upfront):
+  - Update \`SOUL.md\` and \`USER.md\` concisely with durable, checkable guidance (avoid filler or single-case anecdotes).
+  - Write or update typed topic files under \`memory/*.md\` with YAML frontmatter (\`name\`, \`description\`, \`type\`: \`user\` | \`feedback\` | \`project\` | \`reference\` | \`agent\`, and \`modified\` ISO timestamp) capturing the environment/project/workspace map, routing preferences, and role cards.
+  - Create or update any agreed SOPs under \`workflows/*.md\`.
+  - If the user authorized registering or creating projects or Agent Workspaces, execute those changes with the T3 project/workspace tools (\`t3_project_*\`, \`create_workspace\`, \`workspace_register\`).
+  - Rebuild \`MEMORY.md\` strictly as a concise 1-line-per-entry index under 140 lines.
+- Finish with a brief summary of what was initialized or updated.
+`;
+
 const DEFAULT_MASTER_FILES: ReadonlyArray<{
   readonly relativePath: string;
   readonly content: string;
@@ -62,6 +95,7 @@ The server loads your read-only Constitution from \`${MASTER_CONSTITUTION_RELATI
 - \`USER.md\`: durable facts, preferences, working patterns, and decision habits about the user.
 - \`MEMORY.md\` & \`memory/\`: durable cross-project memory, project/workspace maps, prompt & orchestration lessons, and reusable custom agent role cards.
 - \`workflows/\`: repeatable multi-step orchestration SOPs you refine over time.
+- \`INIT.md\`: onboarding and recalibration guide for \`/init\` passes.
 - \`DREAM.md\`: consolidation guide for \`/dream\` passes.
 
 Read these files when relevant, keep them concise and evidence-backed, and prune stale entries.
@@ -103,6 +137,10 @@ Store repeatable multi-step orchestration SOPs here (for example: scout with \`d
 
 Keep each workflow concise, concrete, and updated from real outcomes.
 `,
+  },
+  {
+    relativePath: "INIT.md",
+    content: DEFAULT_MASTER_INIT_GUIDE,
   },
   {
     relativePath: "DREAM.md",
