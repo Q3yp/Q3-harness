@@ -5,7 +5,7 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { part, plural, T, useGT } from "gt-react";
 import { BotIcon, ChevronDownIcon, ChevronRightIcon, LayersIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -96,7 +96,7 @@ export function SidebarMasterSlot({
                   )}
                   aria-hidden
                 />
-                <span className="min-w-0 flex-1 truncate">{gt("Master")}</span>
+                <span className="min-w-0 flex-1 truncate">{gt`Master`}</span>
                 {masterWorking ? (
                   <span className="shrink-0 text-2xs text-primary">
                     <T>Working</T>
@@ -104,7 +104,7 @@ export function SidebarMasterSlot({
                 ) : masterUnread ? (
                   <span
                     className="size-1.5 shrink-0 rounded-full bg-primary"
-                    aria-label={gt("Unread")}
+                    aria-label={gt`Unread`}
                   />
                 ) : null}
               </button>
@@ -141,19 +141,23 @@ export function SidebarMasterSlot({
               {workingCount > 0 ? (
                 <span className="inline-flex shrink-0 items-center gap-1 text-primary">
                   <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden />
-                  <span>{gt("{count} working", { count: workingCount })}</span>
+                  <span>{gt`${{ count: workingCount }} working`}</span>
                 </span>
               ) : null}
               {attentionCount > 0 ? (
                 <span className="inline-flex shrink-0 items-center gap-1 text-warning">
                   <span className="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden />
-                  <span>{gt("{count} waiting", { count: attentionCount })}</span>
+                  <span>{gt`${{ count: attentionCount }} waiting`}</span>
                 </span>
               ) : null}
               <span className="truncate opacity-80">
-                {gt("{count, plural, one {{count} session} other {{count} sessions}}", {
-                  count: derivedThreads.length,
-                })}
+                {gt`${plural(
+                  { count: derivedThreads.length },
+                  {
+                    one: part`${{ count: derivedThreads.length }} session`,
+                    other: part`${{ count: derivedThreads.length }} sessions`,
+                  },
+                )}`}
               </span>
             </span>
             {isExpanded ? (
@@ -212,17 +216,17 @@ export function SidebarMasterSlot({
                       {working ? (
                         <span
                           className="size-1.5 shrink-0 rounded-full bg-primary"
-                          aria-label={gt("Working")}
+                          aria-label={gt`Working`}
                         />
                       ) : needsAttention ? (
                         <span
                           className="size-1.5 shrink-0 rounded-full bg-warning"
-                          aria-label={gt("Waiting")}
+                          aria-label={gt`Waiting`}
                         />
                       ) : unread ? (
                         <span
                           className="size-1.5 shrink-0 rounded-full bg-primary/75"
-                          aria-label={gt("Unread")}
+                          aria-label={gt`Unread`}
                         />
                       ) : null}
                     </button>

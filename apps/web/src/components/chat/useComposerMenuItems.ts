@@ -341,7 +341,7 @@ export function useComposerMenuItems({
           type: "slash-command",
           command: "model",
           label: "/model",
-          description: gt("Switch response model for this thread"),
+          description: gt`Switch response model for this thread`,
         },
         ...(sideChatAvailable
           ? ([
@@ -350,14 +350,14 @@ export function useComposerMenuItems({
                 type: "slash-command",
                 command: "side",
                 label: "/side",
-                description: sideChatDisabledReason ?? gt("Ask a side question in a new side chat"),
+                description: sideChatDisabledReason ?? gt`Ask a side question in a new side chat`,
               },
               {
                 id: "slash:btw",
                 type: "slash-command",
                 command: "btw",
                 label: "/btw",
-                description: sideChatDisabledReason ?? gt("Same as /side"),
+                description: sideChatDisabledReason ?? gt`Same as /side`,
               },
             ] as const)
           : []),
@@ -368,7 +368,7 @@ export function useComposerMenuItems({
                 type: "slash-command",
                 command: "dream",
                 label: "/dream",
-                description: gt("Consolidate Master memory and workflows in this thread"),
+                description: gt`Consolidate Master memory and workflows in this thread`,
               },
             ] as const)
           : []),
@@ -379,7 +379,7 @@ export function useComposerMenuItems({
                 type: "slash-command",
                 command: "clear",
                 label: "/clear",
-                description: gt("Start a fresh session; earlier messages stay visible"),
+                description: gt`Start a fresh session; earlier messages stay visible`,
               },
             ] as const)
           : []),
@@ -397,7 +397,7 @@ export function useComposerMenuItems({
         provider: selectedProvider,
         command,
         label: `/${command.name}`,
-        description: command.description ?? command.input?.hint ?? gt("Run provider command"),
+        description: command.description ?? command.input?.hint ?? gt`Run provider command`,
       }));
       const query = composerTrigger.query.trim().toLowerCase();
       const skillItems = slashMenuSkills.map((skill) => ({
@@ -409,7 +409,7 @@ export function useComposerMenuItems({
         description:
           skill.shortDescription ??
           skill.description ??
-          (skill.scope ? gt("{scope} skill", { scope: skill.scope }) : ""),
+          (skill.scope ? gt`${{ scope: skill.scope }} skill` : ""),
       }));
       // T3's `/clear` replaces the provider's, which would clear a session T3 still treats as live.
       const visibleProviderSlashCommandItems = providerSlashCommandItems.filter(
@@ -433,7 +433,7 @@ export function useComposerMenuItems({
         description:
           skill.shortDescription ??
           skill.description ??
-          (skill.scope ? gt("{scope} skill", { scope: skill.scope }) : gt("Run provider skill")),
+          (skill.scope ? gt`${{ scope: skill.scope }} skill` : gt`Run provider skill`),
       }));
     }
     if (
@@ -521,42 +521,42 @@ export function useComposerMenuItems({
   const emptyState = (() => {
     if (composerTriggerKind === "subagent-preset") {
       if (!subagentPresetAvailable) {
-        return gt("Send a message in this thread first before starting a subagent with ^.");
+        return gt`Send a message in this thread first before starting a subagent with ^.`;
       }
       if (modelPresets.length === 0) {
-        return gt("No model presets yet. Create one in Settings → Providers.");
+        return gt`No model presets yet. Create one in Settings → Providers.`;
       }
-      return gt("No matching model presets.");
+      return gt`No matching model presets.`;
     }
     if (composerTriggerKind === "skill") {
-      return gt("No skills found. Try / to browse provider commands.");
+      return gt`No skills found. Try / to browse provider commands.`;
     }
     if (composerTriggerKind === "pull-request") {
       if (pullRequestProjectId === null || pullRequestRepository === null) {
-        return gt("Pull requests are not available for this project.");
+        return gt`Pull requests are not available for this project.`;
       }
       if (
         pullRequestLookup.error !== null ||
         pullRequestLookup.data?.errors.some((error) => error.projectId === pullRequestProjectId)
       ) {
-        return gt("Pull requests could not be read for this project.");
+        return gt`Pull requests could not be read for this project.`;
       }
       return composerTrigger?.query
-        ? gt("No pull request matches {query}.", { query: composerTrigger.query })
-        : gt("No pull requests found in this repository.");
+        ? gt`No pull request matches ${{ query: composerTrigger.query }}.`
+        : gt`No pull requests found in this repository.`;
     }
     if (composerTriggerKind === "path") {
       if (effectiveAtCategory === "preset") {
         return modelPresets.length === 0
-          ? gt("No model presets yet. Create one in Settings → Providers.")
-          : gt("No matching model presets.");
+          ? gt`No model presets yet. Create one in Settings → Providers.`
+          : gt`No matching model presets.`;
       }
-      if (effectiveAtCategory === "thread") return gt("No matching threads.");
-      if (effectiveAtCategory === "environment") return gt("No matching machines.");
-      if (effectiveAtCategory === "model") return gt("No matching models.");
-      return gt("No matching files or folders.");
+      if (effectiveAtCategory === "thread") return gt`No matching threads.`;
+      if (effectiveAtCategory === "environment") return gt`No matching machines.`;
+      if (effectiveAtCategory === "model") return gt`No matching models.`;
+      return gt`No matching files or folders.`;
     }
-    return gt("No matching command.");
+    return gt`No matching command.`;
   })();
 
   return {

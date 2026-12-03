@@ -226,14 +226,8 @@ export function parseAtMentionQuery(rawQuery: string): ParsedAtMentionQuery {
   return { category: "all", query: rawQuery, prefix: null };
 }
 
-export type SideChatCommandKind = "btw" | "dream";
-
 export const DEFAULT_DREAM_PROMPT =
   "Run a 4-phase /dream memory consolidation pass following DREAM.md. Review recent Master activity and tracked threads, update typed memory files under memory/ with YAML frontmatter, prune stale entries, and keep MEMORY.md under 140 lines. Never modify constitution/.";
-
-export function sideChatDefaultTitle(kind: SideChatCommandKind): string {
-  return kind === "dream" ? "Dream" : "Side chat";
-}
 
 /** `/side [prompt]` or `/btw [prompt]` as the whole message. */
 export function parseSideChatCommand(

@@ -100,15 +100,15 @@ export function ModelPresetsSettings({
   const editingNameError = (() => {
     if (!editing) return null;
     if (editingTrimmedName.length === 0) return null;
-    if (editingTrimmedName.length > 64) return gt("Name must be 64 characters or fewer.");
+    if (editingTrimmedName.length > 64) return gt`Name must be 64 characters or fewer.`;
     if (!MODEL_PRESET_NAME_PATTERN.test(editingTrimmedName)) {
-      return gt("Use a single token without spaces or @ # ^ / $ : punctuation.");
+      return gt`Use a single token without spaces or @ # ^ / $ : punctuation.`;
     }
     const lower = editingTrimmedName.toLowerCase();
     const duplicate = presets.some(
       (preset) => preset.name.toLowerCase() === lower && lower !== editing.originalNameLower,
     );
-    if (duplicate) return gt("A preset with this name already exists.");
+    if (duplicate) return gt`A preset with this name already exists.`;
     return null;
   })();
 
@@ -158,10 +158,8 @@ export function ModelPresetsSettings({
       >
         {presets.length === 0 ? (
           <SettingsRow
-            title={gt("No model presets yet")}
-            description={gt(
-              "Name a model and reasoning effort combination to switch models on send with @name, or launch a subagent with ^name message.",
-            )}
+            title={gt`No model presets yet`}
+            description={gt`Name a model and reasoning effort combination to switch models on send with @name, or launch a subagent with ^name message.`}
           />
         ) : (
           presets.map((preset) => {
@@ -200,7 +198,7 @@ export function ModelPresetsSettings({
                       <Button
                         size="icon-sm"
                         variant="ghost-muted"
-                        aria-label={gt("Edit preset {name}", { name: preset.name })}
+                        aria-label={gt`Edit preset ${{ name: preset.name }}`}
                         onClick={() => openEditDialog(preset)}
                       >
                         <PencilIcon className="size-3.5" aria-hidden />
@@ -208,7 +206,7 @@ export function ModelPresetsSettings({
                       <Button
                         size="icon-sm"
                         variant="ghost-muted"
-                        aria-label={gt("Remove preset {name}", { name: preset.name })}
+                        aria-label={gt`Remove preset ${{ name: preset.name }}`}
                         onClick={() => removePreset(preset.name.toLowerCase())}
                       >
                         <Trash2Icon className="size-3.5" aria-hidden />
@@ -253,7 +251,7 @@ export function ModelPresetsSettings({
                 <Input
                   id="model-preset-name-input"
                   value={editing.name}
-                  placeholder={gt("e.g. opus-max, codex-high")}
+                  placeholder={gt`e.g. opus-max, codex-high`}
                   onChange={(event) => {
                     const nextName = event.target.value;
                     setEditing((current) => (current ? { ...current, name: nextName } : null));

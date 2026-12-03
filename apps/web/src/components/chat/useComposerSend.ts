@@ -127,7 +127,7 @@ import {
   validateSubagentPresetSend,
 } from "./composerPresetSend";
 import { useMultipleModelSend } from "./useMultipleModelSend";
-import type { SideChatMessage, SideChatStartOptions } from "./useSideChat";
+import type { SideChatMessage } from "./useSideChat";
 import { type ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import {
   getUploadedAttachments,
@@ -223,6 +223,7 @@ type UsageLimitsPanel = ReturnType<typeof useUsageLimitsPanel>;
 type TimelineFollow = ReturnType<typeof useTimelineFollow>;
 
 interface ComposerSendInput {
+  readonly workspaceMissing?: boolean;
   readonly environmentId: EnvironmentId;
   readonly routeThreadKey: string;
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
@@ -305,9 +306,7 @@ interface ComposerSendInput {
   readonly anchorNewTurn: TimelineFollow["anchorNewTurn"];
   readonly acknowledgeActiveThreadWoke: () => void;
   /** Resolves true once the side chat started and got the message. */
-  readonly onSideChat?:
-    | ((message: SideChatMessage | undefined, options?: SideChatStartOptions) => Promise<boolean>)
-    | undefined;
+  readonly onSideChat?: ((message: SideChatMessage | undefined) => Promise<boolean>) | undefined;
   /** Refuses `/side` with this reason and keeps the draft. */
   readonly sideChatDisabledReason: string | null;
   readonly handleNewThreadInActiveProject: () => void;
@@ -532,6 +531,9 @@ export function useComposerSend(input: ComposerSendInput) {
     if (
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
       !activeThread ||
+      // Saving a queued edit is fine; steering or restarting with it starts a turn.
+      (input.workspaceMissing &&
+        (!queuedRunEdit.isEditing || dispatchMode === "steer" || dispatchMode === "restart")) ||
       isRevertingCheckpoint ||
       !clientSettingsHydrated ||
       threadDetailLoading ||
@@ -646,16 +648,10 @@ export function useComposerSend(input: ComposerSendInput) {
           description:
             owner === null
               ? m(
-                  msg(
-                    "This machine's agent can't read \"{title}\". Remove it, or switch back to its machine to send.",
-                    { title: strandedThread.title },
-                  ),
+                  msg`This machine's agent can't read "${{ title: strandedThread.title }}". Remove it, or switch back to its machine to send.`,
                 )
               : m(
-                  msg(
-                    "This machine's agent can't read \"{title}\". Remove it, or switch back to {owner} to send.",
-                    { title: strandedThread.title, owner },
-                  ),
+                  msg`This machine's agent can't read "${{ title: strandedThread.title }}". Remove it, or switch back to ${{ owner }} to send.`,
                 ),
         }),
       );
@@ -1063,7 +1059,7 @@ export function useComposerSend(input: ComposerSendInput) {
       clearDraftPromptAndCursor();
       toastManager.add({
         type: "success",
-        title: m(msg("Switched model to {name}", { name: switchedPresetName })),
+        title: m(msg`Switched model to ${{ name: switchedPresetName }}`),
         timeout: 3_000,
       });
       return;
@@ -1916,7 +1912,7 @@ export function useComposerSend(input: ComposerSendInput) {
               title: m(msg("Started in background")),
               timeout: 5_000,
               actionProps: {
-                children: m(msg("Open", { $context: "verb, opens the background thread" })),
+                children: m(msg({ context: "verb, opens the background thread" })`Open`),
                 onClick: () => {
                   void navigate({
                     to: "/$environmentId/$threadId",

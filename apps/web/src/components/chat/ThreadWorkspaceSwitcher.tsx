@@ -89,8 +89,8 @@ export const ThreadWorkspaceSwitcher = memo(function ThreadWorkspaceSwitcher({
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: next ? gt("Failed to switch workspace") : gt("Failed to clear workspace"),
-        description: error instanceof Error ? error.message : gt("An error occurred."),
+        title: next ? gt`Failed to switch workspace` : gt`Failed to clear workspace`,
+        description: error instanceof Error ? error.message : gt`An error occurred.`,
       });
     }
   };
@@ -99,7 +99,7 @@ export const ThreadWorkspaceSwitcher = memo(function ThreadWorkspaceSwitcher({
     <MenuTrigger disabled={disabled} render={<ThreadDetailsControl part="select" />}>
       <LayersIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
       <span className={cn("min-w-0 flex-1 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
-        {activeWorkspace ? activeWorkspace.name : gt("No active workspace")}
+        {activeWorkspace ? activeWorkspace.name : gt`No active workspace`}
       </span>
     </MenuTrigger>
   );

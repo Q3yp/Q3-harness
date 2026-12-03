@@ -223,9 +223,8 @@ export const AntigravityDriver: ProviderDriver<
     };
     const authConfigIssue = antigravityAuthConfigIssue(auth);
     const processEnvironment = yield* mergeProviderInstanceEnvironment(environment);
-    const platform = yield* HostProcess.Platform;
     const userHome = resolveAntigravityUserHome(
-      platform,
+      yield* HostProcess.Platform,
       processEnvironment,
       yield* HostProcess.HomeDirectory,
     );
@@ -755,10 +754,7 @@ export const AntigravityDriver: ProviderDriver<
       profileDirectory,
       authMethod: auth.authMethod,
       environment: processEnvironment,
-      platform,
-      resolveExecutable: installation
-        .resolve(settings.binaryPath, processEnvironment)
-        .pipe(Effect.option),
+      executable: installation.acquire(settings.binaryPath, processEnvironment),
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),

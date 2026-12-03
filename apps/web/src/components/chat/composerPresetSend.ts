@@ -51,9 +51,7 @@ function resolveReadyPresetProvider(
       warning: {
         title: m(msg("Model preset unavailable")),
         description: m(
-          msg("The provider for preset {name} is currently unavailable.", {
-            name: preset.name,
-          }),
+          msg`The provider for preset ${{ name: preset.name }} is currently unavailable.`,
         ),
       },
     };

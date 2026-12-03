@@ -155,8 +155,8 @@ export function ModelPresetChip(props: {
       label={presentation.name}
       accessibleLabel={
         props.mode === "subagent"
-          ? gt("Subagent preset {label}", { label: presentation.name })
-          : gt("Switch model preset {label}", { label: presentation.name })
+          ? gt`Subagent preset ${{ label: presentation.name }}`
+          : gt`Switch model preset ${{ label: presentation.name }}`
       }
       copyMarkdown={props.source}
     >
@@ -165,8 +165,8 @@ export function ModelPresetChip(props: {
         <p className="text-muted-foreground">{presentation.summaryLabel}</p>
         <p className="text-xs text-muted-foreground">
           {props.mode === "subagent"
-            ? gt("Starts a subagent in this thread and reports back to the main agent.")
-            : gt("Switches this thread's model when you send.")}
+            ? gt`Starts a subagent in this thread and reports back to the main agent.`
+            : gt`Switches this thread's model when you send.`}
         </p>
         <p className="font-mono text-xs text-muted-foreground">{props.source}</p>
         <p className="font-mono text-xs text-muted-foreground">{presentation.providerLabel}</p>

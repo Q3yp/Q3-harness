@@ -94,8 +94,8 @@ function EnvironmentWorkspacesSection({
       const err = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Failed to register workspace"),
-        description: err instanceof Error ? err.message : gt("An error occurred."),
+        title: gt`Failed to register workspace`,
+        description: err instanceof Error ? err.message : gt`An error occurred.`,
       });
       return;
     }
@@ -103,7 +103,7 @@ function EnvironmentWorkspacesSection({
     refresh();
     toastManager.add({
       type: "success",
-      title: gt("Workspace registered"),
+      title: gt`Workspace registered`,
       description: result.value.workspace.name,
     });
   };
@@ -120,8 +120,8 @@ function EnvironmentWorkspacesSection({
       const err = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Failed to remove workspace"),
-        description: err instanceof Error ? err.message : gt("An error occurred."),
+        title: gt`Failed to remove workspace`,
+        description: err instanceof Error ? err.message : gt`An error occurred.`,
       });
       return;
     }
@@ -133,17 +133,15 @@ function EnvironmentWorkspacesSection({
   return (
     <SettingsSection id={`agent-workspaces-${environmentId}`} title={environmentLabel}>
       <SettingsRow
-        title={gt("Register workspace folder")}
-        description={gt(
-          "Add an absolute folder path containing a top-level AGENTS.md with YAML name and description frontmatter. Removing a workspace never deletes files.",
-        )}
+        title={gt`Register workspace folder`}
+        description={gt`Add an absolute folder path containing a top-level AGENTS.md with YAML name and description frontmatter. Removing a workspace never deletes files.`}
         control={
           <Button
             size="xs"
             variant="ghost"
             disabled={isPending}
             onClick={refresh}
-            aria-label={gt("Refresh workspaces")}
+            aria-label={gt`Refresh workspaces`}
           >
             <RefreshCwIcon className="size-3.5" />
             <span>
@@ -162,7 +160,7 @@ function EnvironmentWorkspacesSection({
                 void handleRegister(pathInput);
               }
             }}
-            placeholder={gt("/absolute/path/to/workspace")}
+            placeholder={gt`/absolute/path/to/workspace`}
             disabled={!canWrite || isMutating}
             className="min-w-60 flex-1"
           />
@@ -243,7 +241,7 @@ function EnvironmentWorkspacesSection({
                 size="xs"
                 variant="ghost"
                 disabled={!canWrite || isMutating}
-                aria-label={gt("Remove workspace {name}", { name: workspace.name })}
+                aria-label={gt`Remove workspace ${{ name: workspace.name }}`}
                 onClick={() => void handleUnregister(workspace)}
               >
                 <Trash2Icon className="size-3.5" />
@@ -288,18 +286,16 @@ function MasterAssistantFolderSection({ resolvedRoot }: { readonly resolvedRoot:
   };
 
   return (
-    <SettingsSection id="master-assistant-folder" title={gt("Master Assistant")}>
+    <SettingsSection id="master-assistant-folder" title={gt`Master Assistant`}>
       <SettingsRow
-        title={gt("Master folder")}
-        description={gt(
-          "Dedicated folder for the fixed Master assistant (SOUL.md, USER.md, MEMORY.md, DREAM.md). Leave empty to use the default T3 home master folder.",
-        )}
+        title={gt`Master folder`}
+        description={gt`Dedicated folder for the fixed Master assistant (SOUL.md, USER.md, MEMORY.md, DREAM.md). Leave empty to use the default T3 home master folder.`}
         serverScoped
         settingKeys={["masterWorkspaceRoot"]}
         resetAction={
           mixed || settings.masterWorkspaceRoot !== "" ? (
             <SettingResetButton
-              ariaLabel={gt("Reset Master folder to default")}
+              ariaLabel={gt`Reset Master folder to default`}
               onClick={() => {
                 setEditedPath(null);
                 updateSettings({ masterWorkspaceRoot: "" });
@@ -319,7 +315,7 @@ function MasterAssistantFolderSection({ resolvedRoot }: { readonly resolvedRoot:
               }
             }}
             onBlur={handleSave}
-            placeholder={mixed ? gt("Mixed") : (resolvedRoot ?? gt("Default master folder"))}
+            placeholder={mixed ? gt`Mixed` : (resolvedRoot ?? gt`Default master folder`)}
             className="min-w-60 flex-1"
           />
           {canBrowseLocal ? (
@@ -339,7 +335,7 @@ function MasterAssistantFolderSection({ resolvedRoot }: { readonly resolvedRoot:
         </div>
         {resolvedRoot ? (
           <p className="mt-1.5 truncate font-mono text-2xs text-muted-foreground">
-            {gt("Active path: {path}", { path: resolvedRoot })}
+            {gt`Active path: ${{ path: resolvedRoot }}`}
           </p>
         ) : null}
       </SettingsRow>
@@ -397,7 +393,7 @@ function MasterMemorySelectorModelRow() {
     if (reason) {
       toastManager.add({
         type: "error",
-        title: gt("Memory selector model not saved"),
+        title: gt`Memory selector model not saved`,
         description: reason,
       });
       return;
@@ -409,10 +405,8 @@ function MasterMemorySelectorModelRow() {
     <SettingsRow
       serverScoped
       settingKeys={["masterMemorySelectorModelSelection"]}
-      title={gt("Memory recall selector model")}
-      description={gt(
-        "Optional lightweight model that selects up to 5 relevant memory files per Master turn. When off, Master uses the MEMORY.md index and file header manifest directly.",
-      )}
+      title={gt`Memory recall selector model`}
+      description={gt`Optional lightweight model that selects up to 5 relevant memory files per Master turn. When off, Master uses the MEMORY.md index and file header manifest directly.`}
       control={
         connectedEnvironments.length === 0 ? (
           <span className="text-sm text-muted-foreground">
@@ -467,7 +461,7 @@ function MasterMemorySelectorModelRow() {
                     : null,
                 })
               }
-              aria-label={gt("Enable Master memory recall selector model")}
+              aria-label={gt`Enable Master memory recall selector model`}
             />
           </div>
         )
@@ -485,15 +479,13 @@ function MasterAutoDreamRow() {
     <SettingsRow
       serverScoped
       settingKeys={["masterAutoDreamEnabled"]}
-      title={gt("Automatic memory consolidation")}
-      description={gt(
-        "Automatically run a background 4-phase /dream pass when Master is idle after 24 hours and 5 completed dispatched tasks.",
-      )}
+      title={gt`Automatic memory consolidation`}
+      description={gt`Automatically run a background 4-phase /dream pass when Master is idle after 24 hours and 5 completed dispatched tasks.`}
       control={
         <Switch
           checked={settings.masterAutoDreamEnabled}
           onCheckedChange={(checked) => updateSettings({ masterAutoDreamEnabled: checked })}
-          aria-label={gt("Enable automatic Master memory consolidation")}
+          aria-label={gt`Enable automatic Master memory consolidation`}
         />
       }
     />
@@ -533,7 +525,7 @@ export function WorkspacesSettingsPanel() {
       </div>
       {targetEnvironments.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          {gt("Connect an environment to manage its workspaces.")}
+          {gt`Connect an environment to manage its workspaces.`}
         </p>
       ) : (
         <>
