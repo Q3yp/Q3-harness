@@ -44,7 +44,7 @@ import {
   RunId,
   type ScheduledTaskId,
   ThreadId,
-  type TurnItemId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -82,6 +82,23 @@ import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
 import { routineSpan } from "@t3tools/shared/observability";
+
+const decodeMessageId = Schema.decodeUnknownOption(MessageId);
+const decodeTurnItemId = Schema.decodeUnknownOption(TurnItemId);
+
+function threadMessageIdCandidates<T extends string>(
+  id: T,
+  decode: (value: unknown) => Option.Option<T>,
+): ReadonlyArray<T> {
+  try {
+    const decoded = decodeURIComponent(id);
+    if (decoded === id) return [id];
+    const parsed = Option.getOrNull(decode(decoded));
+    return parsed === null || parsed === id ? [id] : [id, parsed];
+  } catch {
+    return [id];
+  }
+}
 
 export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
 
@@ -2060,21 +2077,29 @@ const make = Effect.gen(function* () {
         );
 
       if (input.messageId !== undefined) {
+        const messageIds = threadMessageIdCandidates(input.messageId, decodeMessageId);
         const records = yield* orchestrator.getThreadRecords(input.threadId, ["messages"], {
-          messageIds: [input.messageId],
+          messageIds,
           turnItemTypes: [],
         });
         if (records.thread.deletedAt !== null) return { message: null };
-        const found = records.messages.find((candidate) => candidate.id === input.messageId);
+        const found = messageIds
+          .map((id) => records.messages.find((candidate) => candidate.id === id))
+          .find((candidate) => candidate !== undefined);
         if (found === undefined || found.role === "system") return { message: null };
         return yield* fromConversationMessage(records.thread, found);
       }
 
       if (input.itemId !== undefined) {
-        const item = yield* orchestrator.getTurnItem({
-          threadId: input.threadId,
-          itemId: input.itemId,
-        });
+        const itemIds = threadMessageIdCandidates(input.itemId, decodeTurnItemId);
+        let item: OrchestrationV2TurnItem | null = null;
+        for (const candidateItemId of itemIds) {
+          item = yield* orchestrator.getTurnItem({
+            threadId: input.threadId,
+            itemId: candidateItemId,
+          });
+          if (item !== null) break;
+        }
         const records = yield* orchestrator.getThreadRecords(input.threadId, [], {
           turnItemTypes: [],
         });
@@ -2117,9 +2142,11 @@ const make = Effect.gen(function* () {
           return { message: null };
         }
         // Fallback when a caller passes a messageId under itemId.
-        const fallbackId = MessageId.make(input.itemId);
-        const fallbackMessages = yield* orchestrator.getMessagesById(input.threadId, [fallbackId]);
-        const fallback = fallbackMessages.get(fallbackId);
+        const fallbackIds = itemIds.map((id) => MessageId.make(id));
+        const fallbackMessages = yield* orchestrator.getMessagesById(input.threadId, fallbackIds);
+        const fallback = fallbackIds
+          .map((id) => fallbackMessages.get(id))
+          .find((candidate) => candidate !== undefined);
         if (fallback === undefined || fallback.role === "system") return { message: null };
         return yield* fromConversationMessage(records.thread, fallback);
       }

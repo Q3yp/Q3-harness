@@ -781,12 +781,21 @@ describe("hosted thread links", () => {
     );
 
     const pinnedMessage = parseThreadLinkHref(
-      "t3-thread://v2/env-1/thread-42?embed=reply&messageId=msg%3A99",
+      "t3-thread://v2/env-1/thread-42?embed=reply&messageId=msg:99",
     );
     expect(pinnedMessage).toEqual({
       environmentId: EnvironmentId.make("env-1"),
       threadId: ThreadId.make("thread-42"),
       embed: { kind: "reply", messageId: MessageId.make("msg:99") },
+    });
+
+    const pinnedEncodedMessage = parseThreadLinkHref(
+      "t3-thread://v2/env-1/thread-42?embed=reply&messageId=msg%3A99",
+    );
+    expect(pinnedEncodedMessage).toEqual({
+      environmentId: EnvironmentId.make("env-1"),
+      threadId: ThreadId.make("thread-42"),
+      embed: { kind: "reply", messageId: MessageId.make("msg%3A99") },
     });
 
     const pinnedItemV1 = parseThreadLinkHref("t3-thread://v1/thread-42?embed=reply&itemId=item-7");
@@ -806,5 +815,58 @@ describe("hosted thread links", () => {
     const nonReplyQuery = parseThreadLinkHref("t3-thread://v2/env-1/thread-42?mode=other");
     expect(nonReplyQuery?.embed).toBeUndefined();
     expect(isThreadReplyEmbedLink(nonReplyQuery)).toBe(false);
+  });
+
+  it("preserves literal %3A in Antigravity messageId/itemId for raw and formatThreadLink round-trip links", () => {
+    const agMessageId = MessageId.make(
+      "message:provider:antigravity:native-item:provider-instance%3Aantigravity%3Ab9df330a-94c4-4ecc-bdf7-e48955af5f11%3Aturn%3A2%3Aassistant%3A0",
+    );
+    const agItemId = TurnItemId.make(
+      "item:provider:antigravity:native-item:provider-instance%3Aantigravity%3Ab9df330a-94c4-4ecc-bdf7-e48955af5f11%3Aturn%3A2%3Aassistant%3A0",
+    );
+
+    const rawMessageLink = parseThreadLinkHref(
+      `t3-thread://v2/env-1/thread-42?embed=reply&messageId=${agMessageId}`,
+    );
+    expect(rawMessageLink).toEqual({
+      environmentId: EnvironmentId.make("env-1"),
+      threadId: ThreadId.make("thread-42"),
+      embed: { kind: "reply", messageId: agMessageId },
+    });
+
+    const formattedMessageMarkdown = formatThreadLink(rawMessageLink!, "Antigravity reply");
+    const formattedMessageHref = formattedMessageMarkdown.slice(
+      formattedMessageMarkdown.indexOf("(") + 1,
+      -1,
+    );
+    expect(formattedMessageHref).toContain("%253A");
+    expect(parseThreadLinkHref(formattedMessageHref)).toEqual(rawMessageLink);
+
+    const rawItemLink = parseThreadLinkHref(
+      `t3-thread://v1/thread-42?embed=reply&itemId=${agItemId}`,
+    );
+    expect(rawItemLink).toEqual({
+      environmentId: null,
+      threadId: ThreadId.make("thread-42"),
+      embed: { kind: "reply", itemId: agItemId },
+    });
+
+    const formattedItemMarkdown = formatThreadLink(rawItemLink!, "Antigravity item");
+    const formattedItemHref = formattedItemMarkdown.slice(
+      formattedItemMarkdown.indexOf("(") + 1,
+      -1,
+    );
+    expect(formattedItemHref).toContain("%253A");
+    expect(parseThreadLinkHref(formattedItemHref)).toEqual(rawItemLink);
+
+    const extractedMessageIds: Array<MessageId | undefined> = [];
+    replaceThreadLinks(
+      `[Raw](t3-thread://v2/env-1/thread-42?embed=reply&messageId=${agMessageId}) and ${formattedMessageMarkdown}`,
+      (link) => {
+        extractedMessageIds.push(link.embed?.messageId);
+        return undefined;
+      },
+    );
+    expect(extractedMessageIds).toEqual([agMessageId, agMessageId]);
   });
 });

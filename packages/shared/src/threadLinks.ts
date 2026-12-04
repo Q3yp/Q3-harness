@@ -187,19 +187,46 @@ export function isThreadReplyEmbedLink(
   return link?.embed?.kind === "reply";
 }
 
+function parseEmbedQueryParams(query: string): Map<string, string> {
+  const params = new Map<string, string>();
+  for (const entry of query.split("&")) {
+    if (entry.length === 0) continue;
+    const eq = entry.indexOf("=");
+    const rawKey = eq < 0 ? entry : entry.slice(0, eq);
+    const rawValue = eq < 0 ? "" : entry.slice(eq + 1);
+    if (!params.has(rawKey)) {
+      params.set(rawKey, rawValue);
+    }
+  }
+  return params;
+}
+
+// Preserve raw percent escapes (e.g. Antigravity ids holding literal `%3A`); only decode once when
+// `%25` indicates the value was percent-encoded by URLSearchParams/encodeURIComponent.
+function decodeEmbedQueryValue(rawValue: string | undefined): string | undefined {
+  const trimmed = rawValue?.trim();
+  if (!trimmed) return undefined;
+  if (!trimmed.includes("%25")) return trimmed;
+  try {
+    return decodeURIComponent(trimmed.replace(/\+/g, " ")).trim() || undefined;
+  } catch {
+    return trimmed;
+  }
+}
+
 function splitThreadLinkEmbed(rawPath: string): {
   readonly path: string;
   readonly embed: ThreadReplyEmbed | undefined;
 } {
   const queryIndex = rawPath.indexOf("?");
   if (queryIndex < 0) return { path: rawPath, embed: undefined };
-  const params = new URLSearchParams(rawPath.slice(queryIndex + 1));
+  const params = parseEmbedQueryParams(rawPath.slice(queryIndex + 1));
   if (params.get("embed") !== "reply") {
     return { path: rawPath, embed: undefined };
   }
-  const rawMessageId = params.get("messageId")?.trim();
+  const rawMessageId = decodeEmbedQueryValue(params.get("messageId"));
   const messageId = rawMessageId ? Option.getOrUndefined(decodeMessageId(rawMessageId)) : undefined;
-  const rawItemId = params.get("itemId")?.trim();
+  const rawItemId = decodeEmbedQueryValue(params.get("itemId"));
   const itemId = rawItemId ? Option.getOrUndefined(decodeTurnItemId(rawItemId)) : undefined;
   return {
     path: rawPath.slice(0, queryIndex),
