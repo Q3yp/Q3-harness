@@ -194,6 +194,10 @@ describe("buildRuntimeInstructions", () => {
     });
     assert.include(withMaster, "<master_assistant>");
     assert.include(withMaster, "Read-only constitution constraint");
+    assert.include(withMaster, "Inline thread reply drawer");
+    assert.include(withMaster, "?embed=reply");
+    assert.include(withMaster, "&messageId=");
+    assert.include(withMaster, "&itemId=");
     assert.include(withMaster, "/home/user/.t3/master/constitution/CONSTITUTION.md");
     assert.include(withMaster, "Non-execution boundary");
     assert.include(withMaster, "t3_thread_launch");
@@ -221,6 +225,7 @@ describe("buildRuntimeInstructions", () => {
       },
     });
     assert.include(withCustomConstitution, "Never edit, overwrite, rename, or delete");
+    assert.include(withCustomConstitution, "Inline thread reply drawer");
     assert.include(withCustomConstitution, "# Custom Constitution\nOnly orchestrate.");
     assert.notInclude(withCustomConstitution, "Three-tier orchestration");
 

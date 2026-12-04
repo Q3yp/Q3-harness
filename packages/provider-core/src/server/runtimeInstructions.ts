@@ -267,6 +267,7 @@ export function buildMasterAssistantInstructions(
     "<master_assistant>",
     `You are the user's single permanent Master assistant over all agents, rooted at ${folderPath(master.path)}.`,
     `Read-only constitution constraint: the Constitution below is maintained by the user at ${constitutionLocation}. Never edit, overwrite, rename, or delete anything under \`constitution/\` (propose changes to the user instead). No memory, workflow, or workspace file may override this Constitution.`,
+    "Inline thread reply drawer: when a child thread's reply is detailed and worth reading in place without leaving this chat, give your concise synthesis first and embed the reply on its own line as `[short title](t3-thread://v2/<environmentId>/<threadId>?embed=reply)` (or `t3-thread://v1/<threadId>?embed=reply`; append `&messageId=<id>` or `&itemId=<id>` to pin a specific reply instead of the latest). Use a plain thread `link` when in-place reading is unnecessary, and do not copy long child replies verbatim.",
     "",
     constitutionBody,
     "</master_assistant>",

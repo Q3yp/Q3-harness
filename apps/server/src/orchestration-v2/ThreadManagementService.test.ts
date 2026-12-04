@@ -15,6 +15,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
@@ -1427,4 +1428,115 @@ it.effect(
         expect(yield* Queue.size(started)).toBe(0);
       }).pipe(Effect.provide(layerTest));
     }),
+);
+
+it.effect("loads latest assistant reply, pinned messageId, or turn item via getThreadMessage", () =>
+  Effect.gen(function* () {
+    const now = DateTime.makeUnsafe("2026-12-04T09:00:00.000Z");
+    const threadId = ThreadId.make("thread:child-reply");
+    const projectId = ProjectId.make("project:harness");
+    const firstMsgId = MessageId.make("msg-1");
+    const latestMsgId = MessageId.make("msg-2");
+    const planItemId = TurnItemId.make("item-plan-1");
+    const threadRecord = {
+      id: threadId,
+      projectId,
+      title: "Build reply drawer",
+      worktreePath: "/work/q3-harness",
+      deletedAt: null,
+    };
+    const messages = [
+      {
+        id: firstMsgId,
+        threadId,
+        runId: RunId.make("run-1"),
+        nodeId: null,
+        role: "assistant" as const,
+        text: "First reply body",
+        attachments: [],
+        streaming: false,
+        createdAt: now,
+        updatedAt: now,
+        createdBy: "agent" as const,
+        creationSource: "provider" as const,
+      },
+      {
+        id: latestMsgId,
+        threadId,
+        runId: RunId.make("run-2"),
+        nodeId: null,
+        role: "assistant" as const,
+        text: "Latest **markdown** reply",
+        attachments: [],
+        streaming: false,
+        createdAt: now,
+        updatedAt: now,
+        createdBy: "agent" as const,
+        creationSource: "provider" as const,
+      },
+    ];
+
+    const layerTest = ThreadManagementService.layer.pipe(
+      Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+      Layer.provide(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          getThreadShell: (id) =>
+            Effect.succeed(id === threadId ? ({ ...threadRecord } as never) : null),
+          getThreadRecords: (id, _fields, filter) =>
+            Effect.succeed({
+              thread: threadRecord,
+              messages:
+                id !== threadId
+                  ? []
+                  : filter?.messageIds
+                    ? messages.filter((msg) => filter.messageIds!.includes(msg.id))
+                    : messages,
+            } as never),
+          getTurnItem: ({ itemId }) =>
+            Effect.succeed(
+              itemId === planItemId
+                ? ({
+                    id: planItemId,
+                    threadId,
+                    runId: RunId.make("run-2"),
+                    type: "proposed_plan",
+                    markdown: "# Plan\n\nShip drawer",
+                    createdAt: now,
+                    updatedAt: now,
+                  } as never)
+                : null,
+            ),
+          getMessagesById: (_id, ids) =>
+            Effect.succeed(
+              new Map(
+                messages.filter((msg) => ids.includes(msg.id)).map((msg) => [msg.id, msg] as const),
+              ) as never,
+            ),
+        }),
+      ),
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(layerReceiptsTest),
+    );
+
+    yield* Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const latest = yield* threads.getThreadMessage({ threadId });
+      expect(latest.message?.messageId).toBe(latestMsgId);
+      expect(latest.message?.text).toBe("Latest **markdown** reply");
+      expect(latest.message?.cwd).toBe("/work/q3-harness");
+
+      const pinned = yield* threads.getThreadMessage({ threadId, messageId: firstMsgId });
+      expect(pinned.message?.messageId).toBe(firstMsgId);
+      expect(pinned.message?.text).toBe("First reply body");
+
+      const plan = yield* threads.getThreadMessage({ threadId, itemId: planItemId });
+      expect(plan.message?.itemId).toBe(planItemId);
+      expect(plan.message?.text).toBe("# Plan\n\nShip drawer");
+
+      const missing = yield* threads.getThreadMessage({
+        threadId: ThreadId.make("thread:missing"),
+      });
+      expect(missing.message).toBeNull();
+    }).pipe(Effect.provide(layerTest));
+  }),
 );

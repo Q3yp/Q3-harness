@@ -230,7 +230,7 @@ export const DEFAULT_DREAM_PROMPT =
   "Run a 4-phase /dream memory consolidation pass following DREAM.md. Review recent Master activity and tracked threads, update typed memory files under memory/ with YAML frontmatter, prune stale entries, and keep MEMORY.md under 140 lines. Never modify constitution/.";
 
 export const DEFAULT_MASTER_INIT_PROMPT =
-  "Run a Master /init onboarding and calibration pass following INIT.md. Inventory existing Master files, projects, Agent Workspaces, linked environments, available models/providers, and recent threads first; present a concise summary and ask only high-signal calibration questions before writing preferences or registering/creating projects or workspaces. Never modify constitution/.";
+  "Run a Master /init onboarding and calibration pass following INIT.md. Perform read-only discovery first (using parallel read-only subagents when helpful) across Master files, T3 projects/Workspaces/providers/recent threads, interaction habits, technical preferences, and global agent system prompts; present one high-signal proposal covering Workspace/project alignment and global-to-Workspace prompt migrations for user confirmation before persisting any changes. Never modify constitution/.";
 
 /** `/side [prompt]` or `/btw [prompt]` as the whole message. */
 export function parseSideChatCommand(

@@ -1,4 +1,10 @@
-import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  MessageId,
+  ThreadId,
+  TurnItemId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { Nodes } from "mdast";
@@ -158,12 +164,51 @@ function findCodeSpanEnd(
 
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
 const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
+const decodeMessageId = Schema.decodeUnknownOption(MessageId);
+const decodeTurnItemId = Schema.decodeUnknownOption(TurnItemId);
+
+export interface ThreadReplyEmbed {
+  readonly kind: "reply";
+  readonly messageId?: MessageId | undefined;
+  readonly itemId?: TurnItemId | undefined;
+}
 
 /** A v1 link names no environment; the message's own, or a unique match, stands in. */
 export interface ThreadLink {
   readonly environmentId: EnvironmentId | null;
   readonly threadId: ThreadId;
   readonly hosted?: boolean;
+  readonly embed?: ThreadReplyEmbed | undefined;
+}
+
+export function isThreadReplyEmbedLink(
+  link: ThreadLink | null | undefined,
+): link is ThreadLink & { readonly embed: ThreadReplyEmbed } {
+  return link?.embed?.kind === "reply";
+}
+
+function splitThreadLinkEmbed(rawPath: string): {
+  readonly path: string;
+  readonly embed: ThreadReplyEmbed | undefined;
+} {
+  const queryIndex = rawPath.indexOf("?");
+  if (queryIndex < 0) return { path: rawPath, embed: undefined };
+  const params = new URLSearchParams(rawPath.slice(queryIndex + 1));
+  if (params.get("embed") !== "reply") {
+    return { path: rawPath, embed: undefined };
+  }
+  const rawMessageId = params.get("messageId")?.trim();
+  const messageId = rawMessageId ? Option.getOrUndefined(decodeMessageId(rawMessageId)) : undefined;
+  const rawItemId = params.get("itemId")?.trim();
+  const itemId = rawItemId ? Option.getOrUndefined(decodeTurnItemId(rawItemId)) : undefined;
+  return {
+    path: rawPath.slice(0, queryIndex),
+    embed: {
+      kind: "reply",
+      ...(messageId === undefined ? {} : { messageId }),
+      ...(itemId === undefined ? {} : { itemId }),
+    },
+  };
 }
 
 // Escapes even URL-safe punctuation, so a sentence's closing period never reads as part of an id.
@@ -202,16 +247,21 @@ function parseHostedThreadLink(href: string): ThreadLink | null {
 export function parseThreadLinkHref(href: string): ThreadLink | null {
   if (href.startsWith(HOSTED_PREFIX)) return parseHostedThreadLink(href);
   if (href.startsWith(V1_PREFIX)) {
-    const threadId = Option.getOrNull(decodeThreadId(href.slice(V1_PREFIX.length)));
-    return threadId === null ? null : { environmentId: null, threadId };
+    const { path, embed } = splitThreadLinkEmbed(href.slice(V1_PREFIX.length));
+    const threadId = Option.getOrNull(decodeThreadId(path));
+    return threadId === null
+      ? null
+      : { environmentId: null, threadId, ...(embed === undefined ? {} : { embed }) };
   }
   if (!href.startsWith(V2_PREFIX)) return null;
-  const path = href.slice(V2_PREFIX.length);
+  const { path, embed } = splitThreadLinkEmbed(href.slice(V2_PREFIX.length));
   const slash = path.indexOf("/");
   if (slash < 0) return null;
   const environmentId = Option.getOrNull(decodeEnvironmentId(path.slice(0, slash)));
   const threadId = Option.getOrNull(decodeThreadId(path.slice(slash + 1)));
-  return environmentId === null || threadId === null ? null : { environmentId, threadId };
+  return environmentId === null || threadId === null
+    ? null
+    : { environmentId, threadId, ...(embed === undefined ? {} : { embed }) };
 }
 
 function percentDecodedThreadLinkId(threadId: ThreadId): ThreadId | null {
@@ -258,14 +308,25 @@ export function guessThreadLinkRef(
 // become hosted links, which escape; v1 ids may be escaped because their readers also try decoding.
 const UNSAFE_HREF = /[\s<>\\\p{Cc}]/u;
 
-function threadLinkHref({ environmentId, threadId }: ThreadLink): string {
+function threadLinkEmbedQuery(embed: ThreadReplyEmbed | undefined): string {
+  if (embed?.kind !== "reply") return "";
+  const query = new URLSearchParams({ embed: "reply" });
+  if (embed.messageId !== undefined) query.set("messageId", embed.messageId);
+  if (embed.itemId !== undefined) query.set("itemId", embed.itemId);
+  return `?${query}`;
+}
+
+function threadLinkHref({ environmentId, threadId, embed }: ThreadLink): string {
+  const query = threadLinkEmbedQuery(embed);
   if (environmentId === null) {
-    return V1_PREFIX + (UNSAFE_HREF.test(threadId) ? encodeURIComponent(threadId) : threadId);
+    return (
+      V1_PREFIX + (UNSAFE_HREF.test(threadId) ? encodeURIComponent(threadId) : threadId) + query
+    );
   }
   // A v2 link splits at its first slash, so an environment id holding one cannot be written there.
   return environmentId.includes("/") || UNSAFE_HREF.test(environmentId + threadId)
     ? hostedThreadLink({ environmentId, threadId })
-    : `${V2_PREFIX}${environmentId}/${threadId}`;
+    : `${V2_PREFIX}${environmentId}/${threadId}${query}`;
 }
 
 const linkLabel = (label: string | undefined) =>

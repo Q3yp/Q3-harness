@@ -24,6 +24,8 @@ import {
   type ModelSelection,
   type OrchestrationV2Actor,
   type OrchestrationV2Command,
+  type OrchestrationV2GetThreadMessageInput,
+  type OrchestrationV2GetThreadMessageResult,
   type OrchestrationV2GetTurnItemResult,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2ConversationMessage,
@@ -65,6 +67,7 @@ import * as Stream from "effect/Stream";
 
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectStore from "./ProjectStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { projectedRowEncodedBytes } from "./threadHistoryPaging.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
@@ -444,6 +447,9 @@ export interface ThreadManagementServiceShape {
     readonly threadId: ThreadId;
     readonly itemId: TurnItemId;
   }) => Effect.Effect<OrchestrationV2GetTurnItemResult, Orchestrator.OrchestratorV2Error>;
+  readonly getThreadMessage: (
+    input: OrchestrationV2GetThreadMessageInput,
+  ) => Effect.Effect<OrchestrationV2GetThreadMessageResult, Orchestrator.OrchestratorV2Error>;
   readonly getThreadRecords: Orchestrator.OrchestratorV2["Service"]["getThreadRecords"];
   readonly getWorkspaceMoveBlocker: Orchestrator.OrchestratorV2["Service"]["getWorkspaceMoveBlocker"];
   readonly hasUnsettledCheckpointCapture: Orchestrator.OrchestratorV2["Service"]["hasUnsettledCheckpointCapture"];
@@ -643,6 +649,9 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const worktreeRestore = yield* ThreadWorktreeRestore;
+  const projectStore = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProjectStore.ProjectStoreV2),
+  );
 
   const assertProviderInstanceEnabled: ThreadManagementServiceShape["assertProviderInstanceEnabled"] =
     (input) =>
@@ -1999,6 +2008,131 @@ const make = Effect.gen(function* () {
         Effect.andThen(orchestrator.getTurnItem(input)),
         Effect.map((item) => ({ item: item === null ? null : projectTurnItemForDetail(item) })),
       );
+    }),
+    getThreadMessage: Effect.fn("ThreadManagementService.getThreadMessage")(function* (input) {
+      const shell = yield* orchestrator.getThreadShell(input.threadId);
+      if (shell === null || shell.deletedAt !== null) {
+        return { message: null };
+      }
+      yield* ensureProjectionTranscript(input.threadId);
+      const resolveCwd = Effect.fn("ThreadManagementService.resolveThreadCwd")(function* (thread: {
+        readonly projectId: ProjectId;
+        readonly worktreePath: string | null;
+        readonly activeWorkspace?: { readonly path: string } | null | undefined;
+      }) {
+        if (thread.activeWorkspace?.path) return thread.activeWorkspace.path;
+        if (thread.worktreePath !== null) return thread.worktreePath;
+        if (projectStore === undefined) return null;
+        return Option.getOrNull(
+          yield* projectStore.get(thread.projectId).pipe(
+            Effect.map(Option.map((project) => project.workspaceRoot)),
+            Effect.orElseSucceed(() => Option.none<string>()),
+          ),
+        );
+      });
+
+      const fromConversationMessage = (
+        thread: {
+          readonly id: ThreadId;
+          readonly title: string;
+          readonly projectId: ProjectId;
+          readonly worktreePath: string | null;
+          readonly activeWorkspace?: { readonly path: string } | null | undefined;
+        },
+        message: OrchestrationV2ConversationMessage,
+        itemId: TurnItemId | null = null,
+      ) =>
+        resolveCwd(thread).pipe(
+          Effect.map((cwd) => ({
+            message: {
+              threadId: thread.id,
+              threadTitle: thread.title,
+              projectId: thread.projectId,
+              cwd,
+              messageId: message.id,
+              itemId,
+              role: message.role === "user" ? ("user" as const) : ("assistant" as const),
+              text: message.text,
+              createdAt: message.createdAt,
+              updatedAt: message.updatedAt,
+            },
+          })),
+        );
+
+      if (input.messageId !== undefined) {
+        const records = yield* orchestrator.getThreadRecords(input.threadId, ["messages"], {
+          messageIds: [input.messageId],
+          turnItemTypes: [],
+        });
+        if (records.thread.deletedAt !== null) return { message: null };
+        const found = records.messages.find((candidate) => candidate.id === input.messageId);
+        if (found === undefined || found.role === "system") return { message: null };
+        return yield* fromConversationMessage(records.thread, found);
+      }
+
+      if (input.itemId !== undefined) {
+        const item = yield* orchestrator.getTurnItem({
+          threadId: input.threadId,
+          itemId: input.itemId,
+        });
+        const records = yield* orchestrator.getThreadRecords(input.threadId, [], {
+          turnItemTypes: [],
+        });
+        if (records.thread.deletedAt !== null) return { message: null };
+        if (item !== null) {
+          if (item.type === "assistant_message" || item.type === "user_message") {
+            const cwd = yield* resolveCwd(records.thread);
+            return {
+              message: {
+                threadId: records.thread.id,
+                threadTitle: records.thread.title,
+                projectId: records.thread.projectId,
+                cwd,
+                messageId: item.messageId,
+                itemId: item.id,
+                role: item.type === "user_message" ? "user" : "assistant",
+                text: item.text,
+                createdAt: item.updatedAt,
+                updatedAt: item.updatedAt,
+              },
+            };
+          }
+          if (item.type === "proposed_plan") {
+            const cwd = yield* resolveCwd(records.thread);
+            return {
+              message: {
+                threadId: records.thread.id,
+                threadTitle: records.thread.title,
+                projectId: records.thread.projectId,
+                cwd,
+                messageId: null,
+                itemId: item.id,
+                role: "assistant",
+                text: item.markdown,
+                createdAt: item.updatedAt,
+                updatedAt: item.updatedAt,
+              },
+            };
+          }
+          return { message: null };
+        }
+        // Fallback when a caller passes a messageId under itemId.
+        const fallbackId = MessageId.make(input.itemId);
+        const fallbackMessages = yield* orchestrator.getMessagesById(input.threadId, [fallbackId]);
+        const fallback = fallbackMessages.get(fallbackId);
+        if (fallback === undefined || fallback.role === "system") return { message: null };
+        return yield* fromConversationMessage(records.thread, fallback);
+      }
+
+      const records = yield* orchestrator.getThreadRecords(input.threadId, ["messages"], {
+        messageRoles: ["assistant"],
+        recentMessageLimit: 8,
+        turnItemTypes: [],
+      });
+      if (records.thread.deletedAt !== null) return { message: null };
+      const latest = records.messages.findLast((candidate) => candidate.text.trim().length > 0);
+      if (latest === undefined) return { message: null };
+      return yield* fromConversationMessage(records.thread, latest);
     }),
     getThreadRecords: Effect.fn("ThreadManagementService.getThreadRecords")(
       function (threadId, fields, filter) {

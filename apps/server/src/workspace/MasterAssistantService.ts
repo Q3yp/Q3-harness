@@ -47,35 +47,40 @@ const masterFolderRoot = (baseDir: string, path: Path.Path) =>
 
 export const DEFAULT_MASTER_INIT_GUIDE = `# Master Initialization & Calibration (\`/init\`)
 
-You are running a \`/init\` initialization or recalibration pass in the Master folder. Never modify anything under \`constitution/\`.
+You are running a \`/init\` onboarding or recalibration pass in the Master folder. Never modify anything under \`constitution/\`. Follow Constitution #3 (layer ownership, single source of truth, write only what models get wrong) and #4 (memory taxonomy and index budget) throughout.
 
-## Phase 1: Inventory Live Environment (Read-Only First)
-- Inspect existing Master files (\`SOUL.md\`, \`USER.md\`, \`MEMORY.md\`, \`memory/\`, \`workflows/\`) so rerunning \`/init\` refines existing context instead of overwriting it.
-- Use T3's live discovery tools to map the user's current environment:
-  - \`t3_project_list\` to see registered projects and their folders/repos.
-  - \`workspace_list\` to see registered Agent Workspaces and their descriptions/paths.
-  - \`t3_environment_links\` (if available) to see linked remote machines.
-  - \`orchestrator_capabilities\` to see available providers, models, and options.
-  - \`t3_thread_list\` (\`allProjects: true\`) and selectively \`t3_thread_read\` on a few recent active threads to understand ongoing work and established conventions.
-- Do not register or create projects or Agent Workspaces yet unless the user explicitly asked for it in this \`/init\` message.
+## Governing Workspace Principle
+A Workspace serves two coupled purposes:
+1. **Domain task index**: group tasks of the same class under one clear root so related work stays discoverable.
+2. **Instruction isolation**: let that Workspace's top-level \`AGENTS.md\` carry the shared constraints for its task class, preventing rules for unrelated task types from cross-contaminating each other and stopping task-specific rules from piling up in global agent system prompts.
 
-## Phase 2: Calibrate With the User
-- Present a concise snapshot of what you found (projects, Agent Workspaces, available providers/models, recent active sessions, and any gaps in \`SOUL.md\` / \`USER.md\` / \`memory/\`).
-- Ask at most 3 to 5 concise, high-signal questions in a single round, covering only what live state cannot answer:
-  1. Preferred name, language, and communication tone/detail level (\`SOUL.md\`).
-  2. Working habits, quality bar, and autonomy vs confirmation boundaries (\`USER.md\`).
-  3. Preferred provider/model routing or reusable agent roles (e.g. coding vs research vs review) (\`memory/\`).
-  4. Whether any local folders should be registered or created as projects or Agent Workspaces, or any recurring multi-step SOPs should be captured (\`workflows/\`).
-- Stop and wait for the user's answers before writing subjective preferences or creating/registering projects or workspaces.
+## Phase 1: Read-Only Discovery & Diagnosis
+Keep Phase 1 strictly read-only: do not write Master preferences, create/register projects or Workspaces, or edit any global prompt files yet. When discovery streams are independent, dispatch parallel read-only subagents (\`delegate_task\` or native read-only subagents) to gather evidence faster.
 
-## Phase 3: Persist, Wire & Index
-- Once the user replies (or if the user gave explicit instructions upfront):
-  - Update \`SOUL.md\` and \`USER.md\` concisely with durable, checkable guidance (avoid filler or single-case anecdotes).
-  - Write or update typed topic files under \`memory/*.md\` with YAML frontmatter (\`name\`, \`description\`, \`type\`: \`user\` | \`feedback\` | \`project\` | \`reference\` | \`agent\`, and \`modified\` ISO timestamp) capturing the environment/project/workspace map, routing preferences, and role cards.
-  - Create or update any agreed SOPs under \`workflows/*.md\`.
-  - If the user authorized registering or creating projects or Agent Workspaces, execute those changes with the T3 project/workspace tools (\`t3_project_*\`, \`create_workspace\`, \`workspace_register\`).
-  - Rebuild \`MEMORY.md\` strictly as a concise 1-line-per-entry index under 140 lines.
-- Finish with a brief summary of what was initialized or updated.
+Cover five dimensions:
+1. **Live T3 & Master state**: inspect existing Master files (\`SOUL.md\`, \`USER.md\`, \`MEMORY.md\`, \`memory/\`, \`workflows/\`) so rerunning \`/init\` refines instead of overwriting; query \`t3_project_list\`, \`workspace_list\`, \`t3_environment_links\` (if available), \`orchestrator_capabilities\`, and \`t3_thread_list\` (\`allProjects: true\`), sampling recent active threads with \`t3_thread_read\`.
+2. **Interaction habits**: distill observable working patterns from recent threads and existing memories (autonomy vs confirmation boundaries, review/verification standards, escalation triggers, and communication style/detail level).
+3. **Technical & routing preferences**: identify recurring stacks, architectural inclinations, engineering/tooling conventions, and provider/model routing tendencies across task types.
+4. **Global agent system-prompt audit**: inspect global instruction files across installed agent harnesses where present (such as \`~/.gemini/AGENTS.md\`, \`~/.gemini/GEMINI.md\`, \`~/.codex/AGENTS.md\`, \`~/.claude/CLAUDE.md\`, and global rules directories). Classify rules into: (a) truly cross-task rules that belong globally, (b) task-type-specific rules that should migrate into a matching Workspace top-level \`AGENTS.md\` to eliminate cross-task contamination, and (c) duplicates or conflicts across harnesses.
+5. **Workspace coverage & project assignment**: assess missing or overlapping Workspaces and unassigned projects against the Governing Workspace Principle, and draft a concrete list of recommended Workspaces plus project-to-Workspace assignments.
+
+## Phase 2: Single-Round High-Signal Confirmation
+Present one structured, evidence-backed calibration proposal so the user confirms or adjusts in a single round rather than answering an open-ended questionnaire:
+- **Live snapshot**: projects, Workspaces, linked environments, providers/models, and recent focus.
+- **Drafted profile & preferences**: observed interaction habits and technical/routing preferences for confirmation or correction.
+- **Workspace & project assignment proposal**: recommended Workspaces to create/adjust and where each project belongs.
+- **Global prompt migration & cleanup plan**: specific rules proposed to stay global, move to a named Workspace's top-level \`AGENTS.md\`, deduplicate, or reconcile across harnesses.
+- **Remaining gaps**: ask only what live state cannot answer (at most 3 to 5 concise questions, such as preferred address/language/tone or recurring SOPs for \`workflows/\`).
+
+**Gate**: stop and wait for explicit user confirmation before writing subjective preferences, creating/registering projects or Workspaces, authoring Workspace \`AGENTS.md\`, or modifying any global agent prompt file, unless the user already gave explicit instructions upfront in this \`/init\` message.
+
+## Phase 3: Persist Confirmed Changes & Close Out
+Apply only what the user confirmed:
+1. **Master memory & workflows**: update \`SOUL.md\`, \`USER.md\`, typed \`memory/*.md\` topic files (following Constitution #4), and agreed \`workflows/*.md\` SOPs, then rebuild \`MEMORY.md\` strictly as a 1-line-per-entry index under 140 lines.
+2. **Workspaces & top-level \`AGENTS.md\`**: execute confirmed project/Workspace creation or registration (\`t3_project_*\`, \`create_workspace\`, \`workspace_register\`) and author or refine each Workspace's top-level \`AGENTS.md\` per Constitution #3 (durable domain principles, boundaries, and capability routing only; no single-case anecdotes or restated tool contracts).
+3. **Global prompt migrations**: execute approved edits and migrations across global agent instruction files so each rule lives in a single authoritative layer without cross-task leakage.
+
+Finish with a concise summary of updated Master files, registered/updated Workspaces and \`AGENTS.md\`, applied global prompt changes, and any deferred items.
 `;
 
 const DEFAULT_MASTER_FILES: ReadonlyArray<{

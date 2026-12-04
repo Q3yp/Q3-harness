@@ -443,7 +443,7 @@ it.effect(
       assert.equal(completedMsg?.notification?.outcome, "completed");
       assert.include(
         completedMsg?.text ?? "",
-        `Workspace: projectId=${WORK_PROJECT_ID} | worktreePath=/tmp/worktrees/barn-planner | branch=feat/barn-planner | headSha=abc1234def5678`,
+        `Workspace: projectId=${WORK_PROJECT_ID} | worktreePath=/tmp/worktrees/barn-planner | branch=feat/barn-planner | headSha=abc1234def5678 | messageId=msg-assistant-1`,
       );
       assert.include(completedMsg?.text ?? "", "Implemented the FreeCAD pipeline");
       assert.equal(completedMsg?.dispatchMode.type, "queue_after_active");

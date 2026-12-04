@@ -94,9 +94,10 @@ import React, {
 } from "react";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
-import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
+import { isThreadReplyEmbedLink, parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { AssistantCitationEmbed } from "./chat/AssistantCitationChip";
 import { MarkdownThreadLink } from "./chat/MarkdownThreadLink";
+import { MarkdownThreadReplyDrawer } from "./chat/MarkdownThreadReplyDrawer";
 import { artifactTemplateFromHastProperties } from "@t3tools/shared/codexArtifactTemplates";
 import {
   decodeMarkdownLinkEscapes,
@@ -1177,6 +1178,9 @@ const ChatMarkdownRendererContext = React.createContext<
 // Isolate streamed source text from the renderer context; only offset-based renderers need it.
 const ChatMarkdownTextContext = React.createContext("");
 
+// Prevents an embedded thread reply from nesting further reply drawers inside itself.
+const ThreadReplyEmbedDepthContext = React.createContext(0);
+
 // A quote card is a block. These say nothing else shares its paragraph or list item on that side.
 const LIST_MARKER = String.raw`(?:[-*+]|\d+[.)])[ \t]+`;
 const CITATION_LEADS_BLOCK = new RegExp(
@@ -1219,13 +1223,18 @@ const CHAT_MARKDOWN_COMPONENTS = {
     }
     return <div {...props}>{children}</div>;
   },
-  p: function MarkdownParagraph({ node: _node, children, ...props }) {
-    const { skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
-    return (
-      <p {...props}>
-        {renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
-      </p>
-    );
+  p: function MarkdownParagraph({ node, children, ...props }) {
+    const { inline, skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
+    const embedDepth = use(ThreadReplyEmbedDepthContext);
+    const content = renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId);
+    if (!inline && embedDepth === 0 && node && hastContainsThreadReplyEmbed(node)) {
+      return (
+        <div {...props} className={cn("my-2.5", props.className)}>
+          {content}
+        </div>
+      );
+    }
+    return <p {...props}>{content}</p>;
   },
   blockquote: function MarkdownBlockquote({ node: _node, children, ...props }) {
     const m = useMessages();
@@ -1312,7 +1321,10 @@ const CHAT_MARKDOWN_COMPONENTS = {
       canOperatePreview,
       cwd,
       environmentId,
+      expandMedia,
+      headingLevelOffset,
       imageBaseDir,
+      inline,
       markdownFileLinkMetaByHref,
       threadRef,
       openMarkdownMedia,
@@ -1335,6 +1347,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       renderContextReference,
     } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
+    const embedDepth = use(ThreadReplyEmbedDepthContext);
     const citation = href ? parseAssistantCitationHref(href) : null;
     const before = node?.position?.start.offset;
     const after = node?.position?.end.offset;
@@ -1348,6 +1361,28 @@ const CHAT_MARKDOWN_COMPONENTS = {
       const written = hastPlainTextDeep(node);
       // An autolink's text is its own URL, which is no label.
       const label = written && parseThreadLinkHref(written) === null ? written : null;
+      if (!inline && embedDepth === 0 && isThreadReplyEmbedLink(threadLink) && environmentId) {
+        return (
+          <MarkdownThreadReplyDrawer
+            environmentId={environmentId}
+            threadRef={threadRef}
+            link={threadLink}
+            label={label}
+            renderMarkdown={({ text: replyText, cwd: replyCwd, threadRef: replyThreadRef }) => (
+              <ThreadReplyEmbedDepthContext value={embedDepth + 1}>
+                <ChatMarkdown
+                  text={replyText}
+                  cwd={replyCwd}
+                  threadRef={replyThreadRef}
+                  environmentId={replyThreadRef.environmentId}
+                  headingLevelOffset={headingLevelOffset + 1}
+                  onImageExpand={expandMedia}
+                />
+              </ThreadReplyEmbedDepthContext>
+            )}
+          />
+        );
+      }
       return environmentId ? (
         <MarkdownThreadLink
           environmentId={environmentId}
@@ -2085,6 +2120,17 @@ function hastTextHasChip(node: HastElement, skills: ReadonlyArray<ServerProvider
   );
 }
 
+function hastContainsThreadReplyEmbed(node: HastElement): boolean {
+  return node.children.some((child) => {
+    if (child.type !== "element") return false;
+    if (child.tagName === "a") {
+      const href = child.properties?.href;
+      return typeof href === "string" && isThreadReplyEmbedLink(parseThreadLinkHref(href));
+    }
+    return child.tagName !== "code" && hastContainsThreadReplyEmbed(child);
+  });
+}
+
 const HEADING_LEVELS: Record<string, number> = { h1: 1, h2: 2, h3: 3, h4: 4, h5: 5, h6: 6 };
 
 const markdownIslandOptionsByState = new WeakMap<
@@ -2100,6 +2146,7 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
     cwd,
     headingLevelOffset,
     imageBaseDir,
+    inline,
     inlineCodeFileLinkMetaByText,
     onTaskListChange,
     skills,
@@ -2130,6 +2177,7 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
           );
         }
         case "p":
+          return hastTextHasChip(node, skills) || (!inline && hastContainsThreadReplyEmbed(node));
         case "li":
           return hastTextHasChip(node, skills);
         default:

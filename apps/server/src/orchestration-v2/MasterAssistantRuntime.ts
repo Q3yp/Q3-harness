@@ -82,16 +82,16 @@ function selectCanonicalMasterThreadRow<
   );
 }
 
-function latestAssistantMessageText(
+function latestAssistantMessage(
   messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
   runId: string,
-): string | null {
+): { readonly id: MessageId; readonly text: string } | null {
   // Never fall back to a previous run's reply; a failed or silent turn must report no text.
   const forRun = messages.findLast(
     (message) =>
       message.role === "assistant" && message.runId === runId && message.text.trim().length > 0,
   );
-  return forRun?.text ?? null;
+  return forRun === undefined ? null : { id: forRun.id, text: forRun.text };
 }
 
 function describeRuntimeRequest(
@@ -701,7 +701,8 @@ export const make = Effect.gen(function* () {
     }
 
     const link = yield* formatTargetLink(thread.id, thread.title);
-    const rawLastMessage = latestAssistantMessageText(messages, event.payload.id);
+    const lastMessage = latestAssistantMessage(messages, event.payload.id);
+    const rawLastMessage = lastMessage?.text ?? null;
     const shell =
       status === "failed"
         ? yield* projections.getThreadShell(thread.id).pipe(Effect.orElseSucceed(() => null))
@@ -754,6 +755,9 @@ export const make = Effect.gen(function* () {
     }
     if (headSha !== null) {
       workspaceParts.push(`headSha=${headSha}`);
+    }
+    if (lastMessage !== null) {
+      workspaceParts.push(`messageId=${lastMessage.id}`);
     }
     const lines: Array<string> = [header, `Workspace: ${workspaceParts.join(" | ")}`];
     if (failureMessage) {

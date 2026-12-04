@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  MessageId,
+  ThreadId,
+  TurnItemId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { mFallback } from "gt-i18n";
 import type { M } from "gt-i18n";
 import remarkParse from "remark-parse";
@@ -9,7 +15,9 @@ import {
   formatHostedThreadLink,
   formatThreadLink,
   guessThreadLinkRef,
+  hasThreadLinks,
   hostedThreadLink,
+  isThreadReplyEmbedLink,
   parseThreadLinkHref,
   replaceThreadLinks,
   threadLinkCandidates,
@@ -758,5 +766,45 @@ describe("hosted thread links", () => {
     const v1Relabeled = relabelThreadLinks("[old](t3-thread://v1/work%20item)", local, titles);
     expect(linkUrl(v1Relabeled)).toBe("t3-thread://v1/work%20item");
     expect(formatThreadLink(v1("work item"))).toBe("<t3-thread://v1/work%20item>");
+  });
+
+  it("parses and formats inline thread reply embed links with optional messageId or itemId", () => {
+    const latestV2 = parseThreadLinkHref("t3-thread://v2/env-1/thread-42?embed=reply");
+    expect(latestV2).toEqual({
+      environmentId: EnvironmentId.make("env-1"),
+      threadId: ThreadId.make("thread-42"),
+      embed: { kind: "reply" },
+    });
+    expect(isThreadReplyEmbedLink(latestV2)).toBe(true);
+    expect(isThreadReplyEmbedLink(parseThreadLinkHref("t3-thread://v2/env-1/thread-42"))).toBe(
+      false,
+    );
+
+    const pinnedMessage = parseThreadLinkHref(
+      "t3-thread://v2/env-1/thread-42?embed=reply&messageId=msg%3A99",
+    );
+    expect(pinnedMessage).toEqual({
+      environmentId: EnvironmentId.make("env-1"),
+      threadId: ThreadId.make("thread-42"),
+      embed: { kind: "reply", messageId: MessageId.make("msg:99") },
+    });
+
+    const pinnedItemV1 = parseThreadLinkHref("t3-thread://v1/thread-42?embed=reply&itemId=item-7");
+    expect(pinnedItemV1).toEqual({
+      environmentId: null,
+      threadId: ThreadId.make("thread-42"),
+      embed: { kind: "reply", itemId: TurnItemId.make("item-7") },
+    });
+
+    const formatted = formatThreadLink(pinnedMessage!, "Audit summary");
+    expect(formatted).toBe(
+      "[Audit summary](t3-thread://v2/env-1/thread-42?embed=reply&messageId=msg%3A99)",
+    );
+    expect(hasThreadLinks(formatted)).toBe(true);
+    expect(threadLinkRefs(formatted, local)).toEqual([ref("env-1", "thread-42")]);
+
+    const nonReplyQuery = parseThreadLinkHref("t3-thread://v2/env-1/thread-42?mode=other");
+    expect(nonReplyQuery?.embed).toBeUndefined();
+    expect(isThreadReplyEmbedLink(nonReplyQuery)).toBe(false);
   });
 });

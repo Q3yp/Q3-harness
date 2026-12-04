@@ -4454,6 +4454,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   stopWorkflow: "orchestration.stopWorkflow",
   forceStopThread: "orchestration.forceStopThread",
   getTurnItem: "orchestration.getTurnItem",
+  getThreadMessage: "orchestration.getThreadMessage",
   launchThread: "orchestration.launchThread",
   subscribeShell: "orchestration.subscribeShell",
   subscribeThread: "orchestration.subscribeThread",
@@ -5021,6 +5022,33 @@ export const OrchestrationV2GetTurnItemResult = Schema.Struct({
 });
 export type OrchestrationV2GetTurnItemResult = typeof OrchestrationV2GetTurnItemResult.Type;
 
+export const OrchestrationV2GetThreadMessageInput = Schema.Struct({
+  threadId: ThreadId,
+  messageId: Schema.optionalKey(MessageId),
+  itemId: Schema.optionalKey(TurnItemId),
+});
+export type OrchestrationV2GetThreadMessageInput = typeof OrchestrationV2GetThreadMessageInput.Type;
+
+export const OrchestrationV2ThreadMessagePreview = Schema.Struct({
+  threadId: ThreadId,
+  threadTitle: Schema.String,
+  projectId: ProjectId,
+  cwd: Schema.NullOr(Schema.String),
+  messageId: Schema.NullOr(MessageId),
+  itemId: Schema.NullOr(TurnItemId),
+  role: Schema.Literals(["assistant", "user"]),
+  text: Schema.String,
+  createdAt: Schema.DateTimeUtc,
+  updatedAt: Schema.DateTimeUtc,
+});
+export type OrchestrationV2ThreadMessagePreview = typeof OrchestrationV2ThreadMessagePreview.Type;
+
+export const OrchestrationV2GetThreadMessageResult = Schema.Struct({
+  message: Schema.NullOr(OrchestrationV2ThreadMessagePreview),
+});
+export type OrchestrationV2GetThreadMessageResult =
+  typeof OrchestrationV2GetThreadMessageResult.Type;
+
 const WORKFLOW_SCRIPT_ERROR_MESSAGES = {
   "invalid-path": "Workflow scripts must be absolute .js paths.",
   "root-unavailable": "Script root unavailable.",
@@ -5171,6 +5199,10 @@ export const OrchestrationV2RpcSchemas = {
   getTurnItem: {
     input: OrchestrationV2GetTurnItemInput,
     output: OrchestrationV2GetTurnItemResult,
+  },
+  getThreadMessage: {
+    input: OrchestrationV2GetThreadMessageInput,
+    output: OrchestrationV2GetThreadMessageResult,
   },
   launchThread: {
     input: OrchestrationV2ThreadLaunchInput,
