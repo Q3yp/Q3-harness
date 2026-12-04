@@ -58,6 +58,7 @@ import {
   isWorkspaceContinuationMessage,
   type MessageId,
   type OrchestrationV2IdleCompaction,
+  type OrchestrationV2Notification,
   type WorktreeSetupSnapshot,
   type OrchestrationV2ProjectedTurnItem,
   type RunAttemptId,
@@ -1642,9 +1643,74 @@ function deriveTimelineTurnFolds(
   });
 }
 
+const MASTER_TRACKED_THREAD_CALLBACK_RE =
+  /^Tracked thread (completed|failed|needs (?:input|approval|attention)):/u;
+const MASTER_DELEGATED_TASK_CALLBACK_RE =
+  /^(?:Delegated task|User-requested subagent task)\s+\S[^\r\n]*(?:\[(completed|failed|cancelled|interrupted)\]|reached a terminal state)/u;
+
+function masterChildCallbackInfo(entry: TimelineEntry): {
+  readonly runId: RunId | null;
+  readonly outcome: OrchestrationV2Notification["outcome"];
+} | null {
+  if (entry.kind === "work") {
+    const item = entry.entry.projectedItem?.item ?? entry.entry.structuredPayload;
+    if (item?.type !== "notification") return null;
+    if (
+      item.source.kind !== "master_thread" &&
+      item.source.kind !== "delegated_task" &&
+      item.source.kind !== "subagent"
+    ) {
+      return null;
+    }
+    return {
+      runId: entry.entry.runId ?? item.runId ?? null,
+      outcome: item.outcome,
+    };
+  }
+  if (entry.kind === "message") {
+    const { message } = entry;
+    if (
+      message.role !== "user" ||
+      message.createdBy !== "agent" ||
+      message.creationSource !== "server" ||
+      message.scheduledTaskId !== undefined ||
+      message.context?.guest !== undefined ||
+      message.senderThreadId !== undefined ||
+      message.linkedSender !== undefined ||
+      (message.attachments?.length ?? 0) > 0
+    ) {
+      return null;
+    }
+    const trimmed = message.text.trimStart();
+    const trackedMatch = MASTER_TRACKED_THREAD_CALLBACK_RE.exec(trimmed);
+    if (trackedMatch !== null) {
+      const state = trackedMatch[1];
+      return {
+        runId: message.runId ?? null,
+        outcome: state === "failed" ? "failed" : state === "completed" ? "completed" : "updated",
+      };
+    }
+    const delegatedMatch = MASTER_DELEGATED_TASK_CALLBACK_RE.exec(trimmed);
+    if (delegatedMatch !== null) {
+      const status = delegatedMatch[1];
+      return {
+        runId: message.runId ?? null,
+        outcome:
+          status === "failed"
+            ? "failed"
+            : status === "cancelled" || status === "interrupted"
+              ? "cancelled"
+              : "completed",
+      };
+    }
+  }
+  return null;
+}
+
 export function deriveMessagesTimelineRows(
   input: {
     timelineEntries: ReadonlyArray<TimelineEntry>;
+    isMasterThread?: boolean;
     pendingApprovalRequestIds?: ReadonlySet<RuntimeRequestId>;
     latestRun?: TimelineLatestRun | null;
     /** The usage-limited run whose failure row the recovery notice replaces. */
@@ -1762,6 +1828,31 @@ export function deriveMessagesTimelineRows(
   }
   const runIdIsActiveResponse = (runId: RunId | null | undefined) =>
     runId == null ? runlessWorkActive : activeVisualResponseRunIds.has(runId);
+  const runsWithAssistantReply = new Set<RunId>();
+  if (input.isMasterThread) {
+    for (const entry of input.timelineEntries) {
+      if (
+        entry.kind === "message" &&
+        entry.message.role === "assistant" &&
+        entry.message.runId != null &&
+        entry.message.text.trim().length > 0
+      ) {
+        runsWithAssistantReply.add(entry.message.runId);
+      }
+    }
+  }
+  const shouldHideMasterCallbackEntry = (entry: TimelineEntry): boolean => {
+    if (!input.isMasterThread) return false;
+    const callback = masterChildCallbackInfo(entry);
+    if (callback === null) return false;
+    const needsAttention =
+      callback.outcome === "failed" ||
+      callback.outcome === "updated" ||
+      (callback.runId !== null && failedRunIds.has(callback.runId));
+    if (!needsAttention) return true;
+    if (callback.runId !== null && runIdIsActiveResponse(callback.runId)) return true;
+    return callback.runId !== null && runsWithAssistantReply.has(callback.runId);
+  };
   const workEntryIsInActiveRun = (entry: WorkLogEntry) =>
     input.isWorking &&
     entry.toolLifecycleStatus === "inProgress" &&
@@ -2105,6 +2196,9 @@ export function deriveMessagesTimelineRows(
     }
 
     if (timelineEntry.kind === "work") {
+      if (shouldHideMasterCallbackEntry(timelineEntry)) {
+        continue;
+      }
       if (
         isPendingApproval(timelineEntry.entry) ||
         (timelineEntry.entry.runId != null && itemizedRunIds.has(timelineEntry.entry.runId)) ||
@@ -2358,7 +2452,10 @@ export function deriveMessagesTimelineRows(
       continue;
     }
 
-    if (isWorkspaceContinuationMessage(timelineEntry.message)) {
+    if (
+      isWorkspaceContinuationMessage(timelineEntry.message) ||
+      shouldHideMasterCallbackEntry(timelineEntry)
+    ) {
       continue;
     }
 
