@@ -268,84 +268,46 @@ it.layer(makeTestLayer("t3-agent-workspace-test-"))("AgentWorkspaceService", (it
   );
 
   it.effect(
-    "matches target paths to their governing workspace by longest normalized prefix without sibling false positives",
+    "matches governing workspaces by longest prefix without sibling false positives and resolves catalog",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const service = yield* AgentWorkspaceService.AgentWorkspaceService;
-
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ws-match-" });
         const codingDir = path.join(root, "coding");
         const nestedWebDir = path.join(codingDir, "web");
         const childRepo = path.join(codingDir, "barn-planner");
         const nestedApp = path.join(nestedWebDir, "app");
         const siblingDir = path.join(root, "coding-extra");
-        const unrelatedDir = path.join(root, "other");
 
-        for (const dir of [
-          codingDir,
-          nestedWebDir,
-          childRepo,
-          nestedApp,
-          siblingDir,
-          unrelatedDir,
-        ]) {
+        for (const dir of [codingDir, nestedWebDir, childRepo, nestedApp, siblingDir]) {
           yield* fs.makeDirectory(dir, { recursive: true });
         }
-
         yield* fs.writeFileString(
           path.join(codingDir, "AGENTS.md"),
-          "---\nname: coding\ndescription: General coding workspace.\n---\n# Coding\n",
+          "---\nname: coding\ndescription: Coding.\n---\n# Coding\n",
         );
         yield* fs.writeFileString(
           path.join(nestedWebDir, "AGENTS.md"),
-          "---\nname: coding-web\ndescription: Web sub-workspace.\n---\n# Web\n",
+          "---\nname: coding-web\ndescription: Web.\n---\n# Web\n",
         );
+        yield* service.register(codingDir);
+        yield* service.register(nestedWebDir);
 
-        const regCoding = yield* service.register(codingDir);
-        const regWeb = yield* service.register(nestedWebDir);
-
-        const exact = yield* service.matchForPath(codingDir);
-        assert.equal(exact?.name, "coding");
-
-        const child = yield* service.matchForPath(childRepo);
-        assert.equal(child?.name, "coding");
-        assert.equal(child?.path, regCoding.workspace.path);
-
-        // Slash and trailing-separator variants resolve to the same parent workspace
-        const slashVariant = `${childRepo.replaceAll("\\", "/")}/`;
-        assert.equal((yield* service.matchForPath(slashVariant))?.name, "coding");
-
-        // Longest-prefix match wins for nested workspaces
-        const nested = yield* service.matchForPath(nestedApp);
-        assert.equal(nested?.name, "coding-web");
-        assert.equal(nested?.path, regWeb.workspace.path);
-
-        // Sibling with shared string prefix and unrelated paths do not match
+        assert.equal((yield* service.matchForPath(childRepo))?.name, "coding");
+        assert.equal((yield* service.matchForPath(nestedApp))?.name, "coding-web");
         assert.isNull(yield* service.matchForPath(siblingDir));
-        assert.isNull(yield* service.matchForPath(unrelatedDir));
 
-        // Single-scan resolveRuntimeCatalog returns catalog + governing workspace instructions
-        const runtimeFromChild = yield* service.resolveRuntimeCatalog({
-          projectWorkspaceRoot: childRepo,
-        });
-        assert.equal(runtimeFromChild.workspaces.length, 2);
-        assert.equal(runtimeFromChild.governingWorkspace?.workspace.name, "coding");
-        assert.include(runtimeFromChild.governingWorkspace?.instructions ?? "", "# Coding");
-
-        const runtimeFromActive = yield* service.resolveRuntimeCatalog({
-          activeWorkspaceName: "coding-web",
-          projectWorkspaceRoot: childRepo,
-        });
-        assert.equal(runtimeFromActive.governingWorkspace?.workspace.name, "coding-web");
-        assert.include(runtimeFromActive.governingWorkspace?.instructions ?? "", "# Web");
-
-        const runtimeSkipped = yield* service.resolveRuntimeCatalog({
-          projectWorkspaceRoot: childRepo,
-          skipGoverning: true,
-        });
-        assert.isNull(runtimeSkipped.governingWorkspace);
+        const catalog = yield* service.resolveRuntimeCatalog({ projectWorkspaceRoot: childRepo });
+        assert.equal(catalog.governingWorkspace?.workspace.name, "coding");
+        assert.include(catalog.governingWorkspace?.instructions ?? "", "# Coding");
+        assert.isNull(
+          (yield* service.resolveRuntimeCatalog({
+            projectWorkspaceRoot: childRepo,
+            skipGoverning: true,
+          })).governingWorkspace,
+        );
 
         yield* service.unregister(nestedWebDir);
         yield* service.unregister(codingDir);

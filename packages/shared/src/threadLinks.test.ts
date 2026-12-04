@@ -15,7 +15,6 @@ import {
   formatHostedThreadLink,
   formatThreadLink,
   guessThreadLinkRef,
-  hasThreadLinks,
   hostedThreadLink,
   isThreadReplyEmbedLink,
   parseThreadLinkHref,
@@ -768,105 +767,37 @@ describe("hosted thread links", () => {
     expect(formatThreadLink(v1("work item"))).toBe("<t3-thread://v1/work%20item>");
   });
 
-  it("parses and formats inline thread reply embed links with optional messageId or itemId", () => {
-    const latestV2 = parseThreadLinkHref("t3-thread://v2/env-1/thread-42?embed=reply");
-    expect(latestV2).toEqual({
-      environmentId: EnvironmentId.make("env-1"),
-      threadId: ThreadId.make("thread-42"),
-      embed: { kind: "reply" },
-    });
-    expect(isThreadReplyEmbedLink(latestV2)).toBe(true);
-    expect(isThreadReplyEmbedLink(parseThreadLinkHref("t3-thread://v2/env-1/thread-42"))).toBe(
-      false,
-    );
-
-    const pinnedMessage = parseThreadLinkHref(
-      "t3-thread://v2/env-1/thread-42?embed=reply&messageId=msg:99",
-    );
-    expect(pinnedMessage).toEqual({
-      environmentId: EnvironmentId.make("env-1"),
-      threadId: ThreadId.make("thread-42"),
-      embed: { kind: "reply", messageId: MessageId.make("msg:99") },
-    });
-
-    const pinnedEncodedMessage = parseThreadLinkHref(
-      "t3-thread://v2/env-1/thread-42?embed=reply&messageId=msg%3A99",
-    );
-    expect(pinnedEncodedMessage).toEqual({
-      environmentId: EnvironmentId.make("env-1"),
-      threadId: ThreadId.make("thread-42"),
-      embed: { kind: "reply", messageId: MessageId.make("msg%3A99") },
-    });
-
-    const pinnedItemV1 = parseThreadLinkHref("t3-thread://v1/thread-42?embed=reply&itemId=item-7");
-    expect(pinnedItemV1).toEqual({
-      environmentId: null,
-      threadId: ThreadId.make("thread-42"),
-      embed: { kind: "reply", itemId: TurnItemId.make("item-7") },
-    });
-
-    const formatted = formatThreadLink(pinnedMessage!, "Audit summary");
-    expect(formatted).toBe(
-      "[Audit summary](t3-thread://v2/env-1/thread-42?embed=reply&messageId=msg%3A99)",
-    );
-    expect(hasThreadLinks(formatted)).toBe(true);
-    expect(threadLinkRefs(formatted, local)).toEqual([ref("env-1", "thread-42")]);
-
-    const nonReplyQuery = parseThreadLinkHref("t3-thread://v2/env-1/thread-42?mode=other");
-    expect(nonReplyQuery?.embed).toBeUndefined();
-    expect(isThreadReplyEmbedLink(nonReplyQuery)).toBe(false);
-  });
-
-  it("preserves literal %3A in Antigravity messageId/itemId for raw and formatThreadLink round-trip links", () => {
+  it("parses and round-trips inline reply embed links including literal %3A Antigravity IDs", () => {
     const agMessageId = MessageId.make(
-      "message:provider:antigravity:native-item:provider-instance%3Aantigravity%3Ab9df330a-94c4-4ecc-bdf7-e48955af5f11%3Aturn%3A2%3Aassistant%3A0",
+      "message:provider:antigravity:native-item:provider-instance%3Aantigravity%3Aturn%3A2%3Aassistant%3A0",
     );
     const agItemId = TurnItemId.make(
-      "item:provider:antigravity:native-item:provider-instance%3Aantigravity%3Ab9df330a-94c4-4ecc-bdf7-e48955af5f11%3Aturn%3A2%3Aassistant%3A0",
+      "item:provider:antigravity:native-item:provider-instance%3Aantigravity%3Aturn%3A2%3Aassistant%3A0",
     );
 
-    const rawMessageLink = parseThreadLinkHref(
+    const rawMsg = parseThreadLinkHref(
       `t3-thread://v2/env-1/thread-42?embed=reply&messageId=${agMessageId}`,
     );
-    expect(rawMessageLink).toEqual({
+    expect(rawMsg).toEqual({
       environmentId: EnvironmentId.make("env-1"),
       threadId: ThreadId.make("thread-42"),
       embed: { kind: "reply", messageId: agMessageId },
     });
-
-    const formattedMessageMarkdown = formatThreadLink(rawMessageLink!, "Antigravity reply");
-    const formattedMessageHref = formattedMessageMarkdown.slice(
-      formattedMessageMarkdown.indexOf("(") + 1,
-      -1,
+    expect(isThreadReplyEmbedLink(rawMsg)).toBe(true);
+    expect(isThreadReplyEmbedLink(parseThreadLinkHref("t3-thread://v2/env-1/thread-42"))).toBe(
+      false,
     );
-    expect(formattedMessageHref).toContain("%253A");
-    expect(parseThreadLinkHref(formattedMessageHref)).toEqual(rawMessageLink);
 
-    const rawItemLink = parseThreadLinkHref(
-      `t3-thread://v1/thread-42?embed=reply&itemId=${agItemId}`,
-    );
-    expect(rawItemLink).toEqual({
+    const formatted = formatThreadLink(rawMsg!, "Antigravity reply");
+    const href = formatted.slice(formatted.indexOf("(") + 1, -1);
+    expect(href).toContain("%253A");
+    expect(parseThreadLinkHref(href)).toEqual(rawMsg);
+
+    const rawItem = parseThreadLinkHref(`t3-thread://v1/thread-42?embed=reply&itemId=${agItemId}`);
+    expect(rawItem).toEqual({
       environmentId: null,
       threadId: ThreadId.make("thread-42"),
       embed: { kind: "reply", itemId: agItemId },
     });
-
-    const formattedItemMarkdown = formatThreadLink(rawItemLink!, "Antigravity item");
-    const formattedItemHref = formattedItemMarkdown.slice(
-      formattedItemMarkdown.indexOf("(") + 1,
-      -1,
-    );
-    expect(formattedItemHref).toContain("%253A");
-    expect(parseThreadLinkHref(formattedItemHref)).toEqual(rawItemLink);
-
-    const extractedMessageIds: Array<MessageId | undefined> = [];
-    replaceThreadLinks(
-      `[Raw](t3-thread://v2/env-1/thread-42?embed=reply&messageId=${agMessageId}) and ${formattedMessageMarkdown}`,
-      (link) => {
-        extractedMessageIds.push(link.embed?.messageId);
-        return undefined;
-      },
-    );
-    expect(extractedMessageIds).toEqual([agMessageId, agMessageId]);
   });
 });

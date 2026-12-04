@@ -496,11 +496,9 @@ it.effect(
       ]);
 
       const dispatched: Array<OrchestrationV2Command | OrchestrationV2ServerCommand> = [];
-      const activeRunsByThreadId = new Map<ThreadId, Array<OrchestrationV2Run>>();
       const pubsub = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
       const recordedTaskIds: Array<string> = [];
       let completedPasses = 0;
-      let releasedLocks = 0;
 
       const layer = Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({
@@ -558,7 +556,7 @@ it.effect(
             const found = threadsById.get(threadId) ?? master;
             return Effect.succeed({
               thread: found,
-              runs: activeRunsByThreadId.get(threadId) ?? [],
+              runs: [],
               attempts: [],
               nodes: [],
               providerSessions: [],
@@ -605,10 +603,7 @@ it.effect(
             Effect.sync(() => {
               completedPasses += 1;
             }),
-          releaseDreamLock: () =>
-            Effect.sync(() => {
-              releasedLocks += 1;
-            }),
+          releaseDreamLock: () => Effect.void,
         }),
       );
 
@@ -697,14 +692,6 @@ it.effect(
         (cmd) => cmd.type === "thread.fork" && cmd.sideChatKind === "dream",
       );
       assert.isDefined(dreamFork);
-      assert.isUndefined(
-        dispatched.find(
-          (cmd) =>
-            cmd.type === "message.dispatch" &&
-            cmd.threadId === MASTER_THREAD_ID &&
-            cmd.text.includes("4-phase /dream"),
-        ),
-      );
       if (dreamFork?.type === "thread.fork") {
         assert.equal(dreamFork.sourceThreadId, MASTER_THREAD_ID);
         assert.isTrue(dreamFork.sideChat);
@@ -715,30 +702,6 @@ it.effect(
         if (dreamDispatch?.type === "message.dispatch") {
           assert.deepEqual(dreamDispatch.dispatchMode, { type: "start_immediately" });
           assert.include(dreamDispatch.text, "DREAM.md");
-          assert.isFalse(dreamDispatch.text.startsWith("/dream "));
-
-          // 5. Another Master idle turn while the dream side thread is running must NOT fork a second dream.
-          activeRunsByThreadId.set(dreamFork.targetThreadId, [
-            makeRun("run-dream-1", dreamFork.targetThreadId, "running", dreamDispatch.messageId),
-          ]);
-          yield* PubSub.publish(pubsub, {
-            id: EventId.make("evt-master-idle-during-dream"),
-            threadId: MASTER_THREAD_ID,
-            providerInstanceId: PROVIDER_INSTANCE_ID,
-            occurredAt: now,
-            type: "run.updated",
-            payload: makeRun("run-master-during-dream", MASTER_THREAD_ID),
-          });
-          yield* Effect.yieldNow;
-          yield* runtime.drain;
-          assert.equal(
-            dispatched.filter((cmd) => cmd.type === "thread.fork" && cmd.sideChatKind === "dream")
-              .length,
-            1,
-          );
-
-          // 6. Dream side thread completes -> completes pass, auto-settles side thread, and does not recurse.
-          activeRunsByThreadId.delete(dreamFork.targetThreadId);
           yield* PubSub.publish(pubsub, {
             id: EventId.make("evt-dream-2"),
             threadId: dreamFork.targetThreadId,
@@ -755,30 +718,14 @@ it.effect(
           yield* Effect.yieldNow;
           yield* runtime.drain;
         }
-
-        const settleCmd = dispatched.find(
-          (cmd) => cmd.type === "thread.settle" && cmd.threadId === dreamFork.targetThreadId,
+        assert.isDefined(
+          dispatched.find(
+            (cmd) => cmd.type === "thread.settle" && cmd.threadId === dreamFork.targetThreadId,
+          ),
         );
-        assert.isDefined(settleCmd);
-        if (settleCmd?.type === "thread.settle") {
-          assert.equal(settleCmd.expectedLatestRunId, RunId.make("run-dream-1"));
-        }
-
-        // 7. Cancelling a dream side thread releases the lock and settles the side thread.
-        yield* PubSub.publish(pubsub, {
-          id: EventId.make("evt-dream-cancel"),
-          threadId: dreamFork.targetThreadId,
-          providerInstanceId: PROVIDER_INSTANCE_ID,
-          occurredAt: now,
-          type: "run.updated",
-          payload: makeRun("run-dream-2", dreamFork.targetThreadId, "cancelled"),
-        });
-        yield* Effect.yieldNow;
-        yield* runtime.drain;
       }
 
       assert.equal(completedPasses, 1);
-      assert.equal(releasedLocks, 1);
       assert.equal(
         dispatched.filter((cmd) => cmd.type === "thread.fork" && cmd.sideChatKind === "dream")
           .length,

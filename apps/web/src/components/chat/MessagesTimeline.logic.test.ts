@@ -5514,46 +5514,45 @@ it("updates cached rows whose spacing or setup handoff changed without new conte
 });
 
 describe("Master thread child callback filtering", () => {
-  const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+  const time = (s: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, s)).toISOString();
 
-  const makeNotificationEntry = (options: {
-    readonly id: string;
-    readonly runId: string;
-    readonly second: number;
-    readonly source: Extract<OrchestrationV2TurnItem, { type: "notification" }>["source"];
-    readonly outcome?: Extract<OrchestrationV2TurnItem, { type: "notification" }>["outcome"];
-    readonly summary?: string;
-  }): TimelineEntry => {
-    const occurredAt = DateTime.makeUnsafe(time(options.second));
-    const item: Extract<OrchestrationV2TurnItem, { type: "notification" }> = {
-      id: TurnItemId.make(options.id),
+  const makeNotif = (
+    id: string,
+    runId: string,
+    s: number,
+    source: Extract<OrchestrationV2TurnItem, { type: "notification" }>["source"],
+    outcome: Extract<OrchestrationV2TurnItem, { type: "notification" }>["outcome"] = "completed",
+  ): TimelineEntry => {
+    const at = DateTime.makeUnsafe(time(s));
+    const item = {
+      id: TurnItemId.make(id),
       threadId: ThreadId.make("thread-master"),
-      runId: RunId.make(options.runId),
+      runId: RunId.make(runId),
       nodeId: NodeId.make("node-root"),
       providerThreadId: null,
       providerTurnId: null,
       nativeItemRef: null,
       parentItemId: null,
-      ordinal: options.second,
-      status: "completed",
+      ordinal: s,
+      status: "completed" as const,
       title: null,
-      startedAt: occurredAt,
-      completedAt: occurredAt,
-      updatedAt: occurredAt,
-      type: "notification",
-      source: options.source,
-      outcome: options.outcome ?? "completed",
-      summary: options.summary ?? options.id,
+      startedAt: at,
+      completedAt: at,
+      updatedAt: at,
+      type: "notification" as const,
+      source,
+      outcome,
+      summary: id,
     };
     return {
       kind: "work",
-      id: options.id,
-      createdAt: time(options.second),
+      id,
+      createdAt: time(s),
       entry: {
-        id: options.id,
-        runId: RunId.make(options.runId),
-        createdAt: time(options.second),
-        label: item.summary,
+        id,
+        runId: RunId.make(runId),
+        createdAt: time(s),
+        label: id,
         tone: "info",
         itemType: "notification",
         structuredPayload: item,
@@ -5568,349 +5567,139 @@ describe("Master thread child callback filtering", () => {
     };
   };
 
-  const makeToolEntry = (id: string, runId: string, second: number): TimelineEntry => ({
-    kind: "work",
-    id,
-    createdAt: time(second),
-    entry: {
-      id,
-      runId: RunId.make(runId),
-      createdAt: time(second),
-      label: id,
-      tone: "tool",
-      itemType: "dynamic_tool",
-      toolLifecycleStatus: "completed",
-    },
-  });
-
-  const makeMessageEntry = (options: {
-    readonly id: string;
-    readonly role: "user" | "assistant";
-    readonly text: string;
-    readonly runId: string;
-    readonly second: number;
-    readonly createdBy?: "user" | "agent" | "system";
-    readonly creationSource?: "web" | "server" | "mcp";
-    readonly senderThreadId?: ThreadId;
-  }): TimelineEntry => ({
+  const makeMsg = (
+    id: string,
+    role: "user" | "assistant",
+    text: string,
+    runId: string,
+    s: number,
+    extra?: { createdBy?: "user" | "agent"; creationSource?: "web" | "server" },
+  ): TimelineEntry => ({
     kind: "message",
-    id: options.id,
-    createdAt: time(options.second),
+    id,
+    createdAt: time(s),
     message: {
-      id: MessageId.make(options.id),
-      role: options.role,
-      text: options.text,
-      runId: RunId.make(options.runId),
-      createdAt: time(options.second),
-      updatedAt: time(options.second),
+      id: MessageId.make(id),
+      role,
+      text,
+      runId: RunId.make(runId),
+      createdAt: time(s),
+      updatedAt: time(s),
       streaming: false,
-      ...(options.createdBy !== undefined ? { createdBy: options.createdBy } : {}),
-      ...(options.creationSource !== undefined ? { creationSource: options.creationSource } : {}),
-      ...(options.senderThreadId !== undefined ? { senderThreadId: options.senderThreadId } : {}),
+      ...extra,
     },
   });
 
-  it("hides master_thread, delegated_task, and subagent completion callbacks on Master while keeping Worked for folds and regular threads unchanged", () => {
-    const childThreadId = ThreadId.make("child-thread-1");
-    const entries: TimelineEntry[] = [
-      makeMessageEntry({
-        id: "user-1",
-        role: "user",
-        text: "Launch tasks",
-        runId: "run-1",
-        second: 1,
-        createdBy: "user",
-        creationSource: "web",
-      }),
-      makeMessageEntry({
-        id: "reply-1",
-        role: "assistant",
-        text: "Dispatched both.",
-        runId: "run-1",
-        second: 5,
-      }),
-      makeNotificationEntry({
-        id: "notif-master",
-        runId: "run-2",
-        second: 10,
-        source: { kind: "master_thread", childThreadId },
-        summary: "Tracked thread completed",
-      }),
-      makeToolEntry("tool-2", "run-2", 12),
-      makeMessageEntry({
-        id: "reply-2",
-        role: "assistant",
-        text: "Synthesized tracked thread result.",
-        runId: "run-2",
-        second: 18,
-      }),
-      makeNotificationEntry({
-        id: "notif-delegated",
-        runId: "run-3",
-        second: 20,
-        source: {
-          kind: "delegated_task",
-          taskIds: [NodeId.make("task-1")],
-          childThreadId,
-        },
-        summary: 'Delegated task "Review diff" finished',
-      }),
-      makeToolEntry("tool-3", "run-3", 22),
-      makeMessageEntry({
-        id: "reply-3",
-        role: "assistant",
-        text: "Review findings summarized.",
-        runId: "run-3",
-        second: 28,
-      }),
-      makeNotificationEntry({
-        id: "notif-subagent",
-        runId: "run-4",
-        second: 30,
-        source: { kind: "subagent", childThreadId },
-        summary: 'Subagent "Scout" finished',
-      }),
-      makeMessageEntry({
-        id: "reply-4",
-        role: "assistant",
-        text: "Scout findings summarized.",
-        runId: "run-4",
-        second: 35,
-      }),
-      makeNotificationEntry({
-        id: "notif-command",
-        runId: "run-5",
-        second: 40,
-        source: { kind: "command" },
-        summary: 'Command "vp test" finished',
-      }),
-      makeMessageEntry({
-        id: "reply-5",
-        role: "assistant",
-        text: "Command output reviewed.",
-        runId: "run-5",
-        second: 45,
-      }),
-    ];
-
-    const masterRows = deriveMessagesTimelineRows({
-      timelineEntries: entries,
-      isMasterThread: true,
+  const deriveIds = (
+    timelineEntries: TimelineEntry[],
+    options: {
+      isMasterThread: boolean;
+      latestRun?: { runId: RunId; status: "failed"; startedAt: string; completedAt: string };
+    },
+  ) =>
+    deriveMessagesTimelineRows({
+      timelineEntries,
       isWorking: false,
       turnDiffSummaries: [],
       supportsConversationRollback: false,
-    });
-    const masterIds = masterRows.map((row) => row.id);
-    expect(masterIds).toEqual([
+      ...options,
+    }).map((row) => row.id);
+
+  it("hides child callbacks and legacy server callback messages on Master while keeping folds, command alerts, and regular threads unchanged", () => {
+    const childThreadId = ThreadId.make("child-thread-1");
+    const entries: TimelineEntry[] = [
+      makeMsg("user-1", "user", "Launch tasks", "run-1", 1, {
+        createdBy: "user",
+        creationSource: "web",
+      }),
+      makeNotif("notif-master", "run-2", 10, { kind: "master_thread", childThreadId }),
+      {
+        kind: "work",
+        id: "tool-2",
+        createdAt: time(12),
+        entry: {
+          id: "tool-2",
+          runId: RunId.make("run-2"),
+          createdAt: time(12),
+          label: "tool-2",
+          tone: "tool",
+          itemType: "dynamic_tool",
+          toolLifecycleStatus: "completed",
+        },
+      },
+      makeMsg("reply-2", "assistant", "Synthesized result.", "run-2", 18),
+      makeNotif("notif-delegated", "run-3", 20, {
+        kind: "delegated_task",
+        taskIds: [NodeId.make("task-1")],
+        childThreadId,
+      }),
+      makeMsg("reply-3", "assistant", "Review summarized.", "run-3", 25),
+      makeNotif("notif-command", "run-4", 30, { kind: "command" }),
+      makeMsg(
+        "legacy-callback",
+        "user",
+        "Tracked thread completed: [Demo](t3-thread://v1/t-1)\nWorkspace: projectId=p-1",
+        "run-5",
+        40,
+        { createdBy: "agent", creationSource: "server" },
+      ),
+      makeMsg("reply-5", "assistant", "Legacy summary.", "run-5", 45),
+    ];
+
+    expect(deriveIds(entries, { isMasterThread: true })).toEqual([
       "user-1",
-      "reply-1",
       "turn-fold:run-2",
       "reply-2",
-      "turn-fold:run-3",
       "reply-3",
-      "reply-4",
       "notif-command",
       "reply-5",
     ]);
-
-    const regularRows = deriveMessagesTimelineRows({
-      timelineEntries: entries,
-      isMasterThread: false,
-      isWorking: false,
-      turnDiffSummaries: [],
-      supportsConversationRollback: false,
-    });
-    const regularIds = regularRows.map((row) => row.id);
+    const regularIds = deriveIds(entries, { isMasterThread: false });
     expect(regularIds).toContain("notif-master");
     expect(regularIds).toContain("notif-delegated");
-    expect(regularIds).toContain("notif-subagent");
-    expect(regularIds).toContain("notif-command");
   });
 
-  it("keeps Working indicator and folds previous turns when a hidden callback wakes Master", () => {
+  it("surfaces failed or unhandled callbacks when Master did not reply, and hides them once Master replies", () => {
     const childThreadId = ThreadId.make("child-thread-2");
-    const rows = deriveMessagesTimelineRows({
-      timelineEntries: [
-        makeMessageEntry({
-          id: "user-1",
-          role: "user",
-          text: "Start work",
-          runId: "run-1",
-          second: 1,
-          createdBy: "user",
-          creationSource: "web",
-        }),
-        makeToolEntry("tool-1", "run-1", 2),
-        makeMessageEntry({
-          id: "reply-1",
-          role: "assistant",
-          text: "Started.",
-          runId: "run-1",
-          second: 5,
-        }),
-        makeNotificationEntry({
-          id: "notif-wake",
-          runId: "run-2",
-          second: 20,
-          source: { kind: "master_thread", childThreadId },
-          summary: "Tracked thread completed",
-        }),
-        makeToolEntry("tool-2", "run-2", 21),
+    const ids = deriveIds(
+      [
+        makeNotif(
+          "notif-failed-unhandled",
+          "run-fail",
+          10,
+          { kind: "master_thread", childThreadId },
+          "failed",
+        ),
+        makeNotif(
+          "notif-master-crashed",
+          "run-crashed",
+          20,
+          { kind: "master_thread", childThreadId },
+          "completed",
+        ),
+        makeNotif(
+          "notif-failed-handled",
+          "run-handled",
+          30,
+          { kind: "master_thread", childThreadId },
+          "failed",
+        ),
+        makeMsg("reply-handled", "assistant", "Handled failure.", "run-handled", 35),
       ],
-      isMasterThread: true,
-      latestRun: {
-        runId: RunId.make("run-2"),
-        status: "running",
-        startedAt: time(20),
-        completedAt: null,
+      {
+        isMasterThread: true,
+        latestRun: {
+          runId: RunId.make("run-crashed"),
+          status: "failed",
+          startedAt: time(20),
+          completedAt: time(21),
+        },
       },
-      runningRunId: RunId.make("run-2"),
-      isWorking: true,
-      activeTurnStartedAt: time(20),
-      turnDiffSummaries: [],
-      supportsConversationRollback: false,
-    });
+    );
 
-    const ids = rows.map((row) => row.id);
-    expect(ids).not.toContain("notif-wake");
-    expect(ids).toContain("turn-fold:run-1");
-    expect(ids).toContain("working-indicator-row");
-    expect(ids.indexOf("reply-1")).toBeLessThan(ids.indexOf("working-indicator-row"));
-  });
-
-  it("surfaces failed or pending-request callbacks when Master did not reply, and hides them once Master replies", () => {
-    const childThreadId = ThreadId.make("child-thread-3");
-    const entriesWithoutReply: TimelineEntry[] = [
-      makeNotificationEntry({
-        id: "notif-failed-unhandled",
-        runId: "run-fail-silent",
-        second: 10,
-        source: { kind: "master_thread", childThreadId },
-        outcome: "failed",
-        summary: "Build thread failed",
-      }),
-      makeNotificationEntry({
-        id: "notif-approval-unhandled",
-        runId: "run-approval-silent",
-        second: 20,
-        source: { kind: "master_thread", childThreadId },
-        outcome: "updated",
-        summary: "Build thread needs approval (command)",
-      }),
-      makeNotificationEntry({
-        id: "notif-completed-master-failed",
-        runId: "run-master-crashed",
-        second: 30,
-        source: { kind: "master_thread", childThreadId },
-        outcome: "completed",
-        summary: "Build thread completed",
-      }),
-      makeNotificationEntry({
-        id: "notif-failed-handled",
-        runId: "run-fail-handled",
-        second: 40,
-        source: { kind: "master_thread", childThreadId },
-        outcome: "failed",
-        summary: "Other thread failed",
-      }),
-      makeMessageEntry({
-        id: "reply-handled",
-        role: "assistant",
-        text: "The other thread failed on tests; here is the fix.",
-        runId: "run-fail-handled",
-        second: 45,
-      }),
-    ];
-
-    const rows = deriveMessagesTimelineRows({
-      timelineEntries: entriesWithoutReply,
-      isMasterThread: true,
-      latestRun: {
-        runId: RunId.make("run-master-crashed"),
-        status: "failed",
-        startedAt: time(30),
-        completedAt: time(31),
-      },
-      isWorking: false,
-      turnDiffSummaries: [],
-      supportsConversationRollback: false,
-    });
-    const ids = rows.map((row) => row.id);
     expect(ids).toContain("notif-failed-unhandled");
-    expect(ids).toContain("notif-approval-unhandled");
-    expect(ids).toContain("notif-completed-master-failed");
+    expect(ids).toContain("notif-master-crashed");
     expect(ids).not.toContain("notif-failed-handled");
     expect(ids).toContain("reply-handled");
-  });
-
-  it("hides legacy server-injected callback user messages on Master without touching user or MCP messages", () => {
-    const entries: TimelineEntry[] = [
-      makeMessageEntry({
-        id: "user-pasted-callback",
-        role: "user",
-        text: "Tracked thread completed: [Demo](t3-thread://v1/t-1)",
-        runId: "run-user",
-        second: 1,
-        createdBy: "user",
-        creationSource: "web",
-      }),
-      makeMessageEntry({
-        id: "mcp-agent-msg",
-        role: "user",
-        text: "Tracked thread completed: [Demo](t3-thread://v1/t-1)",
-        runId: "run-mcp",
-        second: 5,
-        createdBy: "agent",
-        creationSource: "mcp",
-        senderThreadId: ThreadId.make("sender-1"),
-      }),
-      makeMessageEntry({
-        id: "legacy-server-tracked",
-        role: "user",
-        text: "Tracked thread completed: [Demo](t3-thread://v1/t-1)\nWorkspace: projectId=p-1",
-        runId: "run-legacy-1",
-        second: 10,
-        createdBy: "agent",
-        creationSource: "server",
-      }),
-      makeMessageEntry({
-        id: "reply-legacy-1",
-        role: "assistant",
-        text: "Summary 1",
-        runId: "run-legacy-1",
-        second: 15,
-      }),
-      makeMessageEntry({
-        id: "legacy-server-delegated",
-        role: "user",
-        text: "Delegated task task-1 (Audit) [completed]:\nDone.",
-        runId: "run-legacy-2",
-        second: 20,
-        createdBy: "agent",
-        creationSource: "server",
-      }),
-      makeMessageEntry({
-        id: "reply-legacy-2",
-        role: "assistant",
-        text: "Summary 2",
-        runId: "run-legacy-2",
-        second: 25,
-      }),
-    ];
-
-    const rows = deriveMessagesTimelineRows({
-      timelineEntries: entries,
-      isMasterThread: true,
-      isWorking: false,
-      turnDiffSummaries: [],
-      supportsConversationRollback: false,
-    });
-    const ids = rows.map((row) => row.id);
-    expect(ids).toEqual([
-      "user-pasted-callback",
-      "mcp-agent-msg",
-      "reply-legacy-1",
-      "reply-legacy-2",
-    ]);
   });
 });

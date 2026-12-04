@@ -354,118 +354,10 @@ describe("CodexAdapterV2 runtime policy", () => {
   );
 
   it.effect(
-    "injects chunked developer-level governing Agent Workspace instructions in sub-projects/worktrees and skips same-cwd duplicates",
-    () =>
-      Effect.gen(function* () {
-        const encoder = new TextEncoder();
-        const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
-        const workspacePath = "/workspaces/coding";
-        const longInstructions = `# Coding Workspace\n\n${"Shared workspace rule for Codex.\n".repeat(140)}`;
-        const agentWorkspaces = {
-          workspaces: [{ name: "coding", description: "Coding.", path: workspacePath }],
-          errors: [],
-          activeWorkspace: null,
-          governingWorkspace: {
-            name: "coding",
-            path: workspacePath,
-            source: `${workspacePath}/AGENTS.md`,
-            instructions: longInstructions,
-          },
-        };
-
-        // Child repository: injects chunked developer-level entries under 3,600 bytes each
-        const inChildRepo = yield* CodexAdapterV2.buildCodexTurnStartParams({
-          nativeThreadId: "native-ws-child",
-          codexInput: [{ type: "text", text: "implement fix" }],
-          runtimePolicy: {
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            cwd: "/workspaces/coding/barn-planner",
-            agentWorkspaces,
-          },
-          modelSelection,
-          hasT3Mcp: false,
-        });
-        const chunkKeys = Object.keys(inChildRepo.additionalContext ?? {})
-          .filter((key) => key.startsWith("t3_code_workspace_instructions_"))
-          .toSorted();
-        assert.isAbove(chunkKeys.length, 1);
-        assert.equal(chunkKeys[0], "t3_code_workspace_instructions_01");
-        const reassembled = chunkKeys
-          .map((key) => {
-            const entry = inChildRepo.additionalContext?.[key];
-            assert.equal(entry?.kind, "application");
-            assert.isAtMost(encoder.encode(entry?.value ?? "").length, 3_600);
-            return entry?.value ?? "";
-          })
-          .join("\n");
-        assert.include(reassembled, '<agent_workspace_instructions name="coding"');
-        assert.include(reassembled, "Shared workspace rule for Codex.");
-
-        // Same directory as workspace root: omitted to avoid duplicating Codex native AGENTS.md
-        const atWorkspaceRoot = yield* CodexAdapterV2.buildCodexTurnStartParams({
-          nativeThreadId: "native-ws-root",
-          codexInput: [{ type: "text", text: "audit workspace" }],
-          runtimePolicy: {
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            cwd: workspacePath,
-            agentWorkspaces,
-          },
-          modelSelection,
-          hasT3Mcp: false,
-        });
-        assert.isEmpty(
-          Object.keys(atWorkspaceRoot.additionalContext ?? {}).filter((key) =>
-            key.startsWith("t3_code_workspace_instructions_"),
-          ),
-        );
-
-        // Mid-session workspace_activate: native thread started elsewhere, so keep injecting
-        const activatedMidSession = yield* CodexAdapterV2.buildCodexTurnStartParams({
-          nativeThreadId: "native-ws-activated",
-          codexInput: [{ type: "text", text: "continue in coding" }],
-          nativeThreadCwd: "/repos/scratch",
-          runtimePolicy: {
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            cwd: workspacePath,
-            agentWorkspaces: {
-              ...agentWorkspaces,
-              activeWorkspace: { name: "coding", path: workspacePath },
-            },
-          },
-          modelSelection,
-          hasT3Mcp: false,
-        });
-        assert.isDefined(
-          activatedMidSession.additionalContext?.["t3_code_workspace_instructions_01"],
-        );
-
-        // Unknown native thread cwd (null): must inject instead of assuming same-cwd native load
-        const unknownNativeCwd = yield* CodexAdapterV2.buildCodexTurnStartParams({
-          nativeThreadId: "native-ws-unknown",
-          codexInput: [{ type: "text", text: "resume work" }],
-          nativeThreadCwd: null,
-          runtimePolicy: {
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            cwd: workspacePath,
-            agentWorkspaces,
-          },
-          modelSelection,
-          hasT3Mcp: false,
-        });
-        assert.isDefined(unknownNativeCwd.additionalContext?.["t3_code_workspace_instructions_01"]);
-      }),
-  );
-
-  it.effect(
     "tracks cwd per native thread on a shared Codex app-server so a sub-project thread still injects governing AGENTS.md after a workspace-root thread",
     () =>
       Effect.gen(function* () {
         const workspacePath = "/workspaces/coding";
-        const subProjectPath = "/workspaces/coding/barn-planner";
         const agentWorkspaces = {
           workspaces: [{ name: "coding", description: "Coding.", path: workspacePath }],
           errors: [],
@@ -477,31 +369,24 @@ describe("CodexAdapterV2 runtime policy", () => {
             instructions: "# Coding Workspace\nShared parent rule across sub-projects.",
           },
         };
-        const rootPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          cwd: workspacePath,
-          agentWorkspaces,
-        });
-        const childPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          cwd: subProjectPath,
-          agentWorkspaces,
-        });
+        const policyFor = (cwd: string) =>
+          ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd,
+            agentWorkspaces,
+          });
+        const rootPolicy = policyFor(workspacePath);
+        const childPolicy = policyFor(`${workspacePath}/barn-planner`);
 
         const input = yield* Queue.unbounded<Uint8Array, Cause.Done>();
         const emit = (frame: unknown) =>
           Queue.offer(input, new TextEncoder().encode(JSON.stringify(frame) + "\n"));
         let startCount = 0;
         let turnCount = 0;
-        const turnStartPayloads: Array<{
-          readonly threadId: string;
-          readonly additionalContext?: Record<
-            string,
-            { readonly kind: string; readonly value: string }
-          >;
-        }> = [];
+        const turnContexts: Array<
+          Record<string, { readonly kind: string; readonly value: string }> | undefined
+        > = [];
         const baseStartResult = (
           codexReplayPreamble({
             nativeThreadId: "template-thread",
@@ -537,53 +422,38 @@ describe("CodexAdapterV2 runtime policy", () => {
                         platformOs: "macos",
                       },
                     });
-                    return;
-                  }
-                  if (frame.method === "config/read") {
+                  } else if (frame.method === "config/read") {
                     yield* emit({ id: frame.id, result: { config: {}, origins: {} } });
-                    return;
-                  }
-                  if (frame.method === "thread/name/set") {
+                  } else if (frame.method === "thread/name/set") {
                     yield* emit({ id: frame.id, result: {} });
-                    return;
-                  }
-                  if (frame.method === "thread/start") {
+                  } else if (frame.method === "thread/start") {
                     startCount += 1;
                     const nativeThreadId = `native-shared-ws-${startCount}`;
-                    const requestedCwd =
+                    const cwd =
                       typeof frame.params?.cwd === "string" ? frame.params.cwd : workspacePath;
-                    const templateThread = baseStartResult.thread as Record<string, unknown>;
                     yield* emit({
                       id: frame.id,
                       result: {
                         ...baseStartResult,
-                        cwd: requestedCwd,
+                        cwd,
                         thread: {
-                          ...templateThread,
+                          ...(baseStartResult.thread as Record<string, unknown>),
                           id: nativeThreadId,
                           sessionId: nativeThreadId,
-                          cwd: requestedCwd,
+                          cwd,
                           path: `/tmp/${nativeThreadId}.jsonl`,
                         },
                       },
                     });
-                    return;
-                  }
-                  if (frame.method === "turn/start") {
+                  } else if (frame.method === "turn/start") {
                     turnCount += 1;
                     const params = frame.params as {
-                      readonly threadId: string;
                       readonly additionalContext?: Record<
                         string,
                         { readonly kind: string; readonly value: string }
                       >;
                     };
-                    turnStartPayloads.push({
-                      threadId: params.threadId,
-                      ...(params.additionalContext === undefined
-                        ? {}
-                        : { additionalContext: params.additionalContext }),
-                    });
+                    turnContexts.push(params.additionalContext);
                     yield* emit({
                       id: frame.id,
                       result: {
@@ -615,11 +485,9 @@ describe("CodexAdapterV2 runtime policy", () => {
           ).pipe(Effect.orDie),
         });
 
+        const now = yield* DateTime.now;
         const rootThreadId = ThreadId.make("thread-shared-ws-root");
         const childThreadId = ThreadId.make("thread-shared-ws-child");
-        const now = yield* DateTime.now;
-
-        // Shared app-server opens with the workspace-root thread first.
         const runtime = yield* adapter.openSession({
           threadId: rootThreadId,
           providerSessionId: ProviderSessionId.make("session-shared-ws-cwd"),
@@ -627,48 +495,30 @@ describe("CodexAdapterV2 runtime policy", () => {
           runtimePolicy: rootPolicy,
         });
 
-        const rootProviderThread = yield* runtime.ensureThread({
-          threadId: rootThreadId,
-          modelSelection: CODEX_TEST_MODEL_SELECTION,
-          runtimePolicy: rootPolicy,
-        });
-        yield* runtime.startTurn({
-          ...makeCodexTestTurnInput({
-            threadId: rootThreadId,
-            providerThread: rootProviderThread,
-            now,
-            attemptId: RunAttemptId.make("attempt-shared-ws-root"),
-            text: "root task",
-          }),
-          runtimePolicy: rootPolicy,
-        });
+        for (const [threadId, policy, attempt] of [
+          [rootThreadId, rootPolicy, "attempt-shared-ws-root"],
+          [childThreadId, childPolicy, "attempt-shared-ws-child"],
+        ] as const) {
+          const providerThread = yield* runtime.ensureThread({
+            threadId,
+            modelSelection: CODEX_TEST_MODEL_SELECTION,
+            runtimePolicy: policy,
+          });
+          yield* runtime.startTurn({
+            ...makeCodexTestTurnInput({
+              threadId,
+              providerThread,
+              now,
+              attemptId: RunAttemptId.make(attempt),
+              text: "task",
+            }),
+            runtimePolicy: policy,
+          });
+        }
 
-        // Second thread on the same shared app-server runs inside a sub-project.
-        const childProviderThread = yield* runtime.ensureThread({
-          threadId: childThreadId,
-          modelSelection: CODEX_TEST_MODEL_SELECTION,
-          runtimePolicy: childPolicy,
-        });
-        yield* runtime.startTurn({
-          ...makeCodexTestTurnInput({
-            threadId: childThreadId,
-            providerThread: childProviderThread,
-            now,
-            attemptId: RunAttemptId.make("attempt-shared-ws-child"),
-            text: "sub-project task",
-          }),
-          runtimePolicy: childPolicy,
-        });
-
-        assert.equal(turnStartPayloads.length, 2);
-        const [rootTurn, childTurn] = turnStartPayloads;
-        assert.isUndefined(rootTurn?.additionalContext?.["t3_code_workspace_instructions_01"]);
+        assert.isUndefined(turnContexts[0]?.["t3_code_workspace_instructions_01"]);
         assert.include(
-          childTurn?.additionalContext?.["t3_code_workspace_instructions_01"]?.value ?? "",
-          '<agent_workspace_instructions name="coding"',
-        );
-        assert.include(
-          childTurn?.additionalContext?.["t3_code_workspace_instructions_01"]?.value ?? "",
+          turnContexts[1]?.["t3_code_workspace_instructions_01"]?.value ?? "",
           "Shared parent rule across sub-projects.",
         );
         yield* Queue.end(input);

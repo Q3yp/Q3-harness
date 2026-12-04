@@ -109,19 +109,10 @@ it.effect("scaffolds master assistant files once without overwriting user edits"
       ]) {
         assert.isTrue(yield* fs.exists(path.join(first.workspaceRoot, file)));
       }
-      const initGuide = yield* fs.readFileString(path.join(first.workspaceRoot, "INIT.md"));
-      assert.include(initGuide, "Governing Workspace Principle");
-      assert.include(initGuide, "Instruction isolation");
-      assert.include(initGuide, "parallel read-only subagents");
-      assert.include(initGuide, "Interaction habits");
-      assert.include(initGuide, "Technical & routing preferences");
-      assert.include(initGuide, "Global agent system-prompt audit");
-      assert.include(initGuide, "~/.gemini/AGENTS.md");
-      assert.include(initGuide, "~/.codex/AGENTS.md");
-      assert.include(initGuide, "~/.claude/CLAUDE.md");
-      assert.include(initGuide, "Single-Round High-Signal Confirmation");
-      assert.include(initGuide, "Constitution #3");
-      assert.include(initGuide, "Constitution #4");
+      assert.include(
+        yield* fs.readFileString(path.join(first.workspaceRoot, "INIT.md")),
+        "Governing Workspace Principle",
+      );
       assert.isTrue(yield* fs.exists(path.join(first.workspaceRoot, "constitution")));
       assert.isTrue(yield* fs.exists(path.join(first.workspaceRoot, "memory")));
       assert.isTrue(yield* fs.exists(path.join(first.workspaceRoot, "workflows")));

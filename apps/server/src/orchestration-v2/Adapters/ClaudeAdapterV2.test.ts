@@ -477,40 +477,31 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.isNull(bare.extraArgs?.["plugin-dir"]);
   });
 
-  it("persists governing Agent Workspace AGENTS.md in Claude systemPrompt.append for both sub-projects and workspace root", () => {
-    const workspacePath = "/workspaces/coding";
-    const agentWorkspaces = {
-      workspaces: [{ name: "coding", description: "Coding.", path: workspacePath }],
-      errors: [],
-      activeWorkspace: null,
-      governingWorkspace: {
-        name: "coding",
-        path: workspacePath,
-        source: `${workspacePath}/AGENTS.md`,
-        instructions: "# Coding Workspace\nAlways keep diffs minimal.",
+  it("persists governing Agent Workspace AGENTS.md in Claude systemPrompt.append", () => {
+    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "native-claude-ws",
+      resume: false,
+      cwd: "/workspaces/coding/barn-planner",
+      agentWorkspaces: {
+        workspaces: [{ name: "coding", description: "Coding.", path: "/workspaces/coding" }],
+        errors: [],
+        activeWorkspace: null,
+        governingWorkspace: {
+          name: "coding",
+          path: "/workspaces/coding",
+          source: "/workspaces/coding/AGENTS.md",
+          instructions: "# Coding Workspace\nAlways keep diffs minimal.",
+        },
       },
-    };
-
-    for (const cwd of [
-      "/workspaces/coding/barn-planner",
-      "/.t3/worktrees/barn-planner/feat",
-      workspacePath,
-    ]) {
-      const options = ClaudeAdapterV2.makeClaudeQueryOptions({
-        modelSelection: CLAUDE_TEST_MODEL_SELECTION,
-        nativeThreadId: `native-claude-ws-${cwd}`,
-        resume: false,
-        cwd,
-        agentWorkspaces,
-        settings: AUTO_COMPACT_CLAUDE_SETTINGS,
-      });
-      const append = (options.systemPrompt as { readonly append?: string }).append ?? "";
-      assert.include(
-        append,
-        '<agent_workspace_instructions name="coding" path="/workspaces/coding">',
-      );
-      assert.include(append, "Always keep diffs minimal.");
-    }
+      settings: AUTO_COMPACT_CLAUDE_SETTINGS,
+    });
+    const append = (options.systemPrompt as { readonly append?: string }).append ?? "";
+    assert.include(
+      append,
+      '<agent_workspace_instructions name="coding" path="/workspaces/coding">',
+    );
+    assert.include(append, "Always keep diffs minimal.");
   });
 
   it("gives delegated children Claude's subagent prompt cache TTL", () => {

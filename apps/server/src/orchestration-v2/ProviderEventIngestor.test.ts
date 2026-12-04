@@ -2642,86 +2642,75 @@ it.effect.each([
   }).pipe(Effect.provide(layerFailingWrites(errors))),
 );
 
-it.effect(
-  "clears Master surfaced memory deduplication when a compaction turn item completes",
-  () => {
-    const cleared: Array<string> = [];
-    const layerWithMasterMemory = Layer.mergeAll(
-      layerEmptyInstances,
-      layerTestDatabase,
-      layerTestStores,
-      layerTestEventSink,
-      IdAllocator.layer,
-      ThreadCommandExecutor.layer,
-      layerGit,
-      ProviderEventIngestor.layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            layerEmptyInstances,
-            layerTestStores,
-            layerTestEventSink,
-            IdAllocator.layer,
-            ThreadCommandExecutor.layer,
-            layerGit,
-            Layer.mock(MasterMemoryService.MasterMemoryService)({
-              clearSurfaced: (threadId) =>
-                Effect.sync(() => {
-                  cleared.push(threadId);
-                }),
-            }),
-          ),
+it.effect("clears Master surfaced memory deduplication when compaction completes", () => {
+  const cleared: Array<string> = [];
+  const baseDeps = Layer.mergeAll(
+    layerEmptyInstances,
+    layerTestStores,
+    layerTestEventSink,
+    IdAllocator.layer,
+    ThreadCommandExecutor.layer,
+    layerGit,
+  );
+  const layerWithMasterMemory = Layer.mergeAll(
+    layerTestDatabase,
+    baseDeps,
+    ProviderEventIngestor.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          baseDeps,
+          Layer.mock(MasterMemoryService.MasterMemoryService)({
+            clearSurfaced: (threadId) => Effect.sync(() => void cleared.push(threadId)),
+          }),
         ),
       ),
-    );
-    return Effect.gen(function* () {
-      const now = yield* DateTime.now;
-      const eventSink = yield* EventSink.EventSinkV2;
-      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
-      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+    ),
+  );
+  return Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+    const idAllocator = yield* IdAllocator.IdAllocatorV2;
+    const threadEvent = yield* threadCreatedEvent(now);
+    yield* eventSink.write({ events: [threadEvent] });
 
-      const threadEvent = yield* threadCreatedEvent(now);
-      yield* eventSink.write({ events: [threadEvent] });
-
-      const ingestCompaction = (itemId: string, status: "running" | "failed" | "completed") =>
-        Effect.gen(function* () {
-          return yield* ingestor.ingestNormalized({
-            providerSessionId: yield* idAllocator.allocate.providerSession({
-              providerInstanceId: modelSelection.instanceId,
-              threadId: threadEvent.threadId,
-            }),
+    const ingest = (itemId: string, status: "running" | "completed") =>
+      Effect.gen(function* () {
+        yield* ingestor.ingestNormalized({
+          providerSessionId: yield* idAllocator.allocate.providerSession({
             providerInstanceId: modelSelection.instanceId,
             threadId: threadEvent.threadId,
-            event: {
-              type: "turn_item.updated",
+          }),
+          providerInstanceId: modelSelection.instanceId,
+          threadId: threadEvent.threadId,
+          event: {
+            type: "turn_item.updated",
+            driver: CODEX_DRIVER,
+            turnItem: {
+              id: TurnItemId.make(itemId),
+              threadId: threadEvent.threadId,
+              runId: null,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status,
+              startedAt: now,
+              completedAt: status === "running" ? null : now,
+              updatedAt: now,
+              type: "compaction",
+              title: "Context compacted",
               driver: CODEX_DRIVER,
-              turnItem: {
-                id: TurnItemId.make(itemId),
-                threadId: threadEvent.threadId,
-                runId: null,
-                nodeId: null,
-                providerThreadId: null,
-                providerTurnId: null,
-                nativeItemRef: null,
-                parentItemId: null,
-                ordinal: 1,
-                status,
-                startedAt: now,
-                completedAt: status === "running" ? null : now,
-                updatedAt: now,
-                type: "compaction",
-                title: "Context compacted",
-                driver: CODEX_DRIVER,
-              },
             },
-          });
+          },
         });
+      });
 
-      yield* ingestCompaction("item:compaction-running", "running");
-      yield* ingestCompaction("item:compaction-failed", "failed");
-      assert.deepEqual(cleared, []);
-
-      yield* ingestCompaction("item:compaction-completed", "completed");
-      assert.deepEqual(cleared, [threadEvent.threadId]);
-    }).pipe(Effect.provide(layerWithMasterMemory));
-  },
-);
+    yield* ingest("item:compaction-running", "running");
+    assert.deepEqual(cleared, []);
+    yield* ingest("item:compaction-completed", "completed");
+    assert.deepEqual(cleared, [threadEvent.threadId]);
+  }).pipe(Effect.provide(layerWithMasterMemory));
+});

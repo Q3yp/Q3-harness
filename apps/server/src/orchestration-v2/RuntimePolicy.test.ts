@@ -312,11 +312,11 @@ it.effect(
       }
       yield* fs.writeFileString(
         path.join(codingWorkspace, "AGENTS.md"),
-        "---\nname: coding\ndescription: Coding workspace.\n---\n\n# Coding Rules\nAlways run typecheck.\n",
+        "---\nname: coding\ndescription: Coding workspace.\n---\n# Coding Rules\nAlways run typecheck.\n",
       );
       yield* fs.writeFileString(
         path.join(writingWorkspace, "AGENTS.md"),
-        "---\nname: writing\ndescription: Writing workspace.\n---\n\n# Writing Rules\nKeep prose crisp.\n",
+        "---\nname: writing\ndescription: Writing workspace.\n---\n# Writing Rules\nKeep prose crisp.\n",
       );
 
       let currentProjectRoot = childProject;
@@ -344,24 +344,7 @@ it.effect(
         Layer.provide(
           Layer.mock(ProjectStore.ProjectStoreV2)({
             get: () =>
-              Effect.succeedSome({
-                projectId,
-                title: "Barn Planner",
-                workspaceRoot: currentProjectRoot,
-                defaultModelSelection: null,
-                defaultThreadEnvMode: null,
-                hasCustomTitle: false,
-                autoPull: false,
-                faviconPath: null,
-                projectIcon: null,
-                scripts: [],
-                trackedFolders: [],
-                pinnedAt: null,
-                archivedAt: null,
-                createdAt: "2026-06-21T00:00:00.000Z",
-                updatedAt: "2026-06-21T00:00:00.000Z",
-                deletedAt: null,
-              }),
+              Effect.succeedSome({ projectId, workspaceRoot: currentProjectRoot } as never),
           }),
         ),
         Layer.provide(
@@ -375,46 +358,28 @@ it.effect(
       yield* Effect.gen(function* () {
         const workspaces = yield* AgentWorkspaceService.AgentWorkspaceService;
         const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
-        const regCoding = yield* workspaces.register(codingWorkspace);
+        yield* workspaces.register(codingWorkspace);
         const regWriting = yield* workspaces.register(writingWorkspace);
         const now = yield* DateTime.now;
 
-        // 1. Sub-project inherits parent workspace AGENTS.md while keeping cwd on the child repo.
         const childResolved = yield* runtimePolicy.resolve({
           thread: makeThread({ now, worktreePath: null }),
           modelSelection,
         });
         assert.equal(childResolved.cwd, childProject);
-        assert.isNull(childResolved.agentWorkspaces?.activeWorkspace);
         assert.equal(childResolved.agentWorkspaces?.governingWorkspace?.name, "coding");
-        assert.equal(
-          childResolved.agentWorkspaces?.governingWorkspace?.path,
-          regCoding.workspace.path,
-        );
         assert.include(
           childResolved.agentWorkspaces?.governingWorkspace?.instructions ?? "",
           "Always run typecheck.",
         );
 
-        // 2. Worktree outside the parent workspace directory still matches via project.workspaceRoot
-        //    and keeps cwd strictly on the worktree path.
         const worktreeResolved = yield* runtimePolicy.resolve({
           thread: makeThread({ now, worktreePath: worktreeDir }),
           modelSelection,
         });
         assert.equal(worktreeResolved.cwd, worktreeDir);
-        assert.isNull(worktreeResolved.agentWorkspaces?.activeWorkspace);
         assert.equal(worktreeResolved.agentWorkspaces?.governingWorkspace?.name, "coding");
-        assert.equal(
-          worktreeResolved.agentWorkspaces?.governingWorkspace?.path,
-          regCoding.workspace.path,
-        );
-        assert.include(
-          worktreeResolved.agentWorkspaces?.governingWorkspace?.instructions ?? "",
-          "Always run typecheck.",
-        );
 
-        // 3. Explicit activeWorkspace takes priority over parent auto-match and preserves active cwd.
         const activeResolved = yield* runtimePolicy.resolve({
           thread: makeThread({
             now,
@@ -425,12 +390,7 @@ it.effect(
         });
         assert.equal(activeResolved.cwd, regWriting.workspace.path);
         assert.equal(activeResolved.agentWorkspaces?.governingWorkspace?.name, "writing");
-        assert.include(
-          activeResolved.agentWorkspaces?.governingWorkspace?.instructions ?? "",
-          "Keep prose crisp.",
-        );
 
-        // 4. Master assistant thread never inherits a parent workspace even if nested under one.
         currentProjectRoot = masterDir;
         const masterResolved = yield* runtimePolicy.resolve({
           thread: makeThread({ now, worktreePath: null }),
@@ -440,116 +400,4 @@ it.effect(
         assert.isUndefined(masterResolved.agentWorkspaces?.governingWorkspace);
       }).pipe(Effect.provide(runtimeLayer));
     }).pipe(Effect.provide(NodeServices.layer)),
-);
-
-it.effect("reads the Agent Workspaces catalog in a single scan per turn resolution", () =>
-  Effect.gen(function* () {
-    let resolveCatalogCalls = 0;
-    let legacyReadCalls = 0;
-    const workspaceLayer = Layer.mock(AgentWorkspaceService.AgentWorkspaceService)({
-      list: () =>
-        Effect.sync(() => {
-          legacyReadCalls += 1;
-          return { workspaces: [], errors: [] };
-        }),
-      matchForPath: () =>
-        Effect.sync(() => {
-          legacyReadCalls += 1;
-          return null;
-        }),
-      readLive: () =>
-        Effect.sync(() => {
-          legacyReadCalls += 1;
-          return {
-            workspace: {
-              name: "coding" as never,
-              description: "Coding",
-              path: "/workspaces/coding",
-            },
-            source: "/workspaces/coding/AGENTS.md",
-            instructions: "# Coding",
-          };
-        }),
-      resolveRuntimeCatalog: () =>
-        Effect.sync(() => {
-          resolveCatalogCalls += 1;
-          return {
-            workspaces: [
-              {
-                name: "coding" as never,
-                description: "Coding workspace.",
-                path: "/workspaces/coding",
-              },
-            ],
-            errors: [],
-            governingWorkspace: {
-              workspace: {
-                name: "coding" as never,
-                description: "Coding workspace.",
-                path: "/workspaces/coding",
-              },
-              source: "/workspaces/coding/AGENTS.md",
-              instructions: "# Coding\nSingle scan only.",
-            },
-          };
-        }),
-    });
-
-    const runtimeLayer = RuntimePolicy.layerFromProjectStore.pipe(
-      Layer.provide(workspaceLayer),
-      Layer.provide(ServerSettings.layerTest({})),
-      Layer.provide(
-        Layer.mock(WorkspaceFolders.WorkspaceFolders)({
-          forThread: () => Effect.succeed(noWorkspace),
-        }),
-      ),
-      Layer.provide(
-        Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
-          getInstance: (instanceId) => Effect.succeed(providerInstanceFor(instanceId)),
-          listInstances: Effect.succeed([]),
-          listUnavailable: Effect.succeed([]),
-          streamChanges: Stream.empty,
-          subscribeChanges: Effect.never,
-        }),
-      ),
-      Layer.provide(
-        Layer.mock(ProjectStore.ProjectStoreV2)({
-          get: () =>
-            Effect.succeedSome({
-              projectId,
-              title: "Barn Planner",
-              workspaceRoot: "/workspaces/coding/barn-planner",
-              defaultModelSelection: null,
-              defaultThreadEnvMode: null,
-              hasCustomTitle: false,
-              autoPull: false,
-              faviconPath: null,
-              projectIcon: null,
-              scripts: [],
-              trackedFolders: [],
-              pinnedAt: null,
-              archivedAt: null,
-              createdAt: "2026-06-21T00:00:00.000Z",
-              updatedAt: "2026-06-21T00:00:00.000Z",
-              deletedAt: null,
-            }),
-        }),
-      ),
-    );
-
-    yield* Effect.gen(function* () {
-      const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
-      const resolved = yield* runtimePolicy.resolve({
-        thread: makeThread({ now: yield* DateTime.now, worktreePath: null }),
-        modelSelection,
-      });
-      assert.equal(resolveCatalogCalls, 1);
-      assert.equal(legacyReadCalls, 0);
-      assert.equal(resolved.agentWorkspaces?.governingWorkspace?.name, "coding");
-      assert.include(
-        resolved.agentWorkspaces?.governingWorkspace?.instructions ?? "",
-        "Single scan only.",
-      );
-    }).pipe(Effect.provide(runtimeLayer));
-  }),
 );

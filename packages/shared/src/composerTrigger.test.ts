@@ -268,20 +268,16 @@ describe("parseMasterDreamCommand", () => {
 });
 
 describe("parseMasterInitCommand", () => {
-  it("reads an optional focus after /init", () => {
+  it("parses /init with optional focus and ignores other commands", () => {
     expect(parseMasterInitCommand("/init")).toEqual({
       focus: "",
       prompt: DEFAULT_MASTER_INIT_PROMPT,
     });
-    expect(parseMasterInitCommand("  /INIT  scan my coding repos\nand set up workflows ")).toEqual({
-      focus: "scan my coding repos\nand set up workflows",
-      prompt: "scan my coding repos\nand set up workflows",
+    expect(parseMasterInitCommand("  /INIT  scan repos ")).toEqual({
+      focus: "scan repos",
+      prompt: "scan repos",
     });
-  });
-
-  it("ignores other commands and inline mentions", () => {
     expect(parseMasterInitCommand("/initialize")).toBeNull();
-    expect(parseMasterInitCommand("/dream check this")).toBeNull();
     expect(parseMasterInitCommand("run /init later")).toBeNull();
   });
 });

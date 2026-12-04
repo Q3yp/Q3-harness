@@ -1430,198 +1430,41 @@ it.effect(
     }),
 );
 
-it.effect("loads latest assistant reply, pinned messageId, or turn item via getThreadMessage", () =>
-  Effect.gen(function* () {
-    const now = DateTime.makeUnsafe("2026-12-04T09:00:00.000Z");
-    const threadId = ThreadId.make("thread:child-reply");
-    const projectId = ProjectId.make("project:harness");
-    const firstMsgId = MessageId.make("msg-1");
-    const latestMsgId = MessageId.make("msg-2");
-    const planItemId = TurnItemId.make("item-plan-1");
-    const threadRecord = {
-      id: threadId,
-      projectId,
-      title: "Build reply drawer",
-      worktreePath: "/work/q3-harness",
-      deletedAt: null,
-    };
-    const messages = [
-      {
-        id: firstMsgId,
-        threadId,
-        runId: RunId.make("run-1"),
-        nodeId: null,
-        role: "assistant" as const,
-        text: "First reply body",
-        attachments: [],
-        streaming: false,
-        createdAt: now,
-        updatedAt: now,
-        createdBy: "agent" as const,
-        creationSource: "provider" as const,
-      },
-      {
-        id: latestMsgId,
-        threadId,
-        runId: RunId.make("run-2"),
-        nodeId: null,
-        role: "assistant" as const,
-        text: "Latest **markdown** reply",
-        attachments: [],
-        streaming: false,
-        createdAt: now,
-        updatedAt: now,
-        createdBy: "agent" as const,
-        creationSource: "provider" as const,
-      },
-    ];
-
-    const layerTest = ThreadManagementService.layer.pipe(
-      Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
-      Layer.provide(
-        Layer.mock(Orchestrator.OrchestratorV2)({
-          getThreadShell: (id) =>
-            Effect.succeed(id === threadId ? ({ ...threadRecord } as never) : null),
-          getThreadRecords: (id, _fields, filter) =>
-            Effect.succeed({
-              thread: threadRecord,
-              messages:
-                id !== threadId
-                  ? []
-                  : filter?.messageIds
-                    ? messages.filter((msg) => filter.messageIds!.includes(msg.id))
-                    : messages,
-            } as never),
-          getTurnItem: ({ itemId }) =>
-            Effect.succeed(
-              itemId === planItemId
-                ? ({
-                    id: planItemId,
-                    threadId,
-                    runId: RunId.make("run-2"),
-                    type: "proposed_plan",
-                    markdown: "# Plan\n\nShip drawer",
-                    createdAt: now,
-                    updatedAt: now,
-                  } as never)
-                : null,
-            ),
-          getMessagesById: (_id, ids) =>
-            Effect.succeed(
-              new Map(
-                messages.filter((msg) => ids.includes(msg.id)).map((msg) => [msg.id, msg] as const),
-              ) as never,
-            ),
-        }),
-      ),
-      Layer.provide(ServerSettings.layerTest()),
-      Layer.provide(layerReceiptsTest),
-    );
-
-    yield* Effect.gen(function* () {
-      const threads = yield* ThreadManagementService.ThreadManagementService;
-      const latest = yield* threads.getThreadMessage({ threadId });
-      expect(latest.message?.messageId).toBe(latestMsgId);
-      expect(latest.message?.text).toBe("Latest **markdown** reply");
-      expect(latest.message?.cwd).toBe("/work/q3-harness");
-
-      const pinned = yield* threads.getThreadMessage({ threadId, messageId: firstMsgId });
-      expect(pinned.message?.messageId).toBe(firstMsgId);
-      expect(pinned.message?.text).toBe("First reply body");
-
-      const plan = yield* threads.getThreadMessage({ threadId, itemId: planItemId });
-      expect(plan.message?.itemId).toBe(planItemId);
-      expect(plan.message?.text).toBe("# Plan\n\nShip drawer");
-
-      const missing = yield* threads.getThreadMessage({
-        threadId: ThreadId.make("thread:missing"),
-      });
-      expect(missing.message).toBeNull();
-    }).pipe(Effect.provide(layerTest));
-  }),
-);
-
 it.effect(
-  "resolves Antigravity messageId/itemId with literal %3A as written and with percent-decoded fallback",
+  "loads latest reply, turn items, and literal %3A or URL-encoded IDs via getThreadMessage",
   () =>
     Effect.gen(function* () {
       const now = DateTime.makeUnsafe("2026-12-04T09:00:00.000Z");
-      const threadId = ThreadId.make("thread:antigravity-reply");
-      const projectId = ProjectId.make("project:harness");
+      const threadId = ThreadId.make("thread:child-reply");
       const agMessageId = MessageId.make(
-        "message:provider:antigravity:native-item:provider-instance%3Aantigravity%3Ab9df330a-94c4-4ecc-bdf7-e48955af5f11%3Aturn%3A2%3Aassistant%3A0",
-      );
-      const agItemId = TurnItemId.make(
-        "item:provider:antigravity:native-item:provider-instance%3Aantigravity%3Ab9df330a-94c4-4ecc-bdf7-e48955af5f11%3Aturn%3A2%3Aassistant%3A0",
+        "message:provider:antigravity:native-item:provider-instance%3Aantigravity%3Aturn%3A2%3Aassistant%3A0",
       );
       const colonMsgId = MessageId.make("msg:99");
-      const literalEncodedMsgId = MessageId.make("msg%3A1");
-      const decodedShadowMsgId = MessageId.make("msg:1");
+      const planItemId = TurnItemId.make("item-plan-1");
       const threadRecord = {
         id: threadId,
-        projectId,
-        title: "Antigravity child thread",
+        projectId: ProjectId.make("project:harness"),
+        title: "Build reply drawer",
         worktreePath: "/work/q3-harness",
         deletedAt: null,
       };
       const messages = [
-        {
-          id: agMessageId,
-          threadId,
-          runId: RunId.make("run-1"),
-          nodeId: null,
-          role: "assistant" as const,
-          text: "Antigravity exact reply",
-          attachments: [],
-          streaming: false,
-          createdAt: now,
-          updatedAt: now,
-          createdBy: "agent" as const,
-          creationSource: "provider" as const,
-        },
-        {
-          id: colonMsgId,
-          threadId,
-          runId: RunId.make("run-2"),
-          nodeId: null,
-          role: "assistant" as const,
-          text: "Colon id reply",
-          attachments: [],
-          streaming: false,
-          createdAt: now,
-          updatedAt: now,
-          createdBy: "agent" as const,
-          creationSource: "provider" as const,
-        },
-        {
-          id: decodedShadowMsgId,
-          threadId,
-          runId: RunId.make("run-3"),
-          nodeId: null,
-          role: "assistant" as const,
-          text: "Decoded shadow",
-          attachments: [],
-          streaming: false,
-          createdAt: now,
-          updatedAt: now,
-          createdBy: "agent" as const,
-          creationSource: "provider" as const,
-        },
-        {
-          id: literalEncodedMsgId,
-          threadId,
-          runId: RunId.make("run-4"),
-          nodeId: null,
-          role: "assistant" as const,
-          text: "Literal percent id",
-          attachments: [],
-          streaming: false,
-          createdAt: now,
-          updatedAt: now,
-          createdBy: "agent" as const,
-          creationSource: "provider" as const,
-        },
-      ];
+        { id: colonMsgId, text: "Colon id reply" },
+        { id: agMessageId, text: "Antigravity exact reply" },
+      ].map(({ id, text }) => ({
+        id,
+        threadId,
+        runId: RunId.make("run-1"),
+        nodeId: null,
+        role: "assistant" as const,
+        text,
+        attachments: [],
+        streaming: false,
+        createdAt: now,
+        updatedAt: now,
+        createdBy: "agent" as const,
+        creationSource: "provider" as const,
+      }));
 
       const layerTest = ThreadManagementService.layer.pipe(
         Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
@@ -1629,26 +1472,20 @@ it.effect(
           Layer.mock(Orchestrator.OrchestratorV2)({
             getThreadShell: (id) =>
               Effect.succeed(id === threadId ? ({ ...threadRecord } as never) : null),
-            getThreadRecords: (id, _fields, filter) =>
+            getThreadRecords: (id) =>
               Effect.succeed({
                 thread: threadRecord,
-                messages:
-                  id !== threadId
-                    ? []
-                    : filter?.messageIds
-                      ? messages.filter((msg) => filter.messageIds!.includes(msg.id))
-                      : messages,
+                messages: id === threadId ? messages : [],
               } as never),
             getTurnItem: ({ itemId }) =>
               Effect.succeed(
-                itemId === agItemId
+                itemId === planItemId
                   ? ({
-                      id: agItemId,
+                      id: planItemId,
                       threadId,
                       runId: RunId.make("run-1"),
-                      messageId: agMessageId,
-                      type: "assistant_message",
-                      text: "Antigravity item body",
+                      type: "proposed_plan",
+                      markdown: "# Plan\n\nShip drawer",
                       createdAt: now,
                       updatedAt: now,
                     } as never)
@@ -1670,60 +1507,25 @@ it.effect(
 
       yield* Effect.gen(function* () {
         const threads = yield* ThreadManagementService.ThreadManagementService;
+        const read = (input: Parameters<typeof threads.getThreadMessage>[0]) =>
+          threads.getThreadMessage(input).pipe(Effect.map((r) => r.message));
 
-        // Raw pasted Antigravity messageId with literal %3A
-        const rawMsg = yield* threads.getThreadMessage({ threadId, messageId: agMessageId });
-        expect(rawMsg.message?.messageId).toBe(agMessageId);
-        expect(rawMsg.message?.text).toBe("Antigravity exact reply");
-
-        // URL-encoded Antigravity messageId (e.g. %253A from URLSearchParams/encodeURIComponent)
-        const encodedMsg = yield* threads.getThreadMessage({
-          threadId,
-          messageId: MessageId.make(encodeURIComponent(agMessageId)),
-        });
-        expect(encodedMsg.message?.messageId).toBe(agMessageId);
-        expect(encodedMsg.message?.text).toBe("Antigravity exact reply");
-
-        // Colon messageId passed in URL-encoded form (msg%3A99 -> msg:99)
-        const encodedColon = yield* threads.getThreadMessage({
-          threadId,
-          messageId: MessageId.make("msg%3A99"),
-        });
-        expect(encodedColon.message?.messageId).toBe(colonMsgId);
-        expect(encodedColon.message?.text).toBe("Colon id reply");
-
-        // Exact literal match takes priority over percent-decoded shadow
-        const literalPreferred = yield* threads.getThreadMessage({
-          threadId,
-          messageId: literalEncodedMsgId,
-        });
-        expect(literalPreferred.message?.messageId).toBe(literalEncodedMsgId);
-        expect(literalPreferred.message?.text).toBe("Literal percent id");
-
-        // Raw and URL-encoded Antigravity itemId
-        const rawItem = yield* threads.getThreadMessage({ threadId, itemId: agItemId });
-        expect(rawItem.message?.itemId).toBe(agItemId);
-        expect(rawItem.message?.text).toBe("Antigravity item body");
-
-        const encodedItem = yield* threads.getThreadMessage({
-          threadId,
-          itemId: TurnItemId.make(encodeURIComponent(agItemId)),
-        });
-        expect(encodedItem.message?.itemId).toBe(agItemId);
-        expect(encodedItem.message?.text).toBe("Antigravity item body");
-
-        // Antigravity messageId passed under itemId (raw and URL-encoded fallback)
-        const msgViaRawItemId = yield* threads.getThreadMessage({
-          threadId,
-          itemId: TurnItemId.make(agMessageId),
-        });
-        expect(msgViaRawItemId.message?.messageId).toBe(agMessageId);
-
-        const msgViaEncodedItemId = yield* threads.getThreadMessage({
-          threadId,
-          itemId: TurnItemId.make(encodeURIComponent(agMessageId)),
-        });
-        expect(msgViaEncodedItemId.message?.messageId).toBe(agMessageId);
+        expect((yield* read({ threadId }))?.messageId).toBe(agMessageId);
+        expect((yield* read({ threadId, itemId: planItemId }))?.text).toBe("# Plan\n\nShip drawer");
+        expect((yield* read({ threadId, messageId: agMessageId }))?.text).toBe(
+          "Antigravity exact reply",
+        );
+        expect(
+          (yield* read({ threadId, messageId: MessageId.make(encodeURIComponent(agMessageId)) }))
+            ?.messageId,
+        ).toBe(agMessageId);
+        expect((yield* read({ threadId, messageId: MessageId.make("msg%3A99") }))?.messageId).toBe(
+          colonMsgId,
+        );
+        expect((yield* read({ threadId, itemId: TurnItemId.make(agMessageId) }))?.messageId).toBe(
+          agMessageId,
+        );
+        expect(yield* read({ threadId: ThreadId.make("thread:missing") })).toBeNull();
       }).pipe(Effect.provide(layerTest));
     }),
 );

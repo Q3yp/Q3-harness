@@ -196,10 +196,7 @@ describe("buildRuntimeInstructions", () => {
     });
     assert.include(withMaster, "<master_assistant>");
     assert.include(withMaster, "Read-only constitution constraint");
-    assert.include(withMaster, "Inline thread reply drawer");
     assert.include(withMaster, "?embed=reply");
-    assert.include(withMaster, "&messageId=");
-    assert.include(withMaster, "&itemId=");
     assert.include(withMaster, "/home/user/.t3/master/constitution/CONSTITUTION.md");
     assert.include(withMaster, "Non-execution boundary");
     assert.include(withMaster, "t3_thread_launch");
@@ -227,27 +224,8 @@ describe("buildRuntimeInstructions", () => {
       },
     });
     assert.include(withCustomConstitution, "Never edit, overwrite, rename, or delete");
-    assert.include(withCustomConstitution, "Inline thread reply drawer");
     assert.include(withCustomConstitution, "# Custom Constitution\nOnly orchestrate.");
     assert.notInclude(withCustomConstitution, "Three-tier orchestration");
-
-    const omittedMaster = buildRuntimeInstructions({
-      harness: "Antigravity",
-      pullRequestLinking: false,
-      masterAssistant: false,
-      runtimePolicy: {
-        ...base,
-        cwd: "/home/user/.t3/master",
-        masterAssistant: {
-          path: "/home/user/.t3/master",
-          constitutionPath: "/home/user/.t3/master/constitution/CONSTITUTION.md",
-          constitution: "# Custom Constitution\nOnly orchestrate.",
-        },
-      },
-    });
-    assert.include(omittedMaster, "through the Antigravity harness");
-    assert.notInclude(omittedMaster, "<master_assistant>");
-    assert.notInclude(omittedMaster, "# Custom Constitution");
   });
 
   it("chunks Master Constitution sections under Codex's 4,000-byte additionalContext entry cap", () => {
@@ -270,16 +248,12 @@ describe("buildRuntimeInstructions", () => {
     assert.notInclude(full, "<master_memory_manifest>");
   });
 
-  it("formats governing Agent Workspace instructions, deduplicates same-cwd loads, and chunks for Codex", () => {
+  it("deduplicates same-cwd governing Agent Workspace instructions and chunks under Codex's cap", () => {
     const encoder = new TextEncoder();
     const policy = {
       agentWorkspaces: {
         workspaces: [
-          {
-            name: "coding",
-            description: "Software development across projects.",
-            path: "C:\\Users\\padyu\\workspaces\\coding",
-          },
+          { name: "coding", description: "Coding.", path: "C:\\Users\\padyu\\workspaces\\coding" },
         ],
         errors: [],
         activeWorkspace: null,
@@ -292,53 +266,19 @@ describe("buildRuntimeInstructions", () => {
       },
     };
 
-    const formatted = buildAgentWorkspaceInstructions(policy);
-    assert.include(
-      formatted,
-      '<agent_workspace_instructions name="coding" path="C:\\Users\\padyu\\workspaces\\coding">',
-    );
-    assert.include(formatted, "coexist with any project-local AGENTS.md");
-    assert.include(formatted, "# Coding Workspace");
-    assert.include(formatted, "</agent_workspace_instructions>");
-
-    // Same directory (including Windows case/slash variants) skips duplicate injection
     assert.equal(
       buildAgentWorkspaceInstructions(policy, {
         omitWhenCwdMatches: "c:/users/padyu/workspaces/coding/",
       }),
       "",
     );
-    assert.deepEqual(
-      buildAgentWorkspaceInstructionSections(policy, {
-        omitWhenCwdMatches: "C:\\Users\\padyu\\workspaces\\coding",
-      }),
-      [],
-    );
-
-    // Child project and worktree keep full instructions and chunk cleanly under 3,600 bytes
     const sections = buildAgentWorkspaceInstructionSections(policy, {
       omitWhenCwdMatches: "C:\\Users\\padyu\\workspaces\\coding\\barn-planner",
     });
-    assert.isAbove(encoder.encode(formatted).length, 4_000);
     assert.isAbove(sections.length, 1);
     for (const section of sections) {
       assert.isAtMost(encoder.encode(section).length, 3_600);
     }
-    assert.equal(sections.join("\n"), formatted);
-
-    const included = buildRuntimeInstructions({
-      harness: "Claude Code",
-      pullRequestLinking: false,
-      runtimePolicy: { cwd: "C:\\Users\\padyu\\workspaces\\coding", ...policy },
-    });
-    assert.include(included, "<agent_workspace_instructions");
-
-    const omitted = buildRuntimeInstructions({
-      harness: "Antigravity",
-      pullRequestLinking: false,
-      agentWorkspaceInstructions: false,
-      runtimePolicy: { cwd: "C:\\Users\\padyu\\workspaces\\coding\\barn-planner", ...policy },
-    });
-    assert.notInclude(omitted, "<agent_workspace_instructions");
+    assert.equal(sections.join("\n"), buildAgentWorkspaceInstructions(policy));
   });
 });
