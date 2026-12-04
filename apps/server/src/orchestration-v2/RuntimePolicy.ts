@@ -219,18 +219,6 @@ export const layerFromProjectStore: Layer.Layer<
                     ).pipe(Effect.as(undefined)),
                   ),
                 );
-        const agentWorkspaceCatalog =
-          agentWorkspaceService === undefined
-            ? undefined
-            : yield* agentWorkspaceService
-                .list()
-                .pipe(
-                  Effect.catch((cause) =>
-                    Effect.logWarning("Could not read Agent Workspaces catalog.", cause).pipe(
-                      Effect.as(undefined),
-                    ),
-                  ),
-                );
         // Delegated child threads must never inherit the parent's Master Constitution.
         const isMasterAssistant =
           input.thread.lineage.relationshipToParent !== "subagent" &&
@@ -245,44 +233,35 @@ export const layerFromProjectStore: Layer.Layer<
                 ),
               )
             : undefined;
-        const governingWorkspaceName =
-          agentWorkspaceService === undefined || isMasterAssistant
+        const runtimeWorkspaceCatalog =
+          agentWorkspaceService === undefined
             ? undefined
-            : activeWorkspace !== null
-              ? activeWorkspace.name
-              : projectWorkspaceRoot !== undefined &&
-                  (agentWorkspaceCatalog?.workspaces.length ?? 0) > 0
-                ? yield* agentWorkspaceService.matchForPath(projectWorkspaceRoot).pipe(
-                    Effect.map((matched) => matched?.name),
-                    Effect.catch((cause) =>
-                      Effect.logWarning(
-                        "Could not match project to an Agent Workspace.",
-                        cause,
-                      ).pipe(Effect.as(undefined)),
+            : yield* agentWorkspaceService
+                .resolveRuntimeCatalog({
+                  activeWorkspaceName: activeWorkspace?.name ?? null,
+                  projectWorkspaceRoot: projectWorkspaceRoot ?? null,
+                  skipGoverning: isMasterAssistant,
+                })
+                .pipe(
+                  Effect.catch((cause) =>
+                    Effect.logWarning("Could not read Agent Workspaces catalog.", cause).pipe(
+                      Effect.as(undefined),
                     ),
-                  )
-                : undefined;
+                  ),
+                );
         const governingWorkspace =
-          agentWorkspaceService === undefined || governingWorkspaceName === undefined
+          runtimeWorkspaceCatalog?.governingWorkspace == null
             ? undefined
-            : yield* agentWorkspaceService.readLive(governingWorkspaceName).pipe(
-                Effect.map((live) => ({
-                  name: live.workspace.name,
-                  path: live.workspace.path,
-                  source: live.source,
-                  instructions: live.instructions,
-                })),
-                Effect.catch((cause) =>
-                  Effect.logWarning(
-                    `Could not read live AGENTS.md for Agent Workspace '${governingWorkspaceName}'.`,
-                    cause,
-                  ).pipe(Effect.as(undefined)),
-                ),
-              );
+            : {
+                name: runtimeWorkspaceCatalog.governingWorkspace.workspace.name,
+                path: runtimeWorkspaceCatalog.governingWorkspace.workspace.path,
+                source: runtimeWorkspaceCatalog.governingWorkspace.source,
+                instructions: runtimeWorkspaceCatalog.governingWorkspace.instructions,
+              };
         const hasAgentWorkspaces =
-          (agentWorkspaceCatalog !== undefined &&
-            (agentWorkspaceCatalog.workspaces.length > 0 ||
-              agentWorkspaceCatalog.errors.length > 0)) ||
+          (runtimeWorkspaceCatalog !== undefined &&
+            (runtimeWorkspaceCatalog.workspaces.length > 0 ||
+              runtimeWorkspaceCatalog.errors.length > 0)) ||
           activeWorkspace !== null ||
           governingWorkspace !== undefined;
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
@@ -307,8 +286,8 @@ export const layerFromProjectStore: Layer.Layer<
           ...(hasAgentWorkspaces
             ? {
                 agentWorkspaces: {
-                  workspaces: agentWorkspaceCatalog?.workspaces ?? [],
-                  errors: agentWorkspaceCatalog?.errors ?? [],
+                  workspaces: runtimeWorkspaceCatalog?.workspaces ?? [],
+                  errors: runtimeWorkspaceCatalog?.errors ?? [],
                   activeWorkspace,
                   ...(governingWorkspace === undefined ? {} : { governingWorkspace }),
                 },

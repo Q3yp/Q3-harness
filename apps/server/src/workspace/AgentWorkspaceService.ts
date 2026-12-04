@@ -39,6 +39,12 @@ export interface LiveAgentWorkspace {
   readonly instructions: string;
 }
 
+export interface RuntimeAgentWorkspaceCatalog {
+  readonly workspaces: ReadonlyArray<AgentWorkspaceSummary>;
+  readonly errors: ReadonlyArray<string>;
+  readonly governingWorkspace: LiveAgentWorkspace | null;
+}
+
 export class AgentWorkspaceService extends Context.Service<
   AgentWorkspaceService,
   {
@@ -63,6 +69,11 @@ export class AgentWorkspaceService extends Context.Service<
     readonly matchForPath: (
       targetPath: string,
     ) => Effect.Effect<AgentWorkspaceSummary | null, AgentWorkspaceError>;
+    readonly resolveRuntimeCatalog: (input: {
+      readonly activeWorkspaceName?: string | null;
+      readonly projectWorkspaceRoot?: string | null;
+      readonly skipGoverning?: boolean;
+    }) => Effect.Effect<RuntimeAgentWorkspaceCatalog, AgentWorkspaceError>;
     readonly verifyActiveWorkspace: (
       activeWorkspace: ThreadActiveWorkspace,
     ) => Effect.Effect<ThreadActiveWorkspace, AgentWorkspaceError>;
@@ -543,11 +554,12 @@ const make = Effect.gen(function* () {
   const registeredPaths: AgentWorkspaceService["Service"]["registeredPaths"] = () =>
     readRegistryPaths().pipe(Effect.orElseSucceed(() => []));
 
-  const matchForPath: AgentWorkspaceService["Service"]["matchForPath"] = Effect.fn(
-    "AgentWorkspaceService.matchForPath",
-  )(function* (targetPath) {
+  const findBestWorkspaceMatch = Effect.fnUntraced(function* (
+    targetPath: string,
+    liveWorkspaces: ReadonlyArray<LiveAgentWorkspace>,
+  ) {
     const trimmed = targetPath.trim();
-    if (trimmed.length === 0) return null;
+    if (trimmed.length === 0 || liveWorkspaces.length === 0) return null;
     const expanded = expandHomePath(trimmed, home);
     if (!path.isAbsolute(expanded)) return null;
     const resolved = path.resolve(expanded);
@@ -558,9 +570,8 @@ const make = Effect.gen(function* () {
         normalizeWorkspacePathKey(canonical, path),
       ]),
     ];
-    const { workspaces } = yield* readLiveCatalog();
-    let best: { readonly workspace: AgentWorkspaceSummary; readonly keyLength: number } | undefined;
-    for (const item of workspaces) {
+    let best: { readonly live: LiveAgentWorkspace; readonly keyLength: number } | undefined;
+    for (const item of liveWorkspaces) {
       const workspaceKey = normalizeWorkspacePathKey(item.workspace.path, path);
       if (
         !candidateKeys.some((candidateKey) =>
@@ -570,11 +581,40 @@ const make = Effect.gen(function* () {
         continue;
       }
       if (best === undefined || workspaceKey.length > best.keyLength) {
-        best = { workspace: item.workspace, keyLength: workspaceKey.length };
+        best = { live: item, keyLength: workspaceKey.length };
       }
     }
-    return best?.workspace ?? null;
+    return best?.live ?? null;
   });
+
+  const matchForPath: AgentWorkspaceService["Service"]["matchForPath"] = Effect.fn(
+    "AgentWorkspaceService.matchForPath",
+  )(function* (targetPath) {
+    const { workspaces } = yield* readLiveCatalog();
+    return (yield* findBestWorkspaceMatch(targetPath, workspaces))?.workspace ?? null;
+  });
+
+  const resolveRuntimeCatalog: AgentWorkspaceService["Service"]["resolveRuntimeCatalog"] =
+    Effect.fn("AgentWorkspaceService.resolveRuntimeCatalog")(function* (input) {
+      const { workspaces, errors } = yield* readLiveCatalog();
+      let governingWorkspace: LiveAgentWorkspace | null = null;
+      if (input.skipGoverning !== true) {
+        if (input.activeWorkspaceName != null) {
+          governingWorkspace =
+            workspaces.find((item) => item.workspace.name === input.activeWorkspaceName) ?? null;
+        } else if (input.projectWorkspaceRoot != null) {
+          governingWorkspace = yield* findBestWorkspaceMatch(
+            input.projectWorkspaceRoot,
+            workspaces,
+          );
+        }
+      }
+      return {
+        workspaces: workspaces.map((item) => item.workspace),
+        errors,
+        governingWorkspace,
+      };
+    });
 
   const verifyActiveWorkspace: AgentWorkspaceService["Service"]["verifyActiveWorkspace"] =
     Effect.fn("AgentWorkspaceService.verifyActiveWorkspace")(function* (activeWorkspace) {
@@ -600,6 +640,7 @@ const make = Effect.gen(function* () {
     unregister,
     registeredPaths,
     matchForPath,
+    resolveRuntimeCatalog,
     verifyActiveWorkspace,
   });
 });

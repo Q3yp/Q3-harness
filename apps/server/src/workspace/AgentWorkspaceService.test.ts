@@ -326,6 +326,27 @@ it.layer(makeTestLayer("t3-agent-workspace-test-"))("AgentWorkspaceService", (it
         assert.isNull(yield* service.matchForPath(siblingDir));
         assert.isNull(yield* service.matchForPath(unrelatedDir));
 
+        // Single-scan resolveRuntimeCatalog returns catalog + governing workspace instructions
+        const runtimeFromChild = yield* service.resolveRuntimeCatalog({
+          projectWorkspaceRoot: childRepo,
+        });
+        assert.equal(runtimeFromChild.workspaces.length, 2);
+        assert.equal(runtimeFromChild.governingWorkspace?.workspace.name, "coding");
+        assert.include(runtimeFromChild.governingWorkspace?.instructions ?? "", "# Coding");
+
+        const runtimeFromActive = yield* service.resolveRuntimeCatalog({
+          activeWorkspaceName: "coding-web",
+          projectWorkspaceRoot: childRepo,
+        });
+        assert.equal(runtimeFromActive.governingWorkspace?.workspace.name, "coding-web");
+        assert.include(runtimeFromActive.governingWorkspace?.instructions ?? "", "# Web");
+
+        const runtimeSkipped = yield* service.resolveRuntimeCatalog({
+          projectWorkspaceRoot: childRepo,
+          skipGoverning: true,
+        });
+        assert.isNull(runtimeSkipped.governingWorkspace);
+
         yield* service.unregister(nestedWebDir);
         yield* service.unregister(codingDir);
       }),

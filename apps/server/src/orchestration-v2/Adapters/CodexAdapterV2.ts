@@ -2331,7 +2331,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           settings: resolvedRuntime?.config ?? adapterOptions.settings,
           environment: resolvedRuntime?.environment ?? adapterOptions.environment,
         });
-        const sessionCwd = input.resumeFromSession?.cwd ?? input.runtimePolicy.cwd;
         const codexZone = codexTimeZone(resolvedRuntime?.environment ?? adapterOptions.environment);
         const additionalContextByThread = yield* Ref.make(
           new Map<string, NonNullable<CodexTurnStartParams["additionalContext"]>>(),
@@ -2588,6 +2587,24 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             nativeThreadId,
             new Set([...(pinnedStdioMcpServers.get(nativeThreadId) ?? []), ...names]),
           );
+        };
+        const cwdByNativeThread = new Map<string, string>();
+        const recordNativeThreadCwd = (nativeThreadId: string, cwd: string | null | undefined) => {
+          if (typeof cwd === "string" && cwd.trim().length > 0) {
+            cwdByNativeThread.set(nativeThreadId, cwd);
+          }
+        };
+        const extractResponseCwd = (response: unknown): string | undefined => {
+          if (typeof response !== "object" || response === null) return undefined;
+          const record = response as {
+            readonly cwd?: unknown;
+            readonly thread?: { readonly cwd?: unknown };
+          };
+          if (typeof record.cwd === "string" && record.cwd.trim().length > 0) return record.cwd;
+          if (typeof record.thread?.cwd === "string" && record.thread.cwd.trim().length > 0) {
+            return record.thread.cwd;
+          }
+          return undefined;
         };
         /** Codex acceptForSession covers only the exact command or patch, not future commands. */
         const sessionApprovals = new Map<
@@ -6042,6 +6059,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const closing = threadClosings.get(payload.threadId);
             threadClosings.delete(payload.threadId);
             pinnedStdioMcpServers.delete(payload.threadId);
+            cwdByNativeThread.delete(payload.threadId);
             if (closing !== undefined) yield* Deferred.succeed(closing, undefined);
           }).pipe(
             Effect.andThen(
@@ -8384,7 +8402,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 return Effect.fail(cause);
               },
             }),
-            Effect.tap(() => Effect.sync(() => pinStdioMcpServers(threadId, stdioMcpServers))),
+            Effect.tap((response) =>
+              Effect.sync(() => {
+                pinStdioMcpServers(threadId, stdioMcpServers);
+                recordNativeThreadCwd(
+                  threadId,
+                  extractResponseCwd(response) ??
+                    (typeof params.cwd === "string" ? params.cwd : undefined),
+                );
+              }),
+            ),
           );
         });
 
@@ -8403,6 +8430,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 threadClosings.delete(nativeThreadId);
               }
               pinnedStdioMcpServers.delete(nativeThreadId);
+              cwdByNativeThread.delete(nativeThreadId);
               yield* Deferred.succeed(closing, undefined);
             }
             return closing;
@@ -8460,7 +8488,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               nativeThreadId: threadId,
               codexInput,
               runtimePolicy: turnInput.runtimePolicy,
-              ...(sessionCwd === null ? {} : { nativeThreadCwd: sessionCwd }),
+              nativeThreadCwd: cwdByNativeThread.get(threadId) ?? null,
               modelSelection: turnInput.modelSelection,
               hasT3Mcp: mcpSession !== undefined,
               agentFeedback: turnInput.agentFeedback ?? "off",
@@ -8907,7 +8935,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   })
                   .pipe(
                     Effect.tap((response) =>
-                      Effect.sync(() => pinStdioMcpServers(response.thread.id, stdioMcpServers)),
+                      Effect.sync(() => {
+                        pinStdioMcpServers(response.thread.id, stdioMcpServers);
+                        recordNativeThreadCwd(
+                          response.thread.id,
+                          extractResponseCwd(response) ?? threadInput.runtimePolicy.cwd,
+                        );
+                      }),
                     ),
                   ),
               ),
@@ -9227,6 +9261,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               if (unloadInput.archive === true) {
                 yield* client.request("thread/archive", { threadId: nativeThreadId });
                 pinnedStdioMcpServers.delete(nativeThreadId);
+                cwdByNativeThread.delete(nativeThreadId);
               } else {
                 const closing = yield* unsubscribeNativeThread(nativeThreadId);
                 if (unloadInput.awaitClosed === true) yield* Deferred.await(closing);
@@ -10182,6 +10217,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ),
               );
               pinStdioMcpServers(response.thread.id, stdioMcpServers);
+              recordNativeThreadCwd(
+                response.thread.id,
+                extractResponseCwd(response) ??
+                  threadInput.runtimePolicy?.cwd ??
+                  cwdByNativeThread.get(threadId),
+              );
               let forkedThread = response.thread;
               if (boundary.rollbackTurnCount > 0) {
                 const { historyMode } = yield* ensureInitialized.pipe(
