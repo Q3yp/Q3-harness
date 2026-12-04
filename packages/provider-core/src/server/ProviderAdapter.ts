@@ -62,6 +62,15 @@ export const ProviderAdapterV2RuntimeWorkspace = Schema.Struct({
 });
 export type ProviderAdapterV2RuntimeWorkspace = typeof ProviderAdapterV2RuntimeWorkspace.Type;
 
+export const ProviderAdapterV2GoverningAgentWorkspace = Schema.Struct({
+  name: Schema.String,
+  path: Schema.String,
+  source: Schema.String,
+  instructions: Schema.String,
+});
+export type ProviderAdapterV2GoverningAgentWorkspace =
+  typeof ProviderAdapterV2GoverningAgentWorkspace.Type;
+
 export const ProviderAdapterV2AgentWorkspaces = Schema.Struct({
   workspaces: Schema.Array(
     Schema.Struct({
@@ -79,6 +88,7 @@ export const ProviderAdapterV2AgentWorkspaces = Schema.Struct({
       }),
     ),
   ),
+  governingWorkspace: Schema.optional(ProviderAdapterV2GoverningAgentWorkspace),
 });
 export type ProviderAdapterV2AgentWorkspaces = typeof ProviderAdapterV2AgentWorkspaces.Type;
 

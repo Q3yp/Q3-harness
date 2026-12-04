@@ -12,16 +12,21 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { acpPermissionDisposition } from "@t3tools/provider-acp/server/clientPolicy";
+import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as AgentWorkspaceService from "../workspace/AgentWorkspaceService.ts";
+import * as MasterAssistantService from "../workspace/MasterAssistantService.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -37,6 +42,7 @@ function makeThread(input: {
   readonly now: DateTime.Utc;
   readonly worktreePath: string | null;
   readonly runtimeMode?: RuntimeMode;
+  readonly activeWorkspace?: OrchestrationV2AppThread["activeWorkspace"];
 }): OrchestrationV2AppThread {
   const threadId = ThreadId.make("thread:runtime-policy");
   return {
@@ -51,6 +57,7 @@ function makeThread(input: {
     interactionMode: "default",
     branch: null,
     worktreePath: input.worktreePath,
+    ...(input.activeWorkspace === undefined ? {} : { activeWorkspace: input.activeWorkspace }),
     activeProviderThreadId: null,
     lineage: {
       parentThreadId: null,
@@ -286,3 +293,151 @@ it.layer(
     }),
   );
 });
+
+it.effect(
+  "inherits parent Agent Workspace AGENTS.md for sub-projects and worktrees without overriding cwd, prefers activeWorkspace, and skips Master threads",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-rp-workspace-" });
+      const codingWorkspace = path.join(root, "coding");
+      const writingWorkspace = path.join(root, "writing");
+      const childProject = path.join(codingWorkspace, "barn-planner");
+      const worktreeDir = path.join(root, ".t3", "worktrees", "barn-planner", "feat-1");
+      const masterDir = path.join(codingWorkspace, "master-nested");
+
+      for (const dir of [codingWorkspace, writingWorkspace, childProject, worktreeDir, masterDir]) {
+        yield* fs.makeDirectory(dir, { recursive: true });
+      }
+      yield* fs.writeFileString(
+        path.join(codingWorkspace, "AGENTS.md"),
+        "---\nname: coding\ndescription: Coding workspace.\n---\n\n# Coding Rules\nAlways run typecheck.\n",
+      );
+      yield* fs.writeFileString(
+        path.join(writingWorkspace, "AGENTS.md"),
+        "---\nname: writing\ndescription: Writing workspace.\n---\n\n# Writing Rules\nKeep prose crisp.\n",
+      );
+
+      let currentProjectRoot = childProject;
+      const agentWorkspaceLayer = AgentWorkspaceService.layer.pipe(
+        Layer.provide(ServerConfig.layerTest(root, { prefix: "t3-rp-ws-state-" })),
+        Layer.provide(NodeServices.layer),
+      );
+      const runtimeLayer = RuntimePolicy.layerFromProjectStore.pipe(
+        Layer.provideMerge(agentWorkspaceLayer),
+        Layer.provide(ServerSettings.layerTest({})),
+        Layer.provide(
+          Layer.mock(WorkspaceFolders.WorkspaceFolders)({
+            forThread: () => Effect.succeed(noWorkspace),
+          }),
+        ),
+        Layer.provide(
+          Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+            getInstance: (instanceId) => Effect.succeed(providerInstanceFor(instanceId)),
+            listInstances: Effect.succeed([]),
+            listUnavailable: Effect.succeed([]),
+            streamChanges: Stream.empty,
+            subscribeChanges: Effect.never,
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(ProjectStore.ProjectStoreV2)({
+            get: () =>
+              Effect.succeedSome({
+                projectId,
+                title: "Barn Planner",
+                workspaceRoot: currentProjectRoot,
+                defaultModelSelection: null,
+                defaultThreadEnvMode: null,
+                hasCustomTitle: false,
+                autoPull: false,
+                faviconPath: null,
+                projectIcon: null,
+                scripts: [],
+                trackedFolders: [],
+                pinnedAt: null,
+                archivedAt: null,
+                createdAt: "2026-06-21T00:00:00.000Z",
+                updatedAt: "2026-06-21T00:00:00.000Z",
+                deletedAt: null,
+              }),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(MasterAssistantService.MasterAssistantService)({
+            isMasterPath: (candidate) => Effect.succeed(candidate === masterDir),
+            readConstitution: Effect.succeedNone,
+          }),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const workspaces = yield* AgentWorkspaceService.AgentWorkspaceService;
+        const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
+        const regCoding = yield* workspaces.register(codingWorkspace);
+        const regWriting = yield* workspaces.register(writingWorkspace);
+        const now = yield* DateTime.now;
+
+        // 1. Sub-project inherits parent workspace AGENTS.md while keeping cwd on the child repo.
+        const childResolved = yield* runtimePolicy.resolve({
+          thread: makeThread({ now, worktreePath: null }),
+          modelSelection,
+        });
+        assert.equal(childResolved.cwd, childProject);
+        assert.isNull(childResolved.agentWorkspaces?.activeWorkspace);
+        assert.equal(childResolved.agentWorkspaces?.governingWorkspace?.name, "coding");
+        assert.equal(
+          childResolved.agentWorkspaces?.governingWorkspace?.path,
+          regCoding.workspace.path,
+        );
+        assert.include(
+          childResolved.agentWorkspaces?.governingWorkspace?.instructions ?? "",
+          "Always run typecheck.",
+        );
+
+        // 2. Worktree outside the parent workspace directory still matches via project.workspaceRoot
+        //    and keeps cwd strictly on the worktree path.
+        const worktreeResolved = yield* runtimePolicy.resolve({
+          thread: makeThread({ now, worktreePath: worktreeDir }),
+          modelSelection,
+        });
+        assert.equal(worktreeResolved.cwd, worktreeDir);
+        assert.isNull(worktreeResolved.agentWorkspaces?.activeWorkspace);
+        assert.equal(worktreeResolved.agentWorkspaces?.governingWorkspace?.name, "coding");
+        assert.equal(
+          worktreeResolved.agentWorkspaces?.governingWorkspace?.path,
+          regCoding.workspace.path,
+        );
+        assert.include(
+          worktreeResolved.agentWorkspaces?.governingWorkspace?.instructions ?? "",
+          "Always run typecheck.",
+        );
+
+        // 3. Explicit activeWorkspace takes priority over parent auto-match and preserves active cwd.
+        const activeResolved = yield* runtimePolicy.resolve({
+          thread: makeThread({
+            now,
+            worktreePath: worktreeDir,
+            activeWorkspace: { name: regWriting.workspace.name, path: regWriting.workspace.path },
+          }),
+          modelSelection,
+        });
+        assert.equal(activeResolved.cwd, regWriting.workspace.path);
+        assert.equal(activeResolved.agentWorkspaces?.governingWorkspace?.name, "writing");
+        assert.include(
+          activeResolved.agentWorkspaces?.governingWorkspace?.instructions ?? "",
+          "Keep prose crisp.",
+        );
+
+        // 4. Master assistant thread never inherits a parent workspace even if nested under one.
+        currentProjectRoot = masterDir;
+        const masterResolved = yield* runtimePolicy.resolve({
+          thread: makeThread({ now, worktreePath: null }),
+          modelSelection,
+        });
+        assert.isDefined(masterResolved.masterAssistant);
+        assert.isUndefined(masterResolved.agentWorkspaces?.governingWorkspace);
+      }).pipe(Effect.provide(runtimeLayer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);

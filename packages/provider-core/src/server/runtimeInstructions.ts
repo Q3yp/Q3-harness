@@ -1,4 +1,5 @@
 import type { AgentFeedbackMode } from "@t3tools/contracts";
+import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 
 import type { ProviderAdapterV2RuntimePolicy } from "./ProviderAdapter.ts";
 
@@ -26,6 +27,8 @@ export function buildRuntimeInstructions(runtime: {
   readonly pullRequestLinking?: boolean;
   /** False when the session's system prompt already carries the Master Constitution. */
   readonly masterAssistant?: boolean;
+  /** False when the session's system prompt or native cwd load already carries governing workspace instructions. */
+  readonly agentWorkspaceInstructions?: boolean;
   /** Adds the folder list of a multi-folder thread and the Agent Workspaces catalog. */
   readonly runtimePolicy?:
     | Pick<
@@ -51,6 +54,10 @@ export function buildRuntimeInstructions(runtime: {
     runtime.runtimePolicy === undefined
       ? ""
       : buildAgentWorkspacesInstructions(runtime.runtimePolicy);
+  const agentWorkspaceInstructions =
+    runtime.agentWorkspaceInstructions === false || runtime.runtimePolicy === undefined
+      ? ""
+      : buildAgentWorkspaceInstructions(runtime.runtimePolicy);
   const masterAssistant =
     runtime.masterAssistant === false || runtime.runtimePolicy === undefined
       ? ""
@@ -64,6 +71,7 @@ export function buildRuntimeInstructions(runtime: {
     ...(masterAssistant === "" ? [] : [masterAssistant]),
     ...(workspace === "" ? [] : [workspace]),
     ...(agentWorkspaces === "" ? [] : [agentWorkspaces]),
+    ...(agentWorkspaceInstructions === "" ? [] : [agentWorkspaceInstructions]),
   ].join("\n\n");
 }
 
@@ -285,4 +293,55 @@ export function buildMasterAssistantInstructionSections(
   const full = buildMasterAssistantInstructions(runtimePolicy);
   if (full === "") return [];
   return splitUtf8Chunks(full, maxBytes);
+}
+
+function sameWorkspacePath(left: string | null | undefined, right: string): boolean {
+  return (
+    left != null &&
+    normalizeProjectPathForComparison(left) === normalizeProjectPathForComparison(right)
+  );
+}
+
+/**
+ * Formats the governing Agent Workspace's live top-level AGENTS.md instructions so sub-projects
+ * and worktrees inherit them persistently alongside any project-local AGENTS.md.
+ */
+export function buildAgentWorkspaceInstructions(
+  runtimePolicy: Pick<ProviderAdapterV2RuntimePolicy, "agentWorkspaces">,
+  options?: {
+    /** Omit when the provider natively loads AGENTS.md at this working directory. */
+    readonly omitWhenCwdMatches?: string | null | undefined;
+  },
+): string {
+  const governing = runtimePolicy.agentWorkspaces?.governingWorkspace;
+  if (governing === undefined) return "";
+  const body = governing.instructions.trim();
+  if (body === "") return "";
+  if (sameWorkspacePath(options?.omitWhenCwdMatches, governing.path)) return "";
+  const name = folderLabel(governing.name).replaceAll('"', "'");
+  const workspacePath = folderPath(governing.path).replaceAll('"', "'");
+  const source = folderPath(governing.source);
+  return [
+    `<agent_workspace_instructions name="${name}" path="${workspacePath}">`,
+    `Shared top-level instructions for the governing Agent Workspace (${source}). These conventions coexist with any project-local AGENTS.md or repository guidelines.`,
+    "",
+    body,
+    "</agent_workspace_instructions>",
+  ].join("\n");
+}
+
+/**
+ * Splits governing Agent Workspace instructions into UTF-8-byte-bounded sections for providers
+ * (like Codex) that silently truncate individual additionalContext entries over 4,000 bytes.
+ */
+export function buildAgentWorkspaceInstructionSections(
+  runtimePolicy: Pick<ProviderAdapterV2RuntimePolicy, "agentWorkspaces">,
+  options?: {
+    readonly omitWhenCwdMatches?: string | null | undefined;
+    readonly maxBytes?: number;
+  },
+): ReadonlyArray<string> {
+  const full = buildAgentWorkspaceInstructions(runtimePolicy, options);
+  if (full === "") return [];
+  return splitUtf8Chunks(full, options?.maxBytes ?? MASTER_SECTION_MAX_BYTES);
 }

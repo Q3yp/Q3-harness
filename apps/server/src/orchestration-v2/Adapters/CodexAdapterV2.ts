@@ -180,6 +180,7 @@ import {
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
+  buildAgentWorkspaceInstructionSections,
   buildAgentWorkspacesInstructions,
   buildMasterAssistantInstructionSections,
   buildWorkspaceInstructions,
@@ -952,6 +953,8 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly nativeThreadId: string;
     readonly codexInput: ReadonlyArray<CodexSchema.V2TurnStartParams__UserInput>;
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+    /** Initial native thread cwd, so AGENTS.md is skipped only when Codex loaded it natively. */
+    readonly nativeThreadCwd?: string | null;
     readonly modelSelection: ModelSelection;
     readonly models?: ReadonlyArray<ServerProviderModel>;
     readonly hasT3Mcp?: boolean;
@@ -1025,10 +1028,15 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     // Its own entry, so the folder list reaches the model without T3 Code's MCP tools too.
     const workspaceInstructions = buildWorkspaceInstructions(input.runtimePolicy);
     const agentWorkspaceInstructions = buildAgentWorkspacesInstructions(input.runtimePolicy);
+    const governingWorkspaceSections = buildAgentWorkspaceInstructionSections(input.runtimePolicy, {
+      omitWhenCwdMatches:
+        input.nativeThreadCwd === undefined ? input.runtimePolicy.cwd : input.nativeThreadCwd,
+    });
     const masterAssistantSections = buildMasterAssistantInstructionSections(input.runtimePolicy);
     const workspaceContext =
       workspaceInstructions === "" &&
       agentWorkspaceInstructions === "" &&
+      governingWorkspaceSections.length === 0 &&
       masterAssistantSections.length === 0
         ? undefined
         : {
@@ -1052,6 +1060,12 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
                     value: agentWorkspaceInstructions,
                   },
                 }),
+            ...Object.fromEntries(
+              governingWorkspaceSections.map((section, index) => [
+                `t3_code_workspace_instructions_${String(index + 1).padStart(2, "0")}`,
+                { kind: "application" as const, value: section },
+              ]),
+            ),
           };
     const additionalContext =
       t3Context === undefined &&
@@ -2317,6 +2331,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           settings: resolvedRuntime?.config ?? adapterOptions.settings,
           environment: resolvedRuntime?.environment ?? adapterOptions.environment,
         });
+        const sessionCwd = input.resumeFromSession?.cwd ?? input.runtimePolicy.cwd;
         const codexZone = codexTimeZone(resolvedRuntime?.environment ?? adapterOptions.environment);
         const additionalContextByThread = yield* Ref.make(
           new Map<string, NonNullable<CodexTurnStartParams["additionalContext"]>>(),
@@ -8445,6 +8460,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               nativeThreadId: threadId,
               codexInput,
               runtimePolicy: turnInput.runtimePolicy,
+              ...(sessionCwd === null ? {} : { nativeThreadCwd: sessionCwd }),
               modelSelection: turnInput.modelSelection,
               hasT3Mcp: mcpSession !== undefined,
               agentFeedback: turnInput.agentFeedback ?? "off",

@@ -829,6 +829,16 @@ export interface AcpAdapterV2Flavor {
     sessionRuntimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
     turnRuntimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
   ) => boolean;
+  /**
+   * True when this session's native system prompt or native cwd AGENTS.md already carries the
+   * current turn's governing Agent Workspace instructions, so turns omit `<agent_workspace_instructions>`.
+   */
+  readonly sessionCarriesAgentWorkspaceInstructions?: (
+    initializeResult: EffectAcpSchema.InitializeResponse,
+    sessionCwd: string,
+    sessionRuntimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+    turnRuntimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+  ) => boolean;
 }
 
 /**
@@ -11007,6 +11017,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               sessionSetup === null ||
               flavor.sessionCarriesMasterAssistant?.(
                 sessionSetup.initializeResult,
+                sessionRuntimePolicy,
+                turnInput.runtimePolicy,
+              ) !== true,
+            agentWorkspaceInstructions:
+              sessionSetup === null ||
+              flavor.sessionCarriesAgentWorkspaceInstructions?.(
+                sessionSetup.initializeResult,
+                sessionCwd,
                 sessionRuntimePolicy,
                 turnInput.runtimePolicy,
               ) !== true,

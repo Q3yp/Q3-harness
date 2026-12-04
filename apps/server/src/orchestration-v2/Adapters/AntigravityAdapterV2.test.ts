@@ -6003,6 +6003,324 @@ describe("AntigravityAdapterV2 session system prompt", () => {
         assert.include(sent, "Master Constitution v2");
       }).pipe(Effect.provide(layerSession)),
   );
+
+  it.effect.each([
+    {
+      label: "subproject with systemPrompt.append carries governing AGENTS.md persistently",
+      advertisedAppend: true,
+      sameDir: false,
+    },
+    {
+      label: "same-directory workspace root skips duplicate governing AGENTS.md injection",
+      advertisedAppend: true,
+      sameDir: true,
+    },
+    {
+      label: "subproject without systemPrompt.append falls back to per-turn user ContentBlock",
+      advertisedAppend: false,
+      sameDir: false,
+    },
+  ])("$label", ({ advertisedAppend, sameDir }) =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const crypto = yield* SecureRandom.SecureRandom;
+      const logs = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ag-ws-sp-log-" });
+      const requestLog = path.join(logs, "requests.ndjson");
+      const mockAgentPath = path.join(logs, "mock-agy-v1.mjs");
+      yield* writeAcpV1SystemPromptMock(fileSystem, mockAgentPath);
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      const promptReceived = yield* Deferred.make<Parameters<RuntimeService["prompt"]>[0]>();
+      const instanceId = ProviderInstanceId.make(
+        `antigravity-ws-sp-${String(advertisedAppend)}-${String(sameDir)}`,
+      );
+      const adapter = yield* makeAntigravityAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        makeRuntime: (input) =>
+          makeAntigravityAcpRuntime({
+            ...input,
+            childProcessSpawner,
+            spawn: {
+              command: process.execPath,
+              args: [mockAgentPath],
+              cwd: input.cwd,
+              env: {
+                T3_MOCK_REQUEST_LOG: requestLog,
+                T3_MOCK_ADVERTISE_APPEND: advertisedAppend ? "1" : "0",
+              },
+            },
+          }).pipe(
+            Effect.provideService(SecureRandom.SecureRandom, crypto),
+            Effect.map((runtime): RuntimeService => ({
+              ...runtime,
+              prompt: (request) =>
+                Deferred.succeed(promptReceived, request).pipe(
+                  Effect.andThen(runtime.prompt(request)),
+                ),
+            })),
+          ),
+        withProcess: (_stop, task) => task,
+        defaultModel: Effect.undefined,
+      });
+      const parentWorkspace = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-ag-ws-parent-",
+      });
+      const subProject = path.join(parentWorkspace, "barn-planner");
+      yield* fileSystem.makeDirectory(subProject, { recursive: true });
+      const cwd = sameDir ? parentWorkspace : subProject;
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd,
+        agentWorkspaces: {
+          workspaces: [
+            {
+              name: "coding",
+              description: "Coding workspace.",
+              path: parentWorkspace,
+            },
+          ],
+          errors: [],
+          activeWorkspace: null,
+          governingWorkspace: {
+            name: "coding",
+            path: parentWorkspace,
+            source: path.join(parentWorkspace, "AGENTS.md"),
+            instructions: "# Coding Workspace\nNever skip verification.",
+          },
+        },
+      });
+      const threadId = ThreadId.make(
+        `thread-ag-ws-sp-${String(advertisedAppend)}-${String(sameDir)}`,
+      );
+      const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+      const session = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make(
+          `provider-session-ag-ws-sp-${String(advertisedAppend)}-${String(sameDir)}`,
+        ),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* session.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const now = yield* DateTime.now;
+      yield* session
+        .startTurn({
+          appThread: {
+            createdBy: "user",
+            creationSource: "web",
+            id: threadId,
+            projectId: ProjectId.make("project-ag-ws-sp"),
+            title: "Antigravity workspace instructions",
+            providerInstanceId: instanceId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: providerThread.id,
+            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+          threadId,
+          runId: RunId.make("run-ag-ws-sp"),
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: RunAttemptId.make("attempt-ag-ws-sp"),
+          rootNodeId: NodeId.make("node-ag-ws-sp"),
+          providerThread,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make("message-ag-ws-sp"),
+            text: "implement feature",
+            attachments: [],
+          },
+          modelSelection,
+          runtimePolicy,
+        })
+        .pipe(Effect.forkScoped);
+      const sent = (yield* Deferred.await(promptReceived)).prompt
+        .map((block) => (block.type === "text" ? block.text : ""))
+        .join("\n");
+      const sessionNew = (yield* fileSystem.readFileString(requestLog))
+        .trim()
+        .split("\n")
+        .map(
+          (line) =>
+            JSON.parse(line) as {
+              method?: string;
+              params?: { _meta?: { antigravity?: { systemPrompt?: { append?: string } } } };
+            },
+        )
+        .find((request) => request.method === "session/new");
+      const wireAppend = sessionNew?.params?._meta?.antigravity?.systemPrompt?.append;
+
+      if (sameDir) {
+        assert.isString(wireAppend);
+        assert.notInclude(wireAppend!, "<agent_workspace_instructions");
+        assert.notInclude(sent, "<agent_workspace_instructions");
+      } else if (advertisedAppend) {
+        assert.isString(wireAppend);
+        assert.include(wireAppend!, '<agent_workspace_instructions name="coding"');
+        assert.include(wireAppend!, "Never skip verification.");
+        assert.notInclude(sent, "<agent_workspace_instructions");
+      } else {
+        assert.isUndefined(wireAppend);
+        assert.include(sent, '<agent_workspace_instructions name="coding"');
+        assert.include(sent, "Never skip verification.");
+      }
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "injects per-turn <agent_workspace_instructions> after mid-session workspace_activate even when turn cwd matches the activated workspace",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const crypto = yield* SecureRandom.SecureRandom;
+        const logs = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ag-ws-act-log-" });
+        const requestLog = path.join(logs, "requests.ndjson");
+        const mockAgentPath = path.join(logs, "mock-agy-v1.mjs");
+        yield* writeAcpV1SystemPromptMock(fileSystem, mockAgentPath);
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        const promptReceived = yield* Deferred.make<Parameters<RuntimeService["prompt"]>[0]>();
+        const instanceId = ProviderInstanceId.make("antigravity-ws-activate-mid");
+        const adapter = yield* makeAntigravityAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          makeRuntime: (input) =>
+            makeAntigravityAcpRuntime({
+              ...input,
+              childProcessSpawner,
+              spawn: {
+                command: process.execPath,
+                args: [mockAgentPath],
+                cwd: input.cwd,
+                env: {
+                  T3_MOCK_REQUEST_LOG: requestLog,
+                  T3_MOCK_ADVERTISE_APPEND: "1",
+                },
+              },
+            }).pipe(
+              Effect.provideService(SecureRandom.SecureRandom, crypto),
+              Effect.map((runtime): RuntimeService => ({
+                ...runtime,
+                prompt: (request) =>
+                  Deferred.succeed(promptReceived, request).pipe(
+                    Effect.andThen(runtime.prompt(request)),
+                  ),
+              })),
+            ),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+        });
+        const scratchDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-ag-ws-scratch-",
+        });
+        const writingDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-ag-ws-writing-",
+        });
+        const openPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: scratchDir,
+        });
+        const turnPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: writingDir,
+          agentWorkspaces: {
+            workspaces: [{ name: "writing", description: "Writing.", path: writingDir }],
+            errors: [],
+            activeWorkspace: { name: "writing", path: writingDir },
+            governingWorkspace: {
+              name: "writing",
+              path: writingDir,
+              source: path.join(writingDir, "AGENTS.md"),
+              instructions: "# Writing Workspace\nKeep chapters grounded.",
+            },
+          },
+        });
+        const threadId = ThreadId.make("thread-ag-ws-activate-mid");
+        const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-ag-ws-activate-mid"),
+          modelSelection,
+          runtimePolicy: openPolicy,
+        });
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy: openPolicy,
+        });
+        const now = yield* DateTime.now;
+        yield* session
+          .startTurn({
+            appThread: {
+              createdBy: "user",
+              creationSource: "web",
+              id: threadId,
+              projectId: ProjectId.make("project-ag-ws-activate-mid"),
+              title: "Antigravity mid-session workspace activate",
+              providerInstanceId: instanceId,
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              activeProviderThreadId: providerThread.id,
+              lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+              forkedFrom: null,
+              createdAt: now,
+              updatedAt: now,
+              archivedAt: null,
+              settledOverride: null,
+              settledAt: null,
+              lastVisitedAt: null,
+              deletedAt: null,
+            },
+            threadId,
+            runId: RunId.make("run-ag-ws-activate-mid"),
+            runOrdinal: 1,
+            providerTurnOrdinal: 1,
+            attemptId: RunAttemptId.make("attempt-ag-ws-activate-mid"),
+            rootNodeId: NodeId.make("node-ag-ws-activate-mid"),
+            providerThread,
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make("message-ag-ws-activate-mid"),
+              text: "draft chapter 2",
+              attachments: [],
+            },
+            modelSelection,
+            runtimePolicy: turnPolicy,
+          })
+          .pipe(Effect.forkScoped);
+        const sent = (yield* Deferred.await(promptReceived)).prompt
+          .map((block) => (block.type === "text" ? block.text : ""))
+          .join("\n");
+        assert.include(sent, '<agent_workspace_instructions name="writing"');
+        assert.include(sent, "Keep chapters grounded.");
+      }).pipe(Effect.provide(layerSession)),
+  );
 });
 
 describe("AntigravityAdapterV2 update_steps checklist", () => {

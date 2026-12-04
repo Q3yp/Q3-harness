@@ -2,6 +2,8 @@ import { assert, describe, it } from "@effect/vitest";
 
 import {
   AGENT_FEEDBACK_INSTRUCTIONS,
+  buildAgentWorkspaceInstructions,
+  buildAgentWorkspaceInstructionSections,
   buildMasterAssistantInstructions,
   buildMasterAssistantInstructionSections,
   buildRuntimeInstructions,
@@ -266,5 +268,77 @@ describe("buildRuntimeInstructions", () => {
     assert.equal(sections.join("\n"), full);
     assert.notInclude(full, "<master_memory_index>");
     assert.notInclude(full, "<master_memory_manifest>");
+  });
+
+  it("formats governing Agent Workspace instructions, deduplicates same-cwd loads, and chunks for Codex", () => {
+    const encoder = new TextEncoder();
+    const policy = {
+      agentWorkspaces: {
+        workspaces: [
+          {
+            name: "coding",
+            description: "Software development across projects.",
+            path: "C:\\Users\\padyu\\workspaces\\coding",
+          },
+        ],
+        errors: [],
+        activeWorkspace: null,
+        governingWorkspace: {
+          name: "coding",
+          path: "C:\\Users\\padyu\\workspaces\\coding",
+          source: "C:\\Users\\padyu\\workspaces\\coding\\AGENTS.md",
+          instructions: `# Coding Workspace\n\n${"Rule line for shared coding conventions.\n".repeat(120)}`,
+        },
+      },
+    };
+
+    const formatted = buildAgentWorkspaceInstructions(policy);
+    assert.include(
+      formatted,
+      '<agent_workspace_instructions name="coding" path="C:\\Users\\padyu\\workspaces\\coding">',
+    );
+    assert.include(formatted, "coexist with any project-local AGENTS.md");
+    assert.include(formatted, "# Coding Workspace");
+    assert.include(formatted, "</agent_workspace_instructions>");
+
+    // Same directory (including Windows case/slash variants) skips duplicate injection
+    assert.equal(
+      buildAgentWorkspaceInstructions(policy, {
+        omitWhenCwdMatches: "c:/users/padyu/workspaces/coding/",
+      }),
+      "",
+    );
+    assert.deepEqual(
+      buildAgentWorkspaceInstructionSections(policy, {
+        omitWhenCwdMatches: "C:\\Users\\padyu\\workspaces\\coding",
+      }),
+      [],
+    );
+
+    // Child project and worktree keep full instructions and chunk cleanly under 3,600 bytes
+    const sections = buildAgentWorkspaceInstructionSections(policy, {
+      omitWhenCwdMatches: "C:\\Users\\padyu\\workspaces\\coding\\barn-planner",
+    });
+    assert.isAbove(encoder.encode(formatted).length, 4_000);
+    assert.isAbove(sections.length, 1);
+    for (const section of sections) {
+      assert.isAtMost(encoder.encode(section).length, 3_600);
+    }
+    assert.equal(sections.join("\n"), formatted);
+
+    const included = buildRuntimeInstructions({
+      harness: "Claude Code",
+      pullRequestLinking: false,
+      runtimePolicy: { cwd: "C:\\Users\\padyu\\workspaces\\coding", ...policy },
+    });
+    assert.include(included, "<agent_workspace_instructions");
+
+    const omitted = buildRuntimeInstructions({
+      harness: "Antigravity",
+      pullRequestLinking: false,
+      agentWorkspaceInstructions: false,
+      runtimePolicy: { cwd: "C:\\Users\\padyu\\workspaces\\coding\\barn-planner", ...policy },
+    });
+    assert.notInclude(omitted, "<agent_workspace_instructions");
   });
 });

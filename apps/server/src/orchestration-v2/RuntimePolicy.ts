@@ -161,10 +161,23 @@ export const layerFromProjectStore: Layer.Layer<
           instance === undefined
             ? undefined
             : (yield* instance.snapshot.getSnapshot).supportedRuntimeModes;
-        const cwd =
-          input.thread.activeWorkspace?.path ??
-          input.thread.worktreePath ??
-          (yield* projects.get(input.thread.projectId).pipe(
+        const activeWorkspace = input.thread.activeWorkspace ?? null;
+        let projectWorkspaceRoot: string | undefined;
+        let cwd: string;
+        if (activeWorkspace !== null) {
+          cwd = activeWorkspace.path;
+        } else if (input.thread.worktreePath !== null) {
+          cwd = input.thread.worktreePath;
+          if (agentWorkspaceService !== undefined) {
+            projectWorkspaceRoot = Option.getOrUndefined(
+              yield* projects.get(input.thread.projectId).pipe(
+                Effect.map(Option.map((project) => project.workspaceRoot)),
+                Effect.orElseSucceed(() => Option.none<string>()),
+              ),
+            );
+          }
+        } else {
+          projectWorkspaceRoot = yield* projects.get(input.thread.projectId).pipe(
             Effect.mapError(
               (cause) =>
                 new RuntimePolicyResolveError({
@@ -186,7 +199,9 @@ export const layerFromProjectStore: Layer.Layer<
                 onSome: (project) => Effect.succeed(project.workspaceRoot),
               }),
             ),
-          ));
+          );
+          cwd = projectWorkspaceRoot;
+        }
         // The turn can still run in its own cwd, as a single-folder thread does.
         const workspace =
           input.thread.activeWorkspace != null
@@ -216,7 +231,6 @@ export const layerFromProjectStore: Layer.Layer<
                     ),
                   ),
                 );
-        const activeWorkspace = input.thread.activeWorkspace ?? null;
         // Delegated child threads must never inherit the parent's Master Constitution.
         const isMasterAssistant =
           input.thread.lineage.relationshipToParent !== "subagent" &&
@@ -231,11 +245,46 @@ export const layerFromProjectStore: Layer.Layer<
                 ),
               )
             : undefined;
+        const governingWorkspaceName =
+          agentWorkspaceService === undefined || isMasterAssistant
+            ? undefined
+            : activeWorkspace !== null
+              ? activeWorkspace.name
+              : projectWorkspaceRoot !== undefined &&
+                  (agentWorkspaceCatalog?.workspaces.length ?? 0) > 0
+                ? yield* agentWorkspaceService.matchForPath(projectWorkspaceRoot).pipe(
+                    Effect.map((matched) => matched?.name),
+                    Effect.catch((cause) =>
+                      Effect.logWarning(
+                        "Could not match project to an Agent Workspace.",
+                        cause,
+                      ).pipe(Effect.as(undefined)),
+                    ),
+                  )
+                : undefined;
+        const governingWorkspace =
+          agentWorkspaceService === undefined || governingWorkspaceName === undefined
+            ? undefined
+            : yield* agentWorkspaceService.readLive(governingWorkspaceName).pipe(
+                Effect.map((live) => ({
+                  name: live.workspace.name,
+                  path: live.workspace.path,
+                  source: live.source,
+                  instructions: live.instructions,
+                })),
+                Effect.catch((cause) =>
+                  Effect.logWarning(
+                    `Could not read live AGENTS.md for Agent Workspace '${governingWorkspaceName}'.`,
+                    cause,
+                  ).pipe(Effect.as(undefined)),
+                ),
+              );
         const hasAgentWorkspaces =
           (agentWorkspaceCatalog !== undefined &&
             (agentWorkspaceCatalog.workspaces.length > 0 ||
               agentWorkspaceCatalog.errors.length > 0)) ||
-          activeWorkspace !== null;
+          activeWorkspace !== null ||
+          governingWorkspace !== undefined;
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
@@ -261,6 +310,7 @@ export const layerFromProjectStore: Layer.Layer<
                   workspaces: agentWorkspaceCatalog?.workspaces ?? [],
                   errors: agentWorkspaceCatalog?.errors ?? [],
                   activeWorkspace,
+                  ...(governingWorkspace === undefined ? {} : { governingWorkspace }),
                 },
               }
             : {}),

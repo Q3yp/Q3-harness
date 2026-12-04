@@ -11,6 +11,17 @@ export function workspacePathsEqual(left: string, right: string, path: Path.Path
   return normalizeWorkspacePathKey(left, path) === normalizeWorkspacePathKey(right, path);
 }
 
+export function isNormalizedWorkspacePathWithin(
+  candidateKey: string,
+  rootKey: string,
+  separator: string,
+): boolean {
+  if (candidateKey === rootKey) return true;
+  const prefix =
+    rootKey.endsWith("/") || rootKey.endsWith("\\") ? rootKey : `${rootKey}${separator}`;
+  return candidateKey.startsWith(prefix);
+}
+
 export function resolveRealPathOrLexical(
   fileSystem: FileSystem.FileSystem,
   path: Path.Path,

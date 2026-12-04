@@ -352,6 +352,97 @@ describe("CodexAdapterV2 runtime policy", () => {
       assert.isDefined(withT3.additionalContext?.["t3_code_runtime"]);
     }),
   );
+
+  it.effect(
+    "injects chunked developer-level governing Agent Workspace instructions in sub-projects/worktrees and skips same-cwd duplicates",
+    () =>
+      Effect.gen(function* () {
+        const encoder = new TextEncoder();
+        const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+        const workspacePath = "/workspaces/coding";
+        const longInstructions = `# Coding Workspace\n\n${"Shared workspace rule for Codex.\n".repeat(140)}`;
+        const agentWorkspaces = {
+          workspaces: [{ name: "coding", description: "Coding.", path: workspacePath }],
+          errors: [],
+          activeWorkspace: null,
+          governingWorkspace: {
+            name: "coding",
+            path: workspacePath,
+            source: `${workspacePath}/AGENTS.md`,
+            instructions: longInstructions,
+          },
+        };
+
+        // Child repository: injects chunked developer-level entries under 3,600 bytes each
+        const inChildRepo = yield* CodexAdapterV2.buildCodexTurnStartParams({
+          nativeThreadId: "native-ws-child",
+          codexInput: [{ type: "text", text: "implement fix" }],
+          runtimePolicy: {
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: "/workspaces/coding/barn-planner",
+            agentWorkspaces,
+          },
+          modelSelection,
+          hasT3Mcp: false,
+        });
+        const chunkKeys = Object.keys(inChildRepo.additionalContext ?? {})
+          .filter((key) => key.startsWith("t3_code_workspace_instructions_"))
+          .toSorted();
+        assert.isAbove(chunkKeys.length, 1);
+        assert.equal(chunkKeys[0], "t3_code_workspace_instructions_01");
+        const reassembled = chunkKeys
+          .map((key) => {
+            const entry = inChildRepo.additionalContext?.[key];
+            assert.equal(entry?.kind, "application");
+            assert.isAtMost(encoder.encode(entry?.value ?? "").length, 3_600);
+            return entry?.value ?? "";
+          })
+          .join("\n");
+        assert.include(reassembled, '<agent_workspace_instructions name="coding"');
+        assert.include(reassembled, "Shared workspace rule for Codex.");
+
+        // Same directory as workspace root: omitted to avoid duplicating Codex native AGENTS.md
+        const atWorkspaceRoot = yield* CodexAdapterV2.buildCodexTurnStartParams({
+          nativeThreadId: "native-ws-root",
+          codexInput: [{ type: "text", text: "audit workspace" }],
+          runtimePolicy: {
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: workspacePath,
+            agentWorkspaces,
+          },
+          modelSelection,
+          hasT3Mcp: false,
+        });
+        assert.isEmpty(
+          Object.keys(atWorkspaceRoot.additionalContext ?? {}).filter((key) =>
+            key.startsWith("t3_code_workspace_instructions_"),
+          ),
+        );
+
+        // Mid-session workspace_activate: native thread started elsewhere, so keep injecting
+        const activatedMidSession = yield* CodexAdapterV2.buildCodexTurnStartParams({
+          nativeThreadId: "native-ws-activated",
+          codexInput: [{ type: "text", text: "continue in coding" }],
+          nativeThreadCwd: "/repos/scratch",
+          runtimePolicy: {
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: workspacePath,
+            agentWorkspaces: {
+              ...agentWorkspaces,
+              activeWorkspace: { name: "coding", path: workspacePath },
+            },
+          },
+          modelSelection,
+          hasT3Mcp: false,
+        });
+        assert.isDefined(
+          activatedMidSession.additionalContext?.["t3_code_workspace_instructions_01"],
+        );
+      }),
+  );
 });
 
 describe("CodexAdapterV2 native protocol logging", () => {

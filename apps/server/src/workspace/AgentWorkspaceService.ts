@@ -21,7 +21,12 @@ import * as Semaphore from "effect/Semaphore";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 
 import * as ServerConfig from "../config.ts";
-import { resolveRealPathOrLexical, workspacePathsEqual } from "./workspacePathUtils.ts";
+import {
+  isNormalizedWorkspacePathWithin,
+  normalizeWorkspacePathKey,
+  resolveRealPathOrLexical,
+  workspacePathsEqual,
+} from "./workspacePathUtils.ts";
 
 const FRONTMATTER_REGEX = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 const isAgentWorkspaceError = Schema.is(AgentWorkspaceError);
@@ -55,6 +60,9 @@ export class AgentWorkspaceService extends Context.Service<
       AgentWorkspaceError
     >;
     readonly registeredPaths: () => Effect.Effect<ReadonlyArray<string>>;
+    readonly matchForPath: (
+      targetPath: string,
+    ) => Effect.Effect<AgentWorkspaceSummary | null, AgentWorkspaceError>;
     readonly verifyActiveWorkspace: (
       activeWorkspace: ThreadActiveWorkspace,
     ) => Effect.Effect<ThreadActiveWorkspace, AgentWorkspaceError>;
@@ -535,6 +543,39 @@ const make = Effect.gen(function* () {
   const registeredPaths: AgentWorkspaceService["Service"]["registeredPaths"] = () =>
     readRegistryPaths().pipe(Effect.orElseSucceed(() => []));
 
+  const matchForPath: AgentWorkspaceService["Service"]["matchForPath"] = Effect.fn(
+    "AgentWorkspaceService.matchForPath",
+  )(function* (targetPath) {
+    const trimmed = targetPath.trim();
+    if (trimmed.length === 0) return null;
+    const expanded = expandHomePath(trimmed, home);
+    if (!path.isAbsolute(expanded)) return null;
+    const resolved = path.resolve(expanded);
+    const canonical = yield* resolveRealPathOrLexical(fileSystem, path, resolved);
+    const candidateKeys = [
+      ...new Set([
+        normalizeWorkspacePathKey(resolved, path),
+        normalizeWorkspacePathKey(canonical, path),
+      ]),
+    ];
+    const { workspaces } = yield* readLiveCatalog();
+    let best: { readonly workspace: AgentWorkspaceSummary; readonly keyLength: number } | undefined;
+    for (const item of workspaces) {
+      const workspaceKey = normalizeWorkspacePathKey(item.workspace.path, path);
+      if (
+        !candidateKeys.some((candidateKey) =>
+          isNormalizedWorkspacePathWithin(candidateKey, workspaceKey, path.sep),
+        )
+      ) {
+        continue;
+      }
+      if (best === undefined || workspaceKey.length > best.keyLength) {
+        best = { workspace: item.workspace, keyLength: workspaceKey.length };
+      }
+    }
+    return best?.workspace ?? null;
+  });
+
   const verifyActiveWorkspace: AgentWorkspaceService["Service"]["verifyActiveWorkspace"] =
     Effect.fn("AgentWorkspaceService.verifyActiveWorkspace")(function* (activeWorkspace) {
       const live = yield* readLive(activeWorkspace.name);
@@ -558,6 +599,7 @@ const make = Effect.gen(function* () {
     create,
     unregister,
     registeredPaths,
+    matchForPath,
     verifyActiveWorkspace,
   });
 });

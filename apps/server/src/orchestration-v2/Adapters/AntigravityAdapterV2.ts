@@ -18,6 +18,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
+  buildAgentWorkspaceInstructions,
   buildMasterAssistantInstructions,
   PULL_REQUEST_LINKING_INSTRUCTIONS,
 } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -156,13 +157,32 @@ interface AntigravityFlavorServices {
   readonly host: ProviderHost.ProviderHost["Service"];
 }
 
+function buildAntigravityAgentWorkspaceInstructions(
+  effectiveCwd: string | null,
+  runtimePolicy: Pick<ProviderAdapter.ProviderAdapterV2RuntimePolicy, "agentWorkspaces">,
+): string {
+  return buildAgentWorkspaceInstructions(runtimePolicy, {
+    omitWhenCwdMatches: effectiveCwd,
+  });
+}
+
 function buildAntigravitySessionSystemPromptAppend(
-  runtimePolicy: Pick<ProviderAdapter.ProviderAdapterV2RuntimePolicy, "masterAssistant">,
+  effectiveCwd: string | null,
+  runtimePolicy: Pick<
+    ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+    "masterAssistant" | "agentWorkspaces"
+  >,
 ): string {
   const masterAssistant = buildMasterAssistantInstructions(runtimePolicy);
-  return masterAssistant === ""
-    ? PULL_REQUEST_LINKING_INSTRUCTIONS
-    : `${PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${masterAssistant}`;
+  const agentWorkspaceInstructions = buildAntigravityAgentWorkspaceInstructions(
+    effectiveCwd,
+    runtimePolicy,
+  );
+  return [
+    PULL_REQUEST_LINKING_INSTRUCTIONS,
+    ...(masterAssistant === "" ? [] : [masterAssistant]),
+    ...(agentWorkspaceInstructions === "" ? [] : [agentWorkspaceInstructions]),
+  ].join("\n\n");
 }
 
 export function makeAntigravityAcpAdapterFlavor(
@@ -178,6 +198,9 @@ export function makeAntigravityAcpAdapterFlavor(
       ...(policy?.agentWorkspaces?.activeWorkspace
         ? [policy.agentWorkspaces.activeWorkspace.path]
         : []),
+      ...(policy?.agentWorkspaces?.governingWorkspace
+        ? [policy.agentWorkspaces.governingWorkspace.path]
+        : []),
       ...(policy?.agentWorkspaces?.workspaces.map((workspace) => workspace.path) ?? []),
       options.host.paths.attachmentsDir,
     ]),
@@ -192,6 +215,7 @@ export function makeAntigravityAcpAdapterFlavor(
             ...input,
             clientFileReads: true,
             sessionSystemPromptAppend: buildAntigravitySessionSystemPromptAppend(
+              input.cwd,
               input.runtimePolicy,
             ),
           }),
@@ -270,6 +294,19 @@ export function makeAntigravityAcpAdapterFlavor(
       if (!antigravityAppendsSystemPrompt(initializeResult)) return false;
       const carried = buildMasterAssistantInstructions(sessionRuntimePolicy);
       return carried !== "" && carried === buildMasterAssistantInstructions(turnRuntimePolicy);
+    },
+    sessionCarriesAgentWorkspaceInstructions: (
+      initializeResult,
+      sessionCwd,
+      sessionRuntimePolicy,
+      turnRuntimePolicy,
+    ) => {
+      const needed = buildAntigravityAgentWorkspaceInstructions(sessionCwd, turnRuntimePolicy);
+      if (needed === "") return true;
+      if (!antigravityAppendsSystemPrompt(initializeResult)) return false;
+      return (
+        needed === buildAntigravityAgentWorkspaceInstructions(sessionCwd, sessionRuntimePolicy)
+      );
     },
     makeRuntime,
     buildAttachmentPrompt: ({ text, attachments, resolveAttachmentPath, promptCapabilities }) =>
