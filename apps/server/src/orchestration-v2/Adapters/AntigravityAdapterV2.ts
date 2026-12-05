@@ -19,6 +19,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
   buildAgentWorkspaceInstructions,
+  buildMasterAgentsInstructions,
   buildMasterAssistantInstructions,
   PULL_REQUEST_LINKING_INSTRUCTIONS,
 } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -166,6 +167,15 @@ function buildAntigravityAgentWorkspaceInstructions(
   });
 }
 
+function buildAntigravityMasterAgentsInstructions(
+  effectiveCwd: string | null,
+  runtimePolicy: Pick<ProviderAdapter.ProviderAdapterV2RuntimePolicy, "masterAssistant">,
+): string {
+  return buildMasterAgentsInstructions(runtimePolicy, {
+    omitWhenCwdMatches: effectiveCwd,
+  });
+}
+
 function buildAntigravitySessionSystemPromptAppend(
   effectiveCwd: string | null,
   runtimePolicy: Pick<
@@ -174,6 +184,10 @@ function buildAntigravitySessionSystemPromptAppend(
   >,
 ): string {
   const masterAssistant = buildMasterAssistantInstructions(runtimePolicy);
+  const masterAgentsInstructions = buildAntigravityMasterAgentsInstructions(
+    effectiveCwd,
+    runtimePolicy,
+  );
   const agentWorkspaceInstructions = buildAntigravityAgentWorkspaceInstructions(
     effectiveCwd,
     runtimePolicy,
@@ -181,6 +195,7 @@ function buildAntigravitySessionSystemPromptAppend(
   return [
     PULL_REQUEST_LINKING_INSTRUCTIONS,
     ...(masterAssistant === "" ? [] : [masterAssistant]),
+    ...(masterAgentsInstructions === "" ? [] : [masterAgentsInstructions]),
     ...(agentWorkspaceInstructions === "" ? [] : [agentWorkspaceInstructions]),
   ].join("\n\n");
 }
@@ -294,6 +309,17 @@ export function makeAntigravityAcpAdapterFlavor(
       if (!antigravityAppendsSystemPrompt(initializeResult)) return false;
       const carried = buildMasterAssistantInstructions(sessionRuntimePolicy);
       return carried !== "" && carried === buildMasterAssistantInstructions(turnRuntimePolicy);
+    },
+    sessionCarriesMasterAgentsInstructions: (
+      initializeResult,
+      sessionCwd,
+      sessionRuntimePolicy,
+      turnRuntimePolicy,
+    ) => {
+      const needed = buildAntigravityMasterAgentsInstructions(sessionCwd, turnRuntimePolicy);
+      if (needed === "") return true;
+      if (!antigravityAppendsSystemPrompt(initializeResult)) return false;
+      return needed === buildAntigravityMasterAgentsInstructions(sessionCwd, sessionRuntimePolicy);
     },
     sessionCarriesAgentWorkspaceInstructions: (
       initializeResult,

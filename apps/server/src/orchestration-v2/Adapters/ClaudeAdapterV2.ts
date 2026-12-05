@@ -5929,6 +5929,7 @@ interface ClaudeLiveQueryContext {
   readonly launchArgSettings: ClaudeSdkSettings | undefined;
   readonly query: ClaudeAgentSdkQuerySession;
   readonly queryPolicyKey: string;
+  readonly masterContextKey: string | undefined;
   selection: CompiledClaudeModelSelection;
   // A model change made during a turn; applied when the turn settles, before a wake can start.
   pendingSelection: CompiledClaudeModelSelection | undefined;
@@ -14377,6 +14378,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             mcpOverrides,
             turnInput.runtimePolicy.workspace,
           );
+          const currentMasterContextKey =
+            turnInput.runtimePolicy.masterAssistant === undefined
+              ? undefined
+              : `${turnInput.runtimePolicy.masterAssistant.constitution ?? ""}\0${turnInput.runtimePolicy.masterAssistant.agentsInstructions ?? ""}`;
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
           // Continuations keep the live process regardless of selection; one the process can
@@ -14421,7 +14426,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 nativeThreadId,
                 (yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages ?? [],
               ));
-            if (yield* liveProcessMissedTranscriptMessages(existing)) {
+            const masterContextChanged = existing.masterContextKey !== currentMasterContextKey;
+            if (masterContextChanged || (yield* liveProcessMissedTranscriptMessages(existing))) {
               if (keepsWork) {
                 yield* Effect.logWarning(
                   "orchestration-v2.claude-stale-process-kept-for-background-work",
@@ -14696,6 +14702,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             launchArgSettings,
             query: querySession,
             queryPolicyKey,
+            masterContextKey: currentMasterContextKey,
             selection: compiledSelection,
             pendingSelection: undefined,
             program,

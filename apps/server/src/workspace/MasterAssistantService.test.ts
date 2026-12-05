@@ -99,6 +99,7 @@ it.effect("scaffolds master assistant files once without overwriting user edits"
 
       for (const file of [
         "AGENTS.md",
+        "AGENT.md",
         "SOUL.md",
         "USER.md",
         "MEMORY.md",
@@ -110,6 +111,10 @@ it.effect("scaffolds master assistant files once without overwriting user edits"
         assert.isTrue(yield* fs.exists(path.join(first.workspaceRoot, file)));
       }
       assert.include(
+        yield* fs.readFileString(path.join(first.workspaceRoot, "AGENTS.md")),
+        MasterAssistantService.MASTER_AGENTS_AUTO_GENERATED_HEADER,
+      );
+      assert.include(
         yield* fs.readFileString(path.join(first.workspaceRoot, "INIT.md")),
         "Governing Workspace Principle",
       );
@@ -118,7 +123,8 @@ it.effect("scaffolds master assistant files once without overwriting user edits"
       assert.isTrue(yield* fs.exists(path.join(first.workspaceRoot, "workflows")));
       assert.deepStrictEqual(yield* master.getMasterProjectId, Option.some(first.projectId));
 
-      // Custom user content must never be overwritten on subsequent ensures.
+      // Custom user content in SOUL.md/AGENT.md must never be overwritten, while CONSTITUTION.md syncs
+      // to the latest built-in template (leaving a lightweight backup) and AGENTS.md reassembles.
       const soulPath = path.join(first.workspaceRoot, "SOUL.md");
       yield* fs.writeFileString(soulPath, "# Custom Soul\nKeep it concise.\n");
       const constitutionPath = path.join(first.workspaceRoot, "constitution", "CONSTITUTION.md");
@@ -127,10 +133,23 @@ it.effect("scaffolds master assistant files once without overwriting user edits"
       const second = yield* master.ensureMasterProject;
       assert.equal(second.projectId, first.projectId);
       assert.equal(yield* fs.readFileString(soulPath), "# Custom Soul\nKeep it concise.\n");
+      assert.include(
+        yield* fs.readFileString(path.join(first.workspaceRoot, "AGENTS.md")),
+        "# Custom Soul\nKeep it concise.",
+      );
+      const idempotent = yield* MasterAssistantService.assembleMasterAgentsMd(first.workspaceRoot);
+      assert.isFalse(idempotent.written);
+      assert.equal(
+        yield* fs.readFileString(
+          path.join(first.workspaceRoot, "constitution", "CONSTITUTION.previous.md"),
+        ),
+        "# User Constitution\nAlways delegate.\n",
+      );
       const readConstitution = yield* master.readConstitution;
       assert.isTrue(Option.isSome(readConstitution));
       if (Option.isSome(readConstitution)) {
-        assert.equal(readConstitution.value.content, "# User Constitution\nAlways delegate.\n");
+        assert.include(readConstitution.value.content, "# Master Constitution");
+        assert.include(readConstitution.value.content, "AGENT.md");
       }
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(NodeServices.layer)),

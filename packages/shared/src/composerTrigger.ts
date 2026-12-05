@@ -227,7 +227,7 @@ export function parseAtMentionQuery(rawQuery: string): ParsedAtMentionQuery {
 }
 
 export const DEFAULT_DREAM_PROMPT =
-  "Run a 4-phase /dream memory consolidation pass following DREAM.md. Review recent Master activity and tracked threads, update typed memory files under memory/ with YAML frontmatter, prune stale entries, and keep MEMORY.md under 140 lines. Never modify constitution/.";
+  "Run a 4-phase /dream memory consolidation pass following DREAM.md. Review recent Master activity and tracked threads, update typed memory files under memory/ with YAML frontmatter, refine AGENT.md when recurring cross-task corrections warrant a durable principle, prune stale entries, and keep MEMORY.md under 140 lines. Never modify constitution/ or edit AGENTS.md directly.";
 
 export const DEFAULT_MASTER_INIT_PROMPT =
   "Run a Master /init onboarding and calibration pass following INIT.md. Perform read-only discovery first (using parallel read-only subagents when helpful) across Master files, T3 projects/Workspaces/providers/recent threads, interaction habits, technical preferences, and global agent system prompts; present one high-signal proposal covering Workspace/project alignment and global-to-Workspace prompt migrations for user confirmation before persisting any changes. Never modify constitution/.";

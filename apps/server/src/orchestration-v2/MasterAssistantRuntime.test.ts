@@ -186,6 +186,7 @@ function makeHarness(input: {
         }),
         isMasterProject: (projectId) => Effect.succeed(projectId === MASTER_PROJECT_ID),
         isMasterPath: () => Effect.succeed(false),
+        assembleAgentsMd: Effect.succeedNone,
       }),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
         namedProjectsRoot: "/tmp/projects",
@@ -583,6 +584,7 @@ it.effect(
           }),
           isMasterProject: (projectId) => Effect.succeed(projectId === MASTER_PROJECT_ID),
           isMasterPath: () => Effect.succeed(false),
+          assembleAgentsMd: Effect.succeedNone,
         }),
         Layer.mock(MasterMemoryService.MasterMemoryService)({
           recordDreamSignal: (_root, completedThreadId) =>
@@ -975,6 +977,7 @@ it.effect(
           }),
           isMasterProject: (projectId) => Effect.succeed(projectId === MASTER_PROJECT_ID),
           isMasterPath: () => Effect.succeed(false),
+          assembleAgentsMd: Effect.succeedNone,
         }),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           namedProjectsRoot: "/tmp/projects",

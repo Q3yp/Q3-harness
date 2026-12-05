@@ -233,6 +233,14 @@ export const layerFromProjectStore: Layer.Layer<
                 ),
               )
             : undefined;
+        const masterAgents =
+          isMasterAssistant && masterAssistantService !== undefined
+            ? Option.getOrUndefined(
+                yield* masterAssistantService.assembleAgentsMd.pipe(
+                  Effect.orElseSucceed(() => Option.none()),
+                ),
+              )
+            : undefined;
         const runtimeWorkspaceCatalog =
           agentWorkspaceService === undefined
             ? undefined
@@ -279,6 +287,12 @@ export const layerFromProjectStore: Layer.Layer<
                     : {
                         constitutionPath: masterConstitution.path,
                         constitution: masterConstitution.content,
+                      }),
+                  ...(masterAgents === undefined || masterAgents.body.length === 0
+                    ? {}
+                    : {
+                        agentsPath: masterAgents.path,
+                        agentsInstructions: masterAgents.body,
                       }),
                 },
               }

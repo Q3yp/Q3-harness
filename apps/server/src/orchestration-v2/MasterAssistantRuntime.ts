@@ -605,6 +605,7 @@ export const make = Effect.gen(function* () {
           if (eventThread.value.lineage.sideChatKind === "dream") {
             if (status === "completed") {
               yield* masterMemory.completeDreamPass(masterRoot);
+              yield* masterAssistant.assembleAgentsMd.pipe(Effect.ignore);
             } else {
               yield* masterMemory.releaseDreamLock(masterRoot);
             }
@@ -638,12 +639,16 @@ export const make = Effect.gen(function* () {
             if (runUserMessage !== null && parseMasterDreamCommand(runUserMessage.text) !== null) {
               if (status === "completed") {
                 yield* masterMemory.completeDreamPass(masterRoot);
+                yield* masterAssistant.assembleAgentsMd.pipe(Effect.ignore);
               } else {
                 yield* masterMemory.releaseDreamLock(masterRoot);
               }
               return;
             }
             if (runUserMessage !== null && parseMasterInitCommand(runUserMessage.text) !== null) {
+              if (status === "completed") {
+                yield* masterAssistant.assembleAgentsMd.pipe(Effect.ignore);
+              }
               return;
             }
             // Ordinary Master turns do not count toward AutoDream; they only serve as the idle check point.

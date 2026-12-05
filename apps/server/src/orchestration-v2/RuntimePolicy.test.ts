@@ -351,6 +351,7 @@ it.effect(
           Layer.mock(MasterAssistantService.MasterAssistantService)({
             isMasterPath: (candidate) => Effect.succeed(candidate === masterDir),
             readConstitution: Effect.succeedNone,
+            assembleAgentsMd: Effect.succeedNone,
           }),
         ),
       );

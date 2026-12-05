@@ -182,6 +182,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import {
   buildAgentWorkspaceInstructionSections,
   buildAgentWorkspacesInstructions,
+  buildMasterAgentsInstructionSections,
   buildMasterAssistantInstructionSections,
   buildWorkspaceInstructions,
 } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -1028,22 +1029,33 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     // Its own entry, so the folder list reaches the model without T3 Code's MCP tools too.
     const workspaceInstructions = buildWorkspaceInstructions(input.runtimePolicy);
     const agentWorkspaceInstructions = buildAgentWorkspacesInstructions(input.runtimePolicy);
+    const nativeCwdForDedup =
+      input.nativeThreadCwd === undefined ? input.runtimePolicy.cwd : input.nativeThreadCwd;
     const governingWorkspaceSections = buildAgentWorkspaceInstructionSections(input.runtimePolicy, {
-      omitWhenCwdMatches:
-        input.nativeThreadCwd === undefined ? input.runtimePolicy.cwd : input.nativeThreadCwd,
+      omitWhenCwdMatches: nativeCwdForDedup,
     });
     const masterAssistantSections = buildMasterAssistantInstructionSections(input.runtimePolicy);
+    const masterAgentsSections = buildMasterAgentsInstructionSections(input.runtimePolicy, {
+      omitWhenCwdMatches: nativeCwdForDedup,
+    });
     const workspaceContext =
       workspaceInstructions === "" &&
       agentWorkspaceInstructions === "" &&
       governingWorkspaceSections.length === 0 &&
-      masterAssistantSections.length === 0
+      masterAssistantSections.length === 0 &&
+      masterAgentsSections.length === 0
         ? undefined
         : {
             // Split to fit Codex's 4,000-byte per-entry cap; numbered keys preserve emit order.
             ...Object.fromEntries(
               masterAssistantSections.map((section, index) => [
                 `t3_code_master_assistant_${String(index + 1).padStart(2, "0")}`,
+                { kind: "application" as const, value: section },
+              ]),
+            ),
+            ...Object.fromEntries(
+              masterAgentsSections.map((section, index) => [
+                `t3_code_master_agents_${String(index + 1).padStart(2, "0")}`,
                 { kind: "application" as const, value: section },
               ]),
             ),
