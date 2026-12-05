@@ -68,9 +68,27 @@ export function selectCanonicalMasterThread<
   );
 }
 
-function threadActivityMs(thread: Pick<EnvironmentThreadShell, "updatedAt" | "createdAt">): number {
-  const updated = Date.parse(thread.updatedAt);
-  if (Number.isFinite(updated)) return updated;
+function threadActivityMs(
+  thread: Pick<EnvironmentThreadShell, "updatedAt" | "createdAt"> & {
+    readonly latestUserMessageAt?: string | null;
+    readonly latestRun?: EnvironmentThreadShell["latestRun"];
+  },
+): number {
+  let latest = Number.NEGATIVE_INFINITY;
+  for (const candidate of [
+    thread.latestUserMessageAt,
+    thread.latestRun?.requestedAt,
+    thread.latestRun?.startedAt,
+    thread.latestRun?.completedAt,
+    thread.updatedAt,
+  ]) {
+    if (!candidate) continue;
+    const parsed = Date.parse(candidate);
+    if (Number.isFinite(parsed) && parsed > latest) {
+      latest = parsed;
+    }
+  }
+  if (Number.isFinite(latest)) return latest;
   const created = Date.parse(thread.createdAt);
   return Number.isFinite(created) ? created : 0;
 }
@@ -94,6 +112,7 @@ export function selectMasterDerivedThreads<
     | "settledAt"
     | "runtime"
     | "latestRun"
+    | "latestUserMessageAt"
     | "interactionMode"
     | "hasActionableProposedPlan"
     | "hasPendingApprovals"

@@ -4,6 +4,7 @@ import {
 } from "@t3tools/client-runtime/work-log/live-thinking";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 
 const INLINE_MARKDOWN_TOKEN = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|\*([^*\n]+)\*/g;
@@ -68,6 +69,7 @@ export function LiveThinkingStream({
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const containerRef = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(true);
+  const [measuredWidth, setMeasuredWidth] = useState<number | undefined>(undefined);
   const [controller] = useState(() =>
     createLiveThinkingController({
       initial: {
@@ -81,12 +83,18 @@ export function LiveThinkingStream({
   );
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks offscreen/background visibility to pause timers when the live row is not visible
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks offscreen/background visibility and rendered container width for accurate line wrapping
   useEffect(() => {
     const element = containerRef.current;
     let intersecting = true;
     const sync = () => {
       setVisible(intersecting && document.visibilityState === "visible");
+    };
+    const updateWidth = (widthPx: number) => {
+      if (widthPx <= 0) return;
+      // 9px per visual unit (~18px per CJK char) leaves natural word-wrap and inline-code slack.
+      const next = Math.max(36, Math.min(84, Math.floor(widthPx / 9)));
+      setMeasuredWidth((prev) => (prev === next ? prev : next));
     };
     const observer =
       element && typeof IntersectionObserver !== "undefined"
@@ -97,16 +105,26 @@ export function LiveThinkingStream({
             sync();
           })
         : null;
-    if (element && observer) observer.observe(element);
+    const stopResize = element
+      ? observeResize(element, (entries) => {
+          const width = entries.at(-1)?.contentRect.width;
+          if (typeof width === "number") updateWidth(width);
+        })
+      : null;
+    if (element) {
+      updateWidth(element.clientWidth);
+      if (observer) observer.observe(element);
+    }
     document.addEventListener("visibilitychange", sync);
     sync();
     return () => {
       observer?.disconnect();
+      stopResize?.();
       document.removeEventListener("visibilitychange", sync);
     };
   }, []);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronizes streaming props and visibility into the external live-thinking timer controller
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronizes streaming props, container width, and visibility into the external live-thinking timer controller
   useEffect(() => {
     controller.update({
       scopeKey,
@@ -114,8 +132,9 @@ export function LiveThinkingStream({
       active,
       reducedMotion: prefersReducedMotion,
       paused: !visible,
+      ...(measuredWidth === undefined ? {} : { maxVisualWidth: measuredWidth }),
     });
-  }, [controller, scopeKey, text, active, prefersReducedMotion, visible]);
+  }, [controller, scopeKey, text, active, prefersReducedMotion, visible, measuredWidth]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cleans up active reveal/clear timers on unmount
   useEffect(() => () => controller.dispose(), [controller]);
@@ -127,10 +146,8 @@ export function LiveThinkingStream({
       ref={containerRef}
       data-live-thinking-stream
       className={cn(
-        "chat-markdown relative w-full overflow-hidden text-sm leading-relaxed text-foreground",
-        snapshot.isSettled
-          ? "max-h-[6.25rem]"
-          : "h-[6.25rem] [mask-image:linear-gradient(to_bottom,black_88%,transparent)]",
+        "chat-markdown relative w-full text-sm leading-relaxed text-foreground",
+        snapshot.isSettled ? undefined : "min-h-[6.25rem]",
       )}
     >
       <div
@@ -155,7 +172,7 @@ export function LiveThinkingStream({
         {snapshot.visibleLines.map((line) => (
           <span
             key={`${snapshot.blockKey}:${line.id}`}
-            className="live-thinking-line-in block text-foreground"
+            className="live-thinking-line-in block break-words text-foreground"
           >
             {renderInlineThoughtMarkdown(line.markdown)}
           </span>

@@ -1648,7 +1648,7 @@ function MobileLiveThinkingStream(props: {
 
   return (
     <View
-      style={{ ...(snapshot.isSettled ? { maxHeight: 96 } : { height: 96 }), overflow: "hidden" }}
+      style={snapshot.isSettled ? undefined : { minHeight: 96 }}
       className="min-w-0 flex-1 py-0.5"
     >
       <NativeAnimated.View key={snapshot.blockKey} style={{ opacity: containerOpacity, gap: 2 }}>

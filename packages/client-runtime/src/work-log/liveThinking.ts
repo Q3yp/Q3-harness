@@ -18,7 +18,7 @@ export interface LiveThinkingBlock {
   readonly lines: ReadonlyArray<LiveThinkingLine>;
 }
 
-const DEFAULT_LIVE_THINKING_LINE_WIDTH = 88;
+const DEFAULT_LIVE_THINKING_LINE_WIDTH = 80;
 const DEFAULT_LIVE_THINKING_MAX_LINES = 4;
 const CJK_WIDE_CHAR = /[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef\u3000-\u303f\uac00-\ud7af]/;
 const CLAUSE_BREAK = /[,;:，；：、]/;
@@ -26,7 +26,7 @@ const PENDING_BOLD_HEADING = /^\s*\*\*([^*\r\n]+)$/;
 const PARAGRAPH_SEPARATOR = /\r?\n[ \t]*\r?\n+/g;
 
 function charVisualWidth(ch: string): number {
-  return CJK_WIDE_CHAR.test(ch) ? 1.8 : 1;
+  return CJK_WIDE_CHAR.test(ch) ? 2 : 1;
 }
 
 function textVisualWidth(text: string): number {
@@ -297,7 +297,8 @@ function parseParagraphsFromCheckpoint(
     }
 
     const maxBodyLines = Math.max(1, currentHeading ? maxLinesPerBlock - 1 : maxLinesPerBlock);
-    const units = splitParagraphIntoThoughtUnits(body, maxVisualWidth * maxBodyLines);
+    const maxUnitWidth = Math.max(maxVisualWidth, Math.floor(maxVisualWidth * maxBodyLines * 0.88));
+    const units = splitParagraphIntoThoughtUnits(body, maxUnitWidth);
     if (units.length === 0) continue;
     pendingHeadingOnly = false;
     pushLines(currentHeading, units);
@@ -533,6 +534,7 @@ export interface LiveThinkingControllerInput {
   readonly active: boolean;
   readonly reducedMotion: boolean;
   readonly paused: boolean;
+  readonly maxVisualWidth?: number;
 }
 
 export interface LiveThinkingSnapshot {
@@ -624,7 +626,8 @@ export function createLiveThinkingController(options?: {
   ) => ReturnType<typeof globalThis.setTimeout>;
   readonly clearTimeout?: (handle: ReturnType<typeof globalThis.setTimeout>) => void;
 }): LiveThinkingController {
-  const maxVisualWidth = options?.maxVisualWidth ?? DEFAULT_LIVE_THINKING_LINE_WIDTH;
+  const defaultMaxVisualWidth = options?.maxVisualWidth ?? DEFAULT_LIVE_THINKING_LINE_WIDTH;
+  let activeMaxVisualWidth = defaultMaxVisualWidth;
   const maxLinesPerBlock = Math.max(
     2,
     options?.maxLinesPerBlock ?? DEFAULT_LIVE_THINKING_MAX_LINES,
@@ -680,16 +683,20 @@ export function createLiveThinkingController(options?: {
     }
   };
 
-  const parseText = (text: string) => {
-    if (text === prevText && (text.length === 0 || latestBlock !== undefined)) {
+  const parseText = (text: string, nextMaxVisualWidth: number) => {
+    const widthChanged = nextMaxVisualWidth !== activeMaxVisualWidth;
+    if (!widthChanged && text === prevText && (text.length === 0 || latestBlock !== undefined)) {
       return;
     }
     const baseCheckpoint: ParserCheckpoint =
-      prevText.length > 0 && text.startsWith(prevText) ? checkpoint : INITIAL_PARSER_CHECKPOINT;
+      !widthChanged && prevText.length > 0 && text.startsWith(prevText)
+        ? checkpoint
+        : INITIAL_PARSER_CHECKPOINT;
+    activeMaxVisualWidth = nextMaxVisualWidth;
     const parsed = parseParagraphsFromCheckpoint(
       text,
       baseCheckpoint,
-      maxVisualWidth,
+      activeMaxVisualWidth,
       maxLinesPerBlock,
     );
     prevText = text;
@@ -824,7 +831,7 @@ export function createLiveThinkingController(options?: {
     targetActive = input.active;
     targetReducedMotion = input.reducedMotion;
     targetPaused = input.paused;
-    parseText(input.text);
+    parseText(input.text, input.maxVisualWidth ?? defaultMaxVisualWidth);
     latestBlockKey = latestBlock ? `${input.scopeKey}:${latestBlock.key}` : "";
 
     const nextDisplay = reconcileLiveThinkingDisplay(display, {

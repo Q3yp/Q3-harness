@@ -179,8 +179,6 @@ export function SidebarMasterSlot({
                 const working = isThreadWorking(thread);
                 const needsAttention =
                   !working && (thread.hasPendingApprovals || thread.hasPendingUserInput);
-                const unread =
-                  !working && !needsAttention && !isRowActive && hasUnseenCompletion(thread);
                 const projectKey = `${thread.environmentId}:${thread.projectId}`;
                 const project = projectByKey.get(projectKey) ?? null;
                 const targetLabel =
@@ -222,11 +220,6 @@ export function SidebarMasterSlot({
                         <span
                           className="size-1.5 shrink-0 rounded-full bg-warning"
                           aria-label={gt`Waiting`}
-                        />
-                      ) : unread ? (
-                        <span
-                          className="size-1.5 shrink-0 rounded-full bg-primary/75"
-                          aria-label={gt`Unread`}
                         />
                       ) : null}
                     </button>
