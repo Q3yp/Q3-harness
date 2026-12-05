@@ -234,9 +234,8 @@ function formatMemoryManifest(headers: ReadonlyArray<MemoryFileHeader>, nowMs: n
 
 function buildSelectorPrompt(input: { readonly query: string; readonly manifest: string }): string {
   return [
-    "You are a strict memory selector for a personal Master assistant.",
-    'Given the user\'s current message and a manifest of available memory topic files, return ONLY a JSON object with shape {"paths": [...]} containing up to 5 exact relative file paths that are unmistakably useful for handling this message.',
-    'Return {"paths": []} if no memory is clearly needed. Never invent paths that are not in the manifest.',
+    'Select up to 5 exact relative paths from `<memory_manifest>` whose topic directly affects handling `<user_message>`. Return ONLY JSON with shape `{"paths": [...]}`.',
+    'Skip broad, tangential, or weakly related matches. Return `{"paths": []}` when none clearly apply. Never invent paths outside `<memory_manifest>`.',
     "",
     "<user_message>",
     input.query.slice(0, 2_000),

@@ -123,34 +123,66 @@ it.effect("scaffolds master assistant files once without overwriting user edits"
       assert.isTrue(yield* fs.exists(path.join(first.workspaceRoot, "workflows")));
       assert.deepStrictEqual(yield* master.getMasterProjectId, Option.some(first.projectId));
 
-      // Custom user content in SOUL.md/AGENT.md must never be overwritten, while CONSTITUTION.md syncs
-      // to the latest built-in template (leaving a lightweight backup) and AGENTS.md reassembles.
+      // Within the same template version, user edits to both mutable and managed files are preserved.
       const soulPath = path.join(first.workspaceRoot, "SOUL.md");
       yield* fs.writeFileString(soulPath, "# Custom Soul\nKeep it concise.\n");
       const constitutionPath = path.join(first.workspaceRoot, "constitution", "CONSTITUTION.md");
       yield* fs.writeFileString(constitutionPath, "# User Constitution\nAlways delegate.\n");
+      const dreamPath = path.join(first.workspaceRoot, "DREAM.md");
+      yield* fs.writeFileString(dreamPath, "# Custom Dream\n");
 
       const second = yield* master.ensureMasterProject;
       assert.equal(second.projectId, first.projectId);
       assert.equal(yield* fs.readFileString(soulPath), "# Custom Soul\nKeep it concise.\n");
+      assert.equal(
+        yield* fs.readFileString(constitutionPath),
+        "# User Constitution\nAlways delegate.\n",
+      );
+      assert.equal(yield* fs.readFileString(dreamPath), "# Custom Dream\n");
       assert.include(
         yield* fs.readFileString(path.join(first.workspaceRoot, "AGENTS.md")),
         "# Custom Soul\nKeep it concise.",
       );
       const idempotent = yield* MasterAssistantService.assembleMasterAgentsMd(first.workspaceRoot);
       assert.isFalse(idempotent.written);
+
+      // When a template version upgrade occurs, managed files sync with .previous.md backups while
+      // mutable files (SOUL.md) remain untouched.
+      const statePath = path.join(first.workspaceRoot, ".master-templates-state.json");
+      const stateAfterFirst = JSON.parse(yield* fs.readFileString(statePath)) as {
+        readonly version: number;
+      };
+      assert.equal(
+        stateAfterFirst.version,
+        MasterAssistantService.MASTER_MANAGED_TEMPLATES_VERSION,
+      );
+      yield* fs.writeFileString(
+        statePath,
+        JSON.stringify({ version: 1, updatedAt: "2026-01-01T00:00:00Z" }),
+      );
+
+      yield* master.ensureMasterProject;
+      assert.equal(yield* fs.readFileString(soulPath), "# Custom Soul\nKeep it concise.\n");
       assert.equal(
         yield* fs.readFileString(
           path.join(first.workspaceRoot, "constitution", "CONSTITUTION.previous.md"),
         ),
         "# User Constitution\nAlways delegate.\n",
       );
+      assert.equal(
+        yield* fs.readFileString(path.join(first.workspaceRoot, "DREAM.previous.md")),
+        "# Custom Dream\n",
+      );
       const readConstitution = yield* master.readConstitution;
       assert.isTrue(Option.isSome(readConstitution));
       if (Option.isSome(readConstitution)) {
         assert.include(readConstitution.value.content, "# Master Constitution");
-        assert.include(readConstitution.value.content, "AGENT.md");
+        assert.include(readConstitution.value.content, "## 4. Evolving `AGENT.md`");
       }
+      assert.include(
+        yield* fs.readFileString(dreamPath),
+        "## 3. Realign against the Constitution and consolidate",
+      );
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(NodeServices.layer)),
 );

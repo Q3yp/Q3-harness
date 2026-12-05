@@ -227,10 +227,10 @@ export function parseAtMentionQuery(rawQuery: string): ParsedAtMentionQuery {
 }
 
 export const DEFAULT_DREAM_PROMPT =
-  "Run a 4-phase /dream memory consolidation pass following DREAM.md. Review recent Master activity and tracked threads, update typed memory files under memory/ with YAML frontmatter, refine AGENT.md when recurring cross-task corrections warrant a durable principle, prune stale entries, and keep MEMORY.md under 140 lines. Never modify constitution/ or edit AGENTS.md directly.";
+  "Run a /dream pass following DREAM.md: gather durable signal from recent activity, realign existing Master files against the Constitution's ownership and authoring rules, prune stale entries, and return a brief change summary.";
 
 export const DEFAULT_MASTER_INIT_PROMPT =
-  "Run a Master /init onboarding and calibration pass following INIT.md. Perform read-only discovery first (using parallel read-only subagents when helpful) across Master files, T3 projects/Workspaces/providers/recent threads, interaction habits, technical preferences, and global agent system prompts; present one high-signal proposal covering Workspace/project alignment and global-to-Workspace prompt migrations for user confirmation before persisting any changes. Never modify constitution/.";
+  "Run a Master /init calibration pass following INIT.md: perform read-only discovery across Master files and live T3 state, present one concise calibration proposal, and wait for user confirmation before persisting changes.";
 
 /** `/side [prompt]` or `/btw [prompt]` as the whole message. */
 export function parseSideChatCommand(

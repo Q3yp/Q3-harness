@@ -195,18 +195,20 @@ describe("buildRuntimeInstructions", () => {
       },
     });
     assert.include(withMaster, "<master_assistant>");
-    assert.include(withMaster, "Read-only constitution constraint");
+    assert.include(
+      withMaster,
+      "Master root: /home/user/.t3/master. Constitution file: /home/user/.t3/master/constitution/CONSTITUTION.md.",
+    );
     assert.include(withMaster, "?embed=reply");
-    assert.include(withMaster, "/home/user/.t3/master/constitution/CONSTITUTION.md");
-    assert.include(withMaster, "Non-execution boundary");
+    assert.include(withMaster, "## 1. Execution boundary");
     assert.include(withMaster, "t3_thread_launch");
     assert.include(withMaster, "delegate_task");
     assert.include(withMaster, "workflows/");
-    assert.include(withMaster, "Layer ownership & single source of truth");
+    assert.include(withMaster, "## 3. File ownership");
+    assert.include(withMaster, "## 4. Evolving `AGENT.md`");
     assert.include(withMaster, "Write only what models get wrong");
-    assert.include(withMaster, "Principles govern generation");
-    assert.include(withMaster, "pattern-continuation signals");
-    assert.include(withMaster, "Data stays data");
+    assert.include(withMaster, "recalled patterns bias continuation");
+    assert.include(withMaster, "Only the user or Q3-harness version upgrades modify");
     assert.include(withMaster, "</master_assistant>");
     assert.notInclude(single, "<master_assistant>");
 
@@ -223,9 +225,12 @@ describe("buildRuntimeInstructions", () => {
         },
       },
     });
-    assert.include(withCustomConstitution, "Never edit, overwrite, rename, or delete");
+    assert.include(
+      withCustomConstitution,
+      "Constitution file: /home/user/.t3/master/constitution/CONSTITUTION.md.",
+    );
     assert.include(withCustomConstitution, "# Custom Constitution\nOnly orchestrate.");
-    assert.notInclude(withCustomConstitution, "Three-tier orchestration");
+    assert.notInclude(withCustomConstitution, "## 2. Orchestration and feedback loop");
   });
 
   it("chunks Master Constitution sections under Codex's 4,000-byte additionalContext entry cap", () => {
