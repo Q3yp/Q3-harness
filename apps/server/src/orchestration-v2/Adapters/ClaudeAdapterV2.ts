@@ -2910,11 +2910,19 @@ export function makeClaudeQueryOptions(input: {
     ...(Object.keys(extraArgs).length === 0 ? {} : { extraArgs }),
   };
   const additionalDirectories = [
-    ...(input.cwd === null ? [] : [input.cwd]),
-    ...(input.extraDirectories ?? []),
-    ...(input.workspace?.extraRoots ?? []),
-    ...(input.attachmentsDir === undefined ? [] : [input.attachmentsDir]),
-    ...claudeLaunchArgDirectories(input.settings?.launchArgs),
+    ...new Set([
+      ...(input.cwd === null ? [] : [input.cwd]),
+      ...(input.extraDirectories ?? []),
+      ...(input.workspace?.extraRoots ?? []),
+      ...(input.agentWorkspaces?.activeWorkspace
+        ? [input.agentWorkspaces.activeWorkspace.path]
+        : []),
+      ...(input.agentWorkspaces?.governingWorkspace
+        ? [input.agentWorkspaces.governingWorkspace.path]
+        : []),
+      ...(input.attachmentsDir === undefined ? [] : [input.attachmentsDir]),
+      ...claudeLaunchArgDirectories(input.settings?.launchArgs),
+    ]),
   ];
   const withDirectories =
     additionalDirectories.length === 0 ? options : { ...options, additionalDirectories };
@@ -6023,6 +6031,7 @@ interface ClaudeLiveQueryContext {
   readonly queryPolicyKey: string;
   readonly queryPolicyKeyWithoutWorkspace: string;
   readonly masterContextKey: string | undefined;
+  readonly workspaceContextKey: string | undefined;
   selection: CompiledClaudeModelSelection;
   // A model change made during a turn; applied when the turn settles, before a wake can start.
   pendingSelection: CompiledClaudeModelSelection | undefined;
@@ -14794,6 +14803,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             turnInput.runtimePolicy.masterAssistant === undefined
               ? undefined
               : `${turnInput.runtimePolicy.masterAssistant.constitution ?? ""}\0${turnInput.runtimePolicy.masterAssistant.agentsInstructions ?? ""}`;
+          const currentWorkspaceContextKey =
+            turnInput.runtimePolicy.agentWorkspaces?.governingWorkspace === undefined &&
+            turnInput.runtimePolicy.agentWorkspaces?.activeWorkspace == null
+              ? undefined
+              : `${turnInput.runtimePolicy.agentWorkspaces.activeWorkspace?.path ?? ""}\0${turnInput.runtimePolicy.agentWorkspaces.governingWorkspace?.name ?? ""}\0${turnInput.runtimePolicy.agentWorkspaces.governingWorkspace?.path ?? ""}\0${turnInput.runtimePolicy.agentWorkspaces.governingWorkspace?.instructions ?? ""}`;
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
           // Continuations keep the live process regardless of selection; one the process can
@@ -14848,8 +14862,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 nativeThreadId,
                 (yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages ?? [],
               ));
-            const masterContextChanged = existing.masterContextKey !== currentMasterContextKey;
-            if (masterContextChanged || (yield* liveProcessMissedTranscriptMessages(existing))) {
+            const promptContextChanged =
+              existing.masterContextKey !== currentMasterContextKey ||
+              existing.workspaceContextKey !== currentWorkspaceContextKey;
+            if (promptContextChanged || (yield* liveProcessMissedTranscriptMessages(existing))) {
               if (keepsWork) {
                 yield* Effect.logWarning(
                   "orchestration-v2.claude-stale-process-kept-for-background-work",
@@ -15147,6 +15163,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             queryPolicyKey: openedQueryPolicyKey,
             queryPolicyKeyWithoutWorkspace,
             masterContextKey: currentMasterContextKey,
+            workspaceContextKey: currentWorkspaceContextKey,
             selection: compiledSelection,
             pendingSelection: undefined,
             program,

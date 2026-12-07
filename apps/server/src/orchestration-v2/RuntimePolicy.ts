@@ -248,6 +248,7 @@ export const layerFromProjectStore: Layer.Layer<
                 .resolveRuntimeCatalog({
                   activeWorkspaceName: activeWorkspace?.name ?? null,
                   projectWorkspaceRoot: projectWorkspaceRoot ?? null,
+                  cwd,
                   skipGoverning: isMasterAssistant,
                 })
                 .pipe(

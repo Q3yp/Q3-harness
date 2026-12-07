@@ -316,25 +316,28 @@ Audit both existing files and newly gathered signal against Constitution #3–#5
 /** App-managed system files synced automatically when MASTER_MANAGED_TEMPLATES_VERSION advances. */
 const MANAGED_MASTER_FILES: ReadonlyArray<{
   readonly relativePath: string;
-  readonly backupRelativePath: string;
   readonly content: string;
 }> = [
   {
     relativePath: MASTER_CONSTITUTION_RELATIVE_PATH,
-    backupRelativePath: "constitution/CONSTITUTION.previous.md",
     content: `${DEFAULT_MASTER_CONSTITUTION}\n`,
   },
   {
     relativePath: "DREAM.md",
-    backupRelativePath: "DREAM.previous.md",
     content: DEFAULT_MASTER_DREAM_GUIDE,
   },
   {
     relativePath: "INIT.md",
-    backupRelativePath: "INIT.previous.md",
     content: DEFAULT_MASTER_INIT_GUIDE,
   },
 ];
+
+/** Legacy backup files produced by older template sync releases; cleaned up silently on init. */
+const LEGACY_MANAGED_BACKUP_FILES = [
+  "constitution/CONSTITUTION.previous.md",
+  "DREAM.previous.md",
+  "INIT.previous.md",
+] as const;
 
 /** User/Master-owned mutable files: scaffolded only when missing, never overwritten on upgrades. */
 const MUTABLE_MASTER_FILES: ReadonlyArray<{
@@ -499,16 +502,6 @@ const makeWithProjects = Effect.fn("MasterAssistantService.makeWithProjects")(fu
       if (!needsUpgrade || existing.value === file.content) {
         continue;
       }
-      if (existing.value.trim().length > 0) {
-        yield* writeFileStringAtomically({
-          filePath: path.join(workspaceRoot, file.backupRelativePath),
-          contents: existing.value,
-        }).pipe(
-          Effect.provideService(FileSystem.FileSystem, fileSystem),
-          Effect.provideService(Path.Path, path),
-          Effect.mapError((cause) => new MasterAssistantError({ workspaceRoot, cause })),
-        );
-      }
       yield* writeFileStringAtomically({
         filePath: fullPath,
         contents: file.content,
@@ -517,6 +510,12 @@ const makeWithProjects = Effect.fn("MasterAssistantService.makeWithProjects")(fu
         Effect.provideService(Path.Path, path),
         Effect.mapError((cause) => new MasterAssistantError({ workspaceRoot, cause })),
       );
+    }
+
+    for (const legacyRelativePath of LEGACY_MANAGED_BACKUP_FILES) {
+      yield* fileSystem
+        .remove(path.join(workspaceRoot, legacyRelativePath), { force: true })
+        .pipe(Effect.ignore);
     }
 
     if (needsUpgrade) {

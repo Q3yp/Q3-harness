@@ -1,4 +1,4 @@
-import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
+import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
@@ -17,8 +17,9 @@ export function isNormalizedWorkspacePathWithin(
   separator: string,
 ): boolean {
   if (candidateKey === rootKey) return true;
+  const effectiveSeparator = isWindowsAbsolutePath(rootKey) ? "\\" : separator;
   const prefix =
-    rootKey.endsWith("/") || rootKey.endsWith("\\") ? rootKey : `${rootKey}${separator}`;
+    rootKey.endsWith("/") || rootKey.endsWith("\\") ? rootKey : `${rootKey}${effectiveSeparator}`;
   return candidateKey.startsWith(prefix);
 }
 

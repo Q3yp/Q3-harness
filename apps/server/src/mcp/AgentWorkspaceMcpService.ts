@@ -180,18 +180,40 @@ const make = Effect.gen(function* () {
   const list: AgentWorkspaceMcpService["Service"]["list"] = Effect.fn(
     "AgentWorkspaceMcpService.list",
   )(function* (scope) {
-    const catalog = yield* workspaces.list().pipe(Effect.mapError(mapWorkspaceError));
-    const activeWorkspace =
+    const threadProjection =
       scope.thread === undefined
         ? null
-        : yield* threadManagement.getThreadRecords(scope.thread.threadId, []).pipe(
-            Effect.map((projection) => projection.thread.activeWorkspace ?? null),
-            Effect.orElseSucceed(() => null),
-          );
+        : yield* threadManagement
+            .getThreadRecords(scope.thread.threadId, [])
+            .pipe(Effect.orElseSucceed(() => null));
+    const activeWorkspace = threadProjection?.thread.activeWorkspace ?? null;
+    const projectWorkspaceRoot =
+      threadProjection === null || activeWorkspace !== null
+        ? null
+        : (Option.getOrUndefined(
+            yield* projects
+              .getById(threadProjection.thread.projectId)
+              .pipe(Effect.orElseSucceed(() => Option.none())),
+          )?.workspaceRoot ?? null);
+    const runtimeCatalog = yield* workspaces
+      .resolveRuntimeCatalog({
+        activeWorkspaceName: activeWorkspace?.name ?? null,
+        projectWorkspaceRoot,
+        cwd: threadProjection?.thread.worktreePath ?? projectWorkspaceRoot,
+      })
+      .pipe(Effect.mapError(mapWorkspaceError));
+    const governingWorkspace =
+      runtimeCatalog.governingWorkspace === null
+        ? null
+        : {
+            name: runtimeCatalog.governingWorkspace.workspace.name,
+            path: runtimeCatalog.governingWorkspace.workspace.path,
+          };
     return {
-      workspaces: catalog.workspaces,
-      errors: catalog.errors,
+      workspaces: runtimeCatalog.workspaces,
+      errors: runtimeCatalog.errors,
       activeWorkspace,
+      ...(governingWorkspace === null ? {} : { governingWorkspace }),
     };
   });
 

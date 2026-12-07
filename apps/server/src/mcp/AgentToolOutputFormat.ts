@@ -285,6 +285,10 @@ const formatWorkspaceList = (data: UnknownRecord): string | undefined => {
     const name = asString(data.activeWorkspace.name);
     const activePath = asString(data.activeWorkspace.path);
     if (name && activePath) lines.push(`Active workspace: ${name} (${activePath})`);
+  } else if (isRecord(data.governingWorkspace)) {
+    const name = asString(data.governingWorkspace.name);
+    const govPath = asString(data.governingWorkspace.path);
+    if (name && govPath) lines.push(`Governing workspace (auto-loaded): ${name} (${govPath})`);
   }
   if (workspaces.length === 0) {
     lines.push("Workspaces (0)");

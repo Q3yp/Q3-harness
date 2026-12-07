@@ -93,6 +93,7 @@ export const AgentWorkspaceMcpListResult = Schema.Struct({
   workspaces: Schema.Array(AgentWorkspaceSummary),
   errors: Schema.Array(Schema.String),
   activeWorkspace: Schema.NullOr(ThreadActiveWorkspace),
+  governingWorkspace: Schema.optional(Schema.NullOr(ThreadActiveWorkspace)),
 });
 export type AgentWorkspaceMcpListResult = typeof AgentWorkspaceMcpListResult.Type;
 

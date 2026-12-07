@@ -72,6 +72,7 @@ export class AgentWorkspaceService extends Context.Service<
     readonly resolveRuntimeCatalog: (input: {
       readonly activeWorkspaceName?: string | null;
       readonly projectWorkspaceRoot?: string | null;
+      readonly cwd?: string | null;
       readonly skipGoverning?: boolean;
     }) => Effect.Effect<RuntimeAgentWorkspaceCatalog, AgentWorkspaceError>;
     readonly verifyActiveWorkspace: (
@@ -602,11 +603,16 @@ const make = Effect.gen(function* () {
         if (input.activeWorkspaceName != null) {
           governingWorkspace =
             workspaces.find((item) => item.workspace.name === input.activeWorkspaceName) ?? null;
-        } else if (input.projectWorkspaceRoot != null) {
-          governingWorkspace = yield* findBestWorkspaceMatch(
-            input.projectWorkspaceRoot,
-            workspaces,
-          );
+        } else {
+          if (input.projectWorkspaceRoot != null) {
+            governingWorkspace = yield* findBestWorkspaceMatch(
+              input.projectWorkspaceRoot,
+              workspaces,
+            );
+          }
+          if (governingWorkspace === null && input.cwd != null) {
+            governingWorkspace = yield* findBestWorkspaceMatch(input.cwd, workspaces);
+          }
         }
       }
       return {

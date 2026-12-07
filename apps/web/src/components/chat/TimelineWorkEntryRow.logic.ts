@@ -207,13 +207,10 @@ export function workEntryIconName(workEntry: TimelineWorkEntry): WorkEntryIconNa
   return workToneIcon(workEntry.tone).iconName;
 }
 
-import {
-  sliceThoughtPreviewSource,
-  THOUGHT_PREVIEW_SOURCE_MAX_LENGTH,
-} from "@t3tools/client-runtime/work-log/presentation";
+import { sliceThoughtPreviewSource } from "@t3tools/client-runtime/work-log/presentation";
 
-export { sliceThoughtPreviewSource, THOUGHT_PREVIEW_SOURCE_MAX_LENGTH };
-export const THOUGHT_PREVIEW_MAX_LENGTH = 2_048;
+export { sliceThoughtPreviewSource };
+const THOUGHT_PREVIEW_MAX_LENGTH = 2_048;
 
 const thoughtPreviews = new Map<string, MarkdownExtensions>();
 

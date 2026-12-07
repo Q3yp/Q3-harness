@@ -165,18 +165,23 @@ export function buildAgentWorkspacesInstructions(
     catalog === undefined ||
     (catalog.workspaces.length === 0 &&
       catalog.errors.length === 0 &&
-      (catalog.activeWorkspace === undefined || catalog.activeWorkspace === null))
+      (catalog.activeWorkspace === undefined || catalog.activeWorkspace === null) &&
+      catalog.governingWorkspace === undefined)
   ) {
     return "";
   }
   const head = [
     "<agent_workspaces>",
-    "Workspaces hold live AGENTS.md instructions for a body of work and coexist with skills. Select a workspace by description when it matches the user's task, then call `workspace_activate` (which activates the workspace on this thread and returns its live AGENTS.md and target directory in the tool result so you continue in the same turn). Use `workspace_list` to refresh, `workspace_clear` to restore the thread's original root, and `create_workspace` / `workspace_register` / `workspace_unregister` only when the user authorizes managing workspaces. Read linked guidelines and nested AGENTS.md files as needed; save work-specific learning only when authorized.",
+    "Workspaces hold live AGENTS.md instructions for a body of work and coexist with skills. Threads inside a registered workspace already inherit its top-level AGENTS.md automatically. Call `workspace_activate` only when starting outside a workspace or intentionally switching this thread to a different workspace (it returns live AGENTS.md and changes the target directory in the same turn). Use `workspace_list` to refresh, `workspace_clear` to restore the thread's original root, and `create_workspace` / `workspace_register` / `workspace_unregister` only when the user authorizes managing workspaces. Read linked guidelines and nested AGENTS.md files as needed; save work-specific learning only when authorized.",
     ...(catalog.activeWorkspace
       ? [
           `Active workspace: ${folderLabel(catalog.activeWorkspace.name)} (${folderPath(catalog.activeWorkspace.path)})`,
         ]
-      : []),
+      : catalog.governingWorkspace
+        ? [
+            `Governing workspace (auto-loaded): ${folderLabel(catalog.governingWorkspace.name)} (${folderPath(catalog.governingWorkspace.path)}). Its top-level AGENTS.md is already loaded for this thread; do not call \`workspace_activate\` unless switching to a different workspace.`,
+          ]
+        : []),
   ];
   const tail = ["</agent_workspaces>"];
   const entries = [

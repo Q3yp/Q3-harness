@@ -217,5 +217,18 @@ describe("buildRuntimeInstructions", () => {
       assert.isAtMost(encoder.encode(section).length, 3_600);
     }
     assert.equal(sections.join("\n"), buildAgentWorkspaceInstructions(policy));
+    const runtimeWithGoverning = buildRuntimeInstructions({
+      harness: "Antigravity",
+      agentWorkspaceInstructions: false,
+      runtimePolicy: {
+        cwd: "C:\\Users\\padyu\\workspaces\\coding\\barn-planner",
+        ...policy,
+      },
+    });
+    assert.include(
+      runtimeWithGoverning,
+      "Governing workspace (auto-loaded): coding (C:\\Users\\padyu\\workspaces\\coding)",
+    );
+    assert.notInclude(runtimeWithGoverning, "<agent_workspace_instructions");
   });
 });

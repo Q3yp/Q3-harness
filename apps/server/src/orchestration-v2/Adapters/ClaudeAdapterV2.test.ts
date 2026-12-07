@@ -381,6 +381,8 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
       '<agent_workspace_instructions name="coding" path="/workspaces/coding">',
     );
     assert.include(append, "Always keep diffs minimal.");
+    assert.include(append, "Governing workspace (auto-loaded): coding (/workspaces/coding)");
+    assert.include(options.additionalDirectories ?? [], "/workspaces/coding");
   });
 
   it("gives delegated children Claude's subagent prompt cache TTL", () => {
