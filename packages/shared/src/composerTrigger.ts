@@ -1,4 +1,5 @@
 import { parseMarkdownFileLink } from "./markdownLinks.ts";
+import { trimMessageText } from "./model.ts";
 
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
 export type ComposerSlashCommand = "model" | "plan" | "default";
@@ -15,9 +16,9 @@ function composerFileLinkBasename(path: string): string {
   return separatorIndex >= 0 ? path.slice(separatorIndex + 1) : path;
 }
 
-// Numeric bracket entities avoid TeX `\[…\]` math delimiters; emphasis, tildes and backticks stay escaped.
+// Numeric bracket entities avoid TeX `\[…\]` math delimiters; inline formatting, HTML and autolink starts stay escaped.
 function escapeMarkdownLinkLabel(label: string): string {
-  return label.replace(/[\\[\]*_~&`]/g, (char) =>
+  return label.replace(/[\\[\]*_~&`<]/g, (char) =>
     char === "[" ? "&#91;" : char === "]" ? "&#93;" : `\\${char}`,
   );
 }
@@ -232,15 +233,15 @@ export const DEFAULT_DREAM_PROMPT =
 export const DEFAULT_MASTER_INIT_PROMPT =
   "Run a Master /init calibration pass following INIT.md: perform read-only discovery across Master files and live T3 state, present one concise calibration proposal, and wait for user confirmation before persisting changes.";
 
-/** `/side [prompt]` or `/btw [prompt]` as the whole message. */
+/** `/side [prompt]`, or its alias `/btw [prompt]`, as the whole message. */
 export function parseSideChatCommand(
   text: string,
 ): { readonly kind: "btw"; readonly prompt: string } | null {
-  const match = /^\/(side|btw)(?:\s+([\s\S]*))?$/i.exec(text.trim());
+  const match = /^\/(?:side|btw)(?=\s|$)[^\S\n]*([\s\S]*)$/i.exec(text.trim());
   if (!match) return null;
   return {
     kind: "btw",
-    prompt: match[2]?.trim() ?? "",
+    prompt: trimMessageText(match[1] ?? ""),
   };
 }
 

@@ -131,6 +131,7 @@ function makeHarness(statePrefix: string) {
         listPage: () => Effect.succeed({ projects: [], nextCursor: null }),
         getShell: () => Effect.succeedNone,
         listShells: () => Effect.succeed([]),
+        topologyRevision: Effect.succeed(0),
       });
 
       const base = Layer.mergeAll(
