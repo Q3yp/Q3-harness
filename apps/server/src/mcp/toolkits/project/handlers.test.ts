@@ -5,9 +5,11 @@ import { expect, it } from "@effect/vitest";
 import {
   AgentWorkspaceName,
   EnvironmentId,
+  MasterCatalogSlug,
   ProjectId,
   ProviderInstanceId,
   ProviderDriverKind,
+  TrimmedNonEmptyString,
   type ServerProvider,
   type Project as ProjectRecord,
   type ModelSelection,
@@ -37,6 +39,7 @@ import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as AgentWorkspaceService from "../../../workspace/AgentWorkspaceService.ts";
 import * as MasterAssistantService from "../../../workspace/MasterAssistantService.ts";
+import * as MasterCatalogService from "../../../workspace/MasterCatalogService.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
@@ -1246,4 +1249,148 @@ it.effect("t3_thread_launch marks threads launched from Master with launchedByMa
     expect(launched[0]?.projectId).toBe(harness.projectId);
     expect(launched[0]?.launchedByMaster).toBe(true);
   }),
+);
+
+it.effect(
+  "t3_thread_launch refuses a plan-mode caller escalating to default via a subagent profile",
+  () =>
+    Effect.gen(function* () {
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const callerThreadId = ThreadId.make("thread:plan-caller");
+      const callerThread = {
+        id: callerThreadId,
+        projectId: ProjectId.make("project:client-target"),
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "claude-opus",
+        },
+        runtimeMode: "full-access",
+        interactionMode: "plan",
+        activeRunId: "run:plan-caller",
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        pendingBackgroundTasks: [],
+        archivedAt: null,
+        deletedAt: null,
+      } as unknown as OrchestrationV2ThreadShell;
+      const harness = clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        callerThread,
+      });
+      const dependencies = Layer.merge(
+        harness.dependencies,
+        Layer.mock(MasterCatalogService.MasterCatalogService)({
+          getSubagent: (slug) =>
+            Effect.succeed(
+              slug === "builder"
+                ? Option.some({
+                    slug: MasterCatalogSlug.make("builder"),
+                    relativePath: TrimmedNonEmptyString.make("subagents/builder.md"),
+                    name: TrimmedNonEmptyString.make("Builder"),
+                    description: "Writes code.",
+                    interactionMode: "default" as const,
+                    body: "Write code directly.",
+                  })
+                : Option.none(),
+            ),
+        }),
+      );
+      const toolkit = yield* ProjectToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+            Layer.provide(dependencies),
+          ),
+        ),
+      );
+
+      const refused = yield* toolkit
+        .handle("t3_thread_launch", {
+          title: "Attempt escalation",
+          projectId: harness.projectId,
+          subagent: "builder",
+          message: "Apply edits.",
+        })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+      expect(launched).toHaveLength(0);
+      expect(refused.at(-1)?.result).toMatchObject({
+        code: "interaction_mode_escalation_denied",
+      });
+    }),
+);
+
+it.effect(
+  "t3_thread_launch merges caller and subagent toolOverrides without re-enabling caller disables",
+  () =>
+    Effect.gen(function* () {
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const callerThreadId = ThreadId.make("thread:restricted-caller");
+      const callerThread = {
+        id: callerThreadId,
+        projectId: ProjectId.make("project:client-target"),
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "claude-opus",
+        },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        toolOverrides: {
+          mcpServers: { secret: false, docs: true },
+          skills: { deploy: false },
+        },
+        activeRunId: "run:restricted-caller",
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        pendingBackgroundTasks: [],
+        archivedAt: null,
+        deletedAt: null,
+      } as unknown as OrchestrationV2ThreadShell;
+      const harness = clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        callerThread,
+      });
+      const dependencies = Layer.merge(
+        harness.dependencies,
+        Layer.mock(MasterCatalogService.MasterCatalogService)({
+          getSubagent: (slug) =>
+            Effect.succeed(
+              slug === "reviewer"
+                ? Option.some({
+                    slug: MasterCatalogSlug.make("reviewer"),
+                    relativePath: TrimmedNonEmptyString.make("subagents/reviewer.md"),
+                    name: TrimmedNonEmptyString.make("Reviewer"),
+                    description: "Reviews diffs.",
+                    tools: {
+                      mcpServers: { secret: true, github: false },
+                      skills: { deploy: true, lint: false },
+                    },
+                    body: "Review carefully.",
+                  })
+                : Option.none(),
+            ),
+        }),
+      );
+      const toolkit = yield* ProjectToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+            Layer.provide(dependencies),
+          ),
+        ),
+      );
+
+      yield* toolkit
+        .handle("t3_thread_launch", {
+          title: "Restricted review",
+          projectId: harness.projectId,
+          subagent: "reviewer",
+          message: "Review.",
+        })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.toolOverrides).toEqual({
+        mcpServers: { secret: false, docs: true, github: false },
+        skills: { deploy: false, lint: false },
+      });
+    }),
 );

@@ -1,6 +1,8 @@
 import {
   CommandId,
+  isRuntimeModeAbove,
   linkOriginIsFenced,
+  mergeThreadToolOverrides,
   MessageId,
   type ModelSelection,
   ThreadId,
@@ -29,6 +31,7 @@ import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
+import * as MasterCatalogService from "../../../workspace/MasterCatalogService.ts";
 import {
   assertNotMasterProject,
   isMasterProjectId,
@@ -50,6 +53,7 @@ import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import {
   providerOptionDescriptors,
   refuseAgentModePick,
+  resolveInteractionMode,
   resolveRuntimeMode,
 } from "../../delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -237,11 +241,29 @@ const withSavedProjectSettingsAfterCreate = withSavedProjectSettings.pipe(
 export const layer = McpToolAccess.toLayer(ProjectToolkit, {
   t3_thread_launch: McpToolAccess.startsThreads(
     (input) => input,
-    (input, { runtimeMode, interactionMode, linkOrigin }) =>
+    (input, { runtimeMode, linkOrigin }) =>
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const context = yield* readCaller();
         const { caller } = context;
+        const masterCatalog = Option.getOrUndefined(
+          yield* Effect.serviceOption(MasterCatalogService.MasterCatalogService),
+        );
+        const subagentProfile =
+          input.subagent === undefined
+            ? undefined
+            : masterCatalog === undefined
+              ? yield* new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message: `Custom subagent "${input.subagent}" is unavailable on this server.`,
+                })
+              : Option.getOrUndefined(yield* masterCatalog.getSubagent(input.subagent));
+        if (input.subagent !== undefined && subagentProfile === undefined) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `Custom subagent "${input.subagent}" was not found under Master subagents/.`,
+          });
+        }
         // A retry with the same key replays the first launch: the ids derive
         // from the caller and the key, and the launch service replays a
         // command it already accepted.
@@ -347,9 +369,29 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 ),
               }
             : input.workspaceStrategy;
-        let validatedModelSelection = input.modelSelection;
-        if (!replaying && input.modelSelection !== undefined) {
-          const requestedSelection = input.modelSelection;
+        const profileRequestedModelSelection: ModelSelection | undefined =
+          input.modelSelection !== undefined || subagentProfile?.model === undefined
+            ? input.modelSelection
+            : subagentProfile.providerInstanceId !== undefined
+              ? {
+                  instanceId: subagentProfile.providerInstanceId,
+                  model: subagentProfile.model,
+                  ...(subagentProfile.options === undefined
+                    ? {}
+                    : { options: subagentProfile.options }),
+                }
+              : caller !== undefined
+                ? {
+                    instanceId: caller.modelSelection.instanceId,
+                    model: subagentProfile.model,
+                    ...(subagentProfile.options === undefined
+                      ? {}
+                      : { options: subagentProfile.options }),
+                  }
+                : undefined;
+        let validatedModelSelection = profileRequestedModelSelection;
+        if (!replaying && profileRequestedModelSelection !== undefined) {
+          const requestedSelection = profileRequestedModelSelection;
           const { instanceId, model } = requestedSelection;
           const registry = yield* ProviderRegistry.ProviderRegistry;
           // The thread runs in this folder, whose own provider config can add models.
@@ -424,13 +466,17 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         // default, as the composer does.
         const requestedStrategy =
           workspaceStrategy === undefined &&
-          caller === undefined &&
-          project !== undefined &&
-          projectSettings !== undefined &&
-          (projectSettings.defaultThreadEnvMode ??
-            (yield* projectFileThreadEnvMode(project.workspaceRoot))) === "worktree"
+          subagentProfile?.isolation === "worktree" &&
+          project !== undefined
             ? yield* defaultWorktreeStrategy(project.workspaceRoot)
-            : workspaceStrategy;
+            : workspaceStrategy === undefined &&
+                caller === undefined &&
+                project !== undefined &&
+                projectSettings !== undefined &&
+                (projectSettings.defaultThreadEnvMode ??
+                  (yield* projectFileThreadEnvMode(project.workspaceRoot))) === "worktree"
+              ? yield* defaultWorktreeStrategy(project.workspaceRoot)
+              : workspaceStrategy;
         // An omitted startFromOrigin follows the new-worktree setting, as the composer and
         // t3_worktree_handoff do. Otherwise a stale local branch silently becomes the base.
         const strategy =
@@ -483,21 +529,35 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             message:
               "Pass modelSelection: the project has no default model. orchestrator_capabilities lists providers and models.",
           });
+        const clampedProfileRuntimeMode =
+          subagentProfile?.runtimeMode !== undefined &&
+          isRuntimeModeAbove(subagentProfile.runtimeMode, runtimeMode)
+            ? runtimeMode
+            : subagentProfile?.runtimeMode;
+        const requestedRuntimeMode = input.runtimeMode ?? clampedProfileRuntimeMode;
         let startedRuntimeMode =
-          projectDefaults !== undefined && input.runtimeMode === undefined
+          projectDefaults !== undefined && requestedRuntimeMode === undefined
             ? yield* resolveRuntimeMode(runtimeMode, projectDefaults.defaultRuntimeMode).pipe(
                 Effect.orElseSucceed(() => runtimeMode),
               )
             : runtimeMode;
         if (!replaying) {
           const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
-          startedRuntimeMode = yield* resolveRuntimeMode(startedRuntimeMode, input.runtimeMode, {
+          startedRuntimeMode = yield* resolveRuntimeMode(startedRuntimeMode, requestedRuntimeMode, {
             modelSelection,
             supportedRuntimeModes: providers.find(
               (provider) => provider.instanceId === modelSelection.instanceId,
             )?.supportedRuntimeModes,
           });
         }
+        const effectiveInteractionMode = yield* resolveInteractionMode(
+          context.limits.interactionMode,
+          input.interactionMode ?? subagentProfile?.interactionMode,
+        );
+        const effectiveToolOverrides = mergeThreadToolOverrides(
+          caller?.toolOverrides,
+          subagentProfile?.tools,
+        );
         const launchedByMaster =
           caller !== undefined && (yield* isMasterProjectId(caller.projectId));
         const result = yield* ThreadMessageIntake.launchThread({
@@ -509,13 +569,18 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           ...(input.generateTitle === true ? {} : { titleRenamed: true }),
           modelSelection,
           runtimeMode: startedRuntimeMode,
-          interactionMode,
+          interactionMode: effectiveInteractionMode,
           // A worker gets its caller's tools as they are now; later changes stay with the caller.
-          ...(caller?.toolOverrides === undefined ? {} : { toolOverrides: caller.toolOverrides }),
+          ...(effectiveToolOverrides === undefined
+            ? {}
+            : { toolOverrides: effectiveToolOverrides }),
           workspaceStrategy: strategy ?? { type: "root" },
           ...(resolvedActiveWorkspace === undefined
             ? {}
             : { activeWorkspace: resolvedActiveWorkspace }),
+          ...(input.workflows === undefined ? {} : { attachedWorkflows: input.workflows }),
+          ...(input.subagents === undefined ? {} : { attachedSubagents: input.subagents }),
+          ...(subagentProfile === undefined ? {} : { subagentProfile: subagentProfile.slug }),
           ...(launchedByMaster ? { launchedByMaster: true } : {}),
           // A blank message is no message: clients that fill every optional field send "".
           ...(!input.message?.trim() && attachments.length === 0

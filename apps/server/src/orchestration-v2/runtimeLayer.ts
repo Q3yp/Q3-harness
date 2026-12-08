@@ -70,6 +70,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as AgentWorkspaceService from "../workspace/AgentWorkspaceService.ts";
 import * as MasterAssistantService from "../workspace/MasterAssistantService.ts";
+import * as MasterCatalogService from "../workspace/MasterCatalogService.ts";
 import * as MasterMemoryService from "../workspace/MasterMemoryService.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
@@ -127,8 +128,12 @@ const layerMasterAssistantProvided = MasterAssistantService.layer.pipe(
   Layer.provide(layerProjectService),
 );
 
-const layerMasterMemoryProvided = MasterMemoryService.layer.pipe(
+export const layerMasterMemoryProvided = MasterMemoryService.layer.pipe(
   Layer.provide(TextGeneration.layer.pipe(Layer.provide(ProviderInstallationGate.layer))),
+);
+
+export const layerMasterCatalogProvided = MasterCatalogService.layer.pipe(
+  Layer.provide(MasterAssistantService.layerReadOnly),
 );
 
 const layerRuntimePolicyProvided = RuntimePolicy.layerFromProjectStore.pipe(
@@ -136,6 +141,7 @@ const layerRuntimePolicyProvided = RuntimePolicy.layerFromProjectStore.pipe(
   Layer.provide(ProjectStore.layer),
   Layer.provide(AgentWorkspaceService.layer),
   Layer.provide(MasterAssistantService.layerReadOnly),
+  Layer.provide(layerMasterCatalogProvided),
 );
 
 const layerProviderEventIngestorProvided = ProviderEventIngestor.layer.pipe(
@@ -473,6 +479,7 @@ export const layerProduction = Layer.mergeAll(
   layer,
   layerManagedProjectFoldersProvided,
   layerMasterAssistantProvided,
+  layerMasterCatalogProvided,
   layerMasterMemoryProvided,
   layerThreadLaunchProvided,
   layerThreadImportProvided,

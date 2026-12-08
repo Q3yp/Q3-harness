@@ -203,12 +203,14 @@ import { useMediaQuery } from "../hooks/useMediaQuery";
 import { FileMetadataThreadProvider } from "../hooks/FileMetadataThreadProvider";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
 import { PopoverCreateHandle } from "./ui/popover";
+import { DEFAULT_DREAM_PROMPT } from "@t3tools/shared/composerTrigger";
 import {
   selectActiveRightPanel,
   selectActiveRightPanelSurface,
   selectThreadPanelOpen,
   selectThreadRightPanelState,
   useRightPanelStore,
+  type MasterBrainTarget,
 } from "../rightPanelStore";
 import { isPreviewSupportedInRuntime, useThreadPreviewState } from "../previewStateStore";
 import { previewRuntimeTabId } from "../browser/previewRuntimeTabId";
@@ -314,6 +316,7 @@ import {
   usePrimaryEnvironment,
 } from "../state/environments";
 import {
+  readThreadShells,
   resolveThreadDetailRef,
   useEnvironmentSupportsServerBrowser,
   useProject,
@@ -1499,6 +1502,17 @@ export default function ChatView(props: ChatViewProps) {
     (isServerThread
       ? (serverThread?.activeWorkspace ?? activeThread?.activeWorkspace)
       : draftThread?.activeWorkspace) ?? null;
+  const activeThreadAttachedWorkflows =
+    (isServerThread
+      ? (serverThread?.attachedWorkflows ?? activeThread?.attachedWorkflows)
+      : draftThread?.attachedWorkflows) ?? [];
+  const activeThreadAttachedSubagents =
+    (isServerThread
+      ? (serverThread?.attachedSubagents ?? activeThread?.attachedSubagents)
+      : draftThread?.attachedSubagents) ?? [];
+  const activeThreadSubagentProfile = isServerThread
+    ? (serverThread?.subagentProfile ?? activeThread?.subagentProfile ?? null)
+    : null;
   const gitCwd =
     activeThreadWorkspace?.path ??
     (activeProject
@@ -1631,6 +1645,11 @@ export default function ChatView(props: ChatViewProps) {
     setLocalServerErrorsByThreadKey,
     setLocalDraftErrorsByDraftId,
   });
+  const isMasterThread =
+    activeProject?.isMaster === true &&
+    !embedded &&
+    activeThread !== undefined &&
+    isListedThreadLineage(activeThread.lineage);
   const {
     pendingApprovals,
     pendingUserInputs,
@@ -2099,6 +2118,7 @@ export default function ChatView(props: ChatViewProps) {
         );
   const showComposerContextStrip =
     !embedded &&
+    !isMasterThread &&
     shouldShowComposerContextStrip({
       isDraftHeroState,
       persistInActiveThreads: settings.persistComposerContextStrip,
@@ -3277,6 +3297,38 @@ export default function ChatView(props: ChatViewProps) {
   const openSideChatStable = useStableCallback(() => void sideChat.open());
   const openSurfaceInMainView = useOpenSurfaceInMainView(activeThreadRef);
   const sendSideChatStable = useStableCallback(sideChat.open);
+  const openMasterBrainTargetStable = useStableCallback((target?: MasterBrainTarget) => {
+    if (activeThreadRef) useRightPanelStore.getState().openMasterBrain(activeThreadRef, target);
+  });
+  const triggerMasterDreamStable = useStableCallback(() => {
+    if (!activeThreadRef) return;
+    const existingDream = readThreadShells().find(
+      (thread) =>
+        thread.environmentId === activeThreadRef.environmentId &&
+        thread.deletedAt === null &&
+        thread.archivedAt === null &&
+        thread.lineage.sideChat === true &&
+        thread.lineage.sideChatKind === "dream" &&
+        thread.lineage.parentThreadId === activeThreadRef.threadId,
+    );
+    if (existingDream) {
+      useRightPanelStore.getState().openThread(activeThreadRef, existingDream.id);
+      return;
+    }
+    if (sideChat.available) {
+      void sideChat.open(
+        {
+          text: DEFAULT_DREAM_PROMPT,
+          attachments: [],
+          titleSeed: "Dream consolidation",
+        },
+        { kind: "dream" },
+      );
+      return;
+    }
+    composerRef.current?.insertTextAtEnd("/dream");
+    composerRef.current?.focusAtEnd();
+  });
   const { onConfirmRevertStable, onForkFromRunStable, onRevertTimelineTurnStable } =
     useTimelineRewind({
       environmentId,
@@ -3794,6 +3846,14 @@ export default function ChatView(props: ChatViewProps) {
         onAttachFile: canAttachPreviewFile ? onAttachPreviewFile : undefined,
         onPendingChange: handleFilePendingChangeStable,
       }}
+      master={
+        isMasterThread
+          ? {
+              workspaceRoot: activeWorkspaceRoot,
+              onTriggerDream: triggerMasterDreamStable,
+            }
+          : undefined
+      }
     />
   ) : null;
   const panelToggleControlProps = {
@@ -3818,6 +3878,7 @@ export default function ChatView(props: ChatViewProps) {
   const panelToggleControls = (
     <PanelLayoutControls
       {...panelToggleControlProps}
+      showTerminalControl={!isMasterThread}
       showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
     />
   );
@@ -3971,11 +4032,8 @@ export default function ChatView(props: ChatViewProps) {
             >
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
-                  isMasterThread={
-                    activeProject?.isMaster === true &&
-                    !embedded &&
-                    isListedThreadLineage(activeThread.lineage)
-                  }
+                  isMasterThread={isMasterThread}
+                  onOpenMasterBrain={isMasterThread ? openMasterBrainTargetStable : undefined}
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
                   respondingRequestIds={respondingRequestIds}
@@ -4151,7 +4209,10 @@ export default function ChatView(props: ChatViewProps) {
                         : undefined
                     }
                   >
-                    <ChildThreadApprovals threadRef={activeThreadRef} />
+                    <ChildThreadApprovals
+                      threadRef={activeThreadRef}
+                      isMasterThread={isMasterThread}
+                    />
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host
@@ -4256,6 +4317,7 @@ export default function ChatView(props: ChatViewProps) {
                                 sideChatAvailable={sideChat.available}
                                 sideChatDisabledReason={sideChatDisabledReason}
                                 offersMasterDream={activeProject?.isMaster === true && !embedded}
+                                isMasterThread={isMasterThread}
                                 onFreshSession={
                                   freshSessionCommandAvailable ? armFreshSessionStable : undefined
                                 }
@@ -4293,10 +4355,14 @@ export default function ChatView(props: ChatViewProps) {
                                 terminalOpen={Boolean(terminalUiState.terminalOpen)}
                                 gitCwd={gitCwd}
                                 pullRequestProjectId={
-                                  supportsPullRequests ? (activeProject?.id ?? null) : null
+                                  !isMasterThread && supportsPullRequests
+                                    ? (activeProject?.id ?? null)
+                                    : null
                                 }
                                 pullRequestRepository={
-                                  supportsPullRequests ? activeProjectRepository : null
+                                  !isMasterThread && supportsPullRequests
+                                    ? activeProjectRepository
+                                    : null
                                 }
                                 threadPullRequests={
                                   (activeThreadShell ?? activeThread)?.pullRequests
@@ -4462,14 +4528,20 @@ export default function ChatView(props: ChatViewProps) {
 
             {embedded ? null : (
               <>
-                <BranchRestoreConfirmHost
-                  threadKey={activeThreadKey}
-                  threadBranch={localCheckoutBranchMismatch?.threadBranch ?? ""}
-                  canWriteSourceControl={canWriteSourceControl}
-                  onConfirm={handleSwitchCheckoutToThreadStable}
-                />
+                {isMasterThread ? null : (
+                  <BranchRestoreConfirmHost
+                    threadKey={activeThreadKey}
+                    threadBranch={localCheckoutBranchMismatch?.threadBranch ?? ""}
+                    canWriteSourceControl={canWriteSourceControl}
+                    onConfirm={handleSwitchCheckoutToThreadStable}
+                  />
+                )}
 
                 <ThreadDetailsPanel
+                  isMasterThread={isMasterThread}
+                  masterRoot={isMasterThread ? activeWorkspaceRoot : undefined}
+                  onOpenMasterInspector={isMasterThread ? openMasterBrainTargetStable : undefined}
+                  onTriggerMasterDream={isMasterThread ? triggerMasterDreamStable : undefined}
                   anchor={threadPanelPopoverAnchorRef}
                   handle={threadPanelPopoverHandle}
                   forceNewWorktree={multipleModelSelections !== null}
@@ -4478,6 +4550,9 @@ export default function ChatView(props: ChatViewProps) {
                   projectId={detailsProjectId}
                   worktreePath={detailsWorktreePath}
                   activeWorkspace={activeThreadWorkspace}
+                  attachedWorkflows={activeThreadAttachedWorkflows}
+                  attachedSubagents={activeThreadAttachedSubagents}
+                  subagentProfile={activeThreadSubagentProfile}
                   isServerThread={isServerThread}
                   {...(draftId ? { draftId } : {})}
                   composerDraftTarget={composerDraftTarget}
@@ -4543,19 +4618,21 @@ export default function ChatView(props: ChatViewProps) {
                   taskList={detailsTaskList}
                 />
 
-                <PullRequestThreadDialogHost
-                  threadKey={activeThreadKey}
-                  environmentId={detailsEnvironmentId}
-                  threadId={detailsThreadId}
-                  cwd={activeProject?.workspaceRoot ?? null}
-                  onPrepared={handlePreparedPullRequestThreadStable}
-                />
+                {isMasterThread ? null : (
+                  <PullRequestThreadDialogHost
+                    threadKey={activeThreadKey}
+                    environmentId={detailsEnvironmentId}
+                    threadId={detailsThreadId}
+                    cwd={activeProject?.workspaceRoot ?? null}
+                    onPrepared={handlePreparedPullRequestThreadStable}
+                  />
+                )}
               </>
             )}
           </ThreadFindCanvas>
         </div>
 
-        {embedded ? null : (
+        {embedded || isMasterThread ? null : (
           <ChatTerminalDrawers
             activeThreadKey={activeThreadKey}
             activeTerminalOpen={Boolean(terminalUiState.terminalOpen)}
@@ -4569,7 +4646,7 @@ export default function ChatView(props: ChatViewProps) {
             onAddTerminalContext={addTerminalContextToDraftStable}
           />
         )}
-        {activeThreadRef && !embedded ? (
+        {activeThreadRef && !embedded && !isMasterThread ? (
           <RightPanelTerminalReconciler threadRef={activeThreadRef} />
         ) : null}
       </div>
@@ -4631,13 +4708,15 @@ export default function ChatView(props: ChatViewProps) {
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
+          isMasterThread={isMasterThread}
+          onAddMasterBrain={isMasterThread ? () => openMasterBrainTargetStable() : undefined}
           browserAvailable={canOperatePreview && browserAvailable}
-          terminalAvailable={activeProject !== null && canOperateTerminal}
-          diffAvailable={diffAvailable}
-          filesAvailable={activeProject !== null}
-          pullRequestAvailable={pullRequestSurfaceAvailable}
-          pullRequestsAvailable={linkedItemsSurfaceAvailable}
-          deviceAvailable={activeThreadRef !== null}
+          terminalAvailable={!isMasterThread && activeProject !== null && canOperateTerminal}
+          diffAvailable={!isMasterThread && diffAvailable}
+          filesAvailable={!isMasterThread && activeProject !== null}
+          pullRequestAvailable={!isMasterThread && pullRequestSurfaceAvailable}
+          pullRequestsAvailable={!isMasterThread && linkedItemsSurfaceAvailable}
+          deviceAvailable={!isMasterThread && activeThreadRef !== null}
           sideChatAvailable={sideChat.available}
           sideChatDisabledReason={sideChatDisabledReason}
         >

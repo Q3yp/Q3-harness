@@ -14,6 +14,7 @@ import {
   ArrowUpRightIcon,
   ChevronRightIcon,
   ChevronUpIcon,
+  Columns2Icon,
   MessagesSquareIcon,
 } from "lucide-react";
 import { type MouseEvent as ReactMouseEvent, type ReactNode, useState } from "react";
@@ -21,6 +22,7 @@ import { type MouseEvent as ReactMouseEvent, type ReactNode, useState } from "re
 import { configuredHostedAppUrl } from "../../hostedPairing";
 import { resolveThreadOpenRoute } from "../../lib/sideChatPane";
 import { cn } from "../../lib/utils";
+import { useRightPanelStore } from "../../rightPanelStore";
 import { useProject, useThreadRefs, useThreadShell } from "../../state/entities";
 import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../../state/environments";
 import { orchestrationEnvironment } from "../../state/orchestration";
@@ -193,7 +195,27 @@ export function MarkdownThreadReplyDrawer(props: {
               ) : null}
             </span>
           </CollapsibleTrigger>
-          <div className="shrink-0" data-thread-find-ignore="true">
+          <div className="flex shrink-0 items-center gap-1" data-thread-find-ignore="true">
+            {props.threadRef !== undefined &&
+            ref.environmentId === props.threadRef.environmentId &&
+            ref.threadId !== props.threadRef.threadId ? (
+              <Button
+                variant="ghost-muted"
+                size="xs"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  if (props.threadRef) {
+                    useRightPanelStore.getState().openThread(props.threadRef, ref.threadId);
+                  }
+                }}
+                aria-label={gt`Open in split view: ${{ title: threadTitle }}`}
+              >
+                <Columns2Icon aria-hidden />
+                <span>
+                  <T>Split view</T>
+                </span>
+              </Button>
+            ) : null}
             <Button
               variant="ghost-muted"
               size="xs"

@@ -22,10 +22,14 @@ export const DiffStatLabel = memo(function DiffStatLabel(props: {
   deletions: number;
   className?: string;
   layout?: "aligned" | "inline";
+  hideZero?: boolean;
 }) {
-  const { additions, deletions, className, layout = "aligned" } = props;
+  const { additions, deletions, className, layout = "aligned", hideZero = false } = props;
   const gt = useGT();
   const decimal = new Intl.NumberFormat(useFormattingLocale(), { maximumFractionDigits: 1 });
+  const showAdditions = !hideZero || additions > 0;
+  const showDeletions = !hideZero || deletions > 0;
+  if (!showAdditions && !showDeletions) return null;
   return (
     <span
       role="group"
@@ -37,12 +41,16 @@ export const DiffStatLabel = memo(function DiffStatLabel(props: {
         className,
       )}
     >
-      <span aria-hidden="true" className="font-mono text-diff-addition-foreground">
-        +{formatCompactDiffCount(additions, decimal)}
-      </span>
-      <span aria-hidden="true" className="font-mono text-diff-deletion-foreground">
-        -{formatCompactDiffCount(deletions, decimal)}
-      </span>
+      {showAdditions ? (
+        <span aria-hidden="true" className="font-mono text-diff-addition-foreground">
+          +{formatCompactDiffCount(additions, decimal)}
+        </span>
+      ) : null}
+      {showDeletions ? (
+        <span aria-hidden="true" className="font-mono text-diff-deletion-foreground">
+          -{formatCompactDiffCount(deletions, decimal)}
+        </span>
+      ) : null}
     </span>
   );
 });

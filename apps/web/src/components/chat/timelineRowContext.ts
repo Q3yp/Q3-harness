@@ -1,4 +1,6 @@
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
+import type { MasterBrainTarget } from "../../rightPanelStore";
+import type { MasterMemoryUpdate } from "../master/masterMemoryFrontmatter";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
 import type {
@@ -107,6 +109,8 @@ export interface TimelineRowSharedState {
   onWorktreeSetupWorkLocally: (() => void) | null;
   onOpenWorktreeSetupTerminal: ((terminalId: string) => void) | null;
   workGroupViewState: WorkGroupViewState;
+  masterMemoryUpdatesByRun?: ReadonlyMap<RunId, ReadonlyArray<MasterMemoryUpdate>> | undefined;
+  onOpenMasterBrain?: ((target: MasterBrainTarget) => void) | undefined;
 }
 
 export interface TimelineRowActivityState {

@@ -34,8 +34,30 @@ const RIGHT_PANEL_KINDS = [
   "thread",
   "linked-thread",
   "workflow-run",
+  "master-brain",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
+
+export type MasterBrainSection =
+  | "constitution"
+  | "principles"
+  | "memory"
+  | "subagents"
+  | "workflows"
+  | "diff";
+
+export interface MasterInlineDiffPayload {
+  readonly title: string;
+  readonly filePath: string;
+  readonly patch: string;
+}
+
+export interface MasterBrainTarget {
+  readonly section?: MasterBrainSection;
+  readonly filePath?: string;
+  readonly changeId?: string;
+  readonly inlineDiff?: MasterInlineDiffPayload;
+}
 
 export type PullRequestDetailTab = "summary" | "guide" | "timeline" | "code";
 
@@ -122,6 +144,15 @@ export type RightPanelSurface =
       environmentId: string;
       runId: string;
       title: string;
+    }
+  | {
+      id: "master-brain";
+      kind: "master-brain";
+      section?: MasterBrainSection;
+      filePath?: string;
+      changeId?: string;
+      inlineDiff?: MasterInlineDiffPayload;
+      revealRequestId?: number;
     };
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
@@ -207,6 +238,7 @@ interface RightPanelStoreState {
       "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
     >,
   ) => void;
+  openMasterBrain: (ref: ScopedThreadRef, target?: MasterBrainTarget) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
   openThread: (ref: ScopedThreadRef, threadId: ThreadId) => void;
   openLinkedThread: (ref: ScopedThreadRef, target: LinkedThreadTarget) => void;
@@ -350,6 +382,8 @@ const singletonSurface = (
       return { id: "pull-requests", kind };
     case "device":
       return { id: "device", kind };
+    case "master-brain":
+      return { id: "master-brain", kind };
   }
 };
 
@@ -821,6 +855,37 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                         }),
                       ];
                     }
+                    if (surface.kind === "master-brain") {
+                      const rawSection = surface.section;
+                      const section: MasterBrainSection | undefined =
+                        rawSection === "constitution" ||
+                        rawSection === "principles" ||
+                        rawSection === "memory" ||
+                        rawSection === "subagents" ||
+                        rawSection === "workflows" ||
+                        rawSection === "diff"
+                          ? rawSection
+                          : rawSection === "core"
+                            ? "principles"
+                            : undefined;
+                      const filePath =
+                        typeof surface.filePath === "string" && surface.filePath.length > 0
+                          ? surface.filePath
+                          : undefined;
+                      const changeId =
+                        typeof surface.changeId === "string" && surface.changeId.length > 0
+                          ? surface.changeId
+                          : undefined;
+                      return [
+                        {
+                          id: "master-brain" as const,
+                          kind: "master-brain" as const,
+                          ...(section !== undefined ? { section } : {}),
+                          ...(filePath !== undefined ? { filePath } : {}),
+                          ...(changeId !== undefined ? { changeId } : {}),
+                        },
+                      ];
+                    }
                     if (surface.kind !== "terminal") return [surface];
                     if (
                       !("resourceId" in surface) ||
@@ -941,6 +1006,7 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
 
 // One counter for every file tab, so a reopened tab never reuses a request a viewer already handled.
 let lastFileRevealRequestId = 0;
+let lastMasterBrainRevealRequestId = 0;
 
 export const useRightPanelStore = create<RightPanelStoreState>()(
   persist(
@@ -1017,6 +1083,32 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               return upsertSurface(current, existing ?? browserSurface(null));
             }
             return upsertSurface(current, singletonSurface(kind));
+          }),
+        ),
+      openMasterBrain: (ref, target) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const revealRequestId = ++lastMasterBrainRevealRequestId;
+            const nextSurface: RightPanelSurface = {
+              id: "master-brain",
+              kind: "master-brain",
+              ...(target?.section !== undefined ? { section: target.section } : {}),
+              ...(target?.filePath !== undefined ? { filePath: target.filePath } : {}),
+              ...(target?.changeId !== undefined ? { changeId: target.changeId } : {}),
+              ...(target?.inlineDiff !== undefined ? { inlineDiff: target.inlineDiff } : {}),
+              revealRequestId,
+            };
+            const hasExisting = current.surfaces.some((entry) => entry.id === "master-brain");
+            return {
+              ...current,
+              isOpen: true,
+              activeSurfaceId: "master-brain",
+              surfaces: hasExisting
+                ? current.surfaces.map((entry) =>
+                    entry.id === "master-brain" ? nextSurface : entry,
+                  )
+                : [...current.surfaces, nextSurface],
+            };
           }),
         ),
       openDevice: (ref, target, automatic = false) =>

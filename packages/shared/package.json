@@ -596,6 +596,10 @@
       "types": "./src/markdownFrontmatter.ts",
       "import": "./src/markdownFrontmatter.ts"
     },
+    "./masterPaths": {
+      "types": "./src/masterPaths.ts",
+      "import": "./src/masterPaths.ts"
+    },
     "./markdownTaskList": {
       "types": "./src/markdownTaskList.ts",
       "import": "./src/markdownTaskList.ts"

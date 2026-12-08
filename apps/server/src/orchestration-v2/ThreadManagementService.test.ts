@@ -1461,3 +1461,92 @@ it.effect(
       }).pipe(Effect.provide(layerTest));
     }),
 );
+
+it.effect(
+  "sendToThread validates steer preconditions before mutating attachedWorkflows and applies them before valid dispatch",
+  () =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("project:thread-management:attachments-order");
+      const threadId = ThreadId.make("thread:thread-management:attachments-order");
+      const dispatched: Array<Parameters<Orchestrator.OrchestratorV2["Service"]["dispatch"]>[0]> =
+        [];
+      const layerTest = ThreadManagementService.layer.pipe(
+        Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+        Layer.provide(
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            getThreadRecords: () =>
+              Effect.succeed({
+                thread: {
+                  id: threadId,
+                  projectId,
+                  deletedAt: null,
+                  archivedAt: null,
+                  worktreePath: null,
+                  branch: null,
+                  modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test" },
+                },
+                runs: [],
+                providerTurns: [],
+                messages: [],
+                turnItems: [],
+              } as unknown as OrchestrationV2ThreadProjection),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                dispatched.push(command);
+                return { sequence: dispatched.length, storedEvents: [] } as never;
+              }),
+          }),
+        ),
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provideMerge(layerReceiptsTest),
+      );
+
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+
+        // Failed steer (no active run) must NOT dispatch thread.metadata.update.
+        const steerError = yield* threads
+          .sendToThread({
+            projectId,
+            threadId,
+            commandId: CommandId.make("command:attachments:steer-fail"),
+            messageId: MessageId.make("message:attachments:steer-fail"),
+            text: "Steer idle thread.",
+            attachments: [],
+            mode: "steer",
+            attachedWorkflows: ["release-check"],
+            attachmentsCommandId: CommandId.make("command:attachments:steer-fail:meta"),
+            createdBy: "agent",
+            creationSource: "mcp",
+          })
+          .pipe(Effect.flip);
+        expect(steerError._tag).toBe("ThreadManagementNoSteerableRunError");
+        expect(dispatched).toEqual([]);
+
+        // Valid queue send updates metadata immediately before dispatching the message.
+        yield* threads
+          .sendToThread({
+            projectId,
+            threadId,
+            commandId: CommandId.make("command:attachments:queue-ok"),
+            messageId: MessageId.make("message:attachments:queue-ok"),
+            text: "Queue with workflow.",
+            attachments: [],
+            mode: "queue",
+            attachedWorkflows: ["release-check"],
+            attachmentsCommandId: CommandId.make("command:attachments:queue-ok:meta"),
+            createdBy: "agent",
+            creationSource: "mcp",
+          })
+          .pipe(Effect.flip);
+        expect(dispatched.map((command) => command.type)).toEqual([
+          "thread.metadata.update",
+          "message.dispatch",
+        ]);
+        expect(dispatched[0]).toMatchObject({
+          type: "thread.metadata.update",
+          attachedWorkflows: ["release-check"],
+        });
+      }).pipe(Effect.provide(layerTest));
+    }),
+);

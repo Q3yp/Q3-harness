@@ -197,6 +197,9 @@ export interface EnvironmentThreadShell {
   readonly branch: string | null;
   readonly worktreePath: string | null;
   readonly activeWorkspace: import("@t3tools/contracts").ThreadActiveWorkspace | null;
+  readonly attachedWorkflows: ReadonlyArray<import("@t3tools/contracts").MasterCatalogSlug>;
+  readonly attachedSubagents: ReadonlyArray<import("@t3tools/contracts").MasterCatalogSlug>;
+  readonly subagentProfile: import("@t3tools/contracts").MasterCatalogSlug | null;
   readonly createdBy?: OrchestrationV2ThreadShell["createdBy"] | undefined;
   readonly launchedByMaster?: true;
   readonly lineage: OrchestrationV2ThreadShell["lineage"];
@@ -362,6 +365,9 @@ export function presentThreadShell(
     branch: thread.branch,
     worktreePath: thread.worktreePath,
     activeWorkspace: thread.activeWorkspace ?? null,
+    attachedWorkflows: thread.attachedWorkflows ?? [],
+    attachedSubagents: thread.attachedSubagents ?? [],
+    subagentProfile: thread.subagentProfile ?? null,
     createdBy: thread.createdBy,
     ...(thread.launchedByMaster === true && thread.createdBy !== "user"
       ? { launchedByMaster: true as const }

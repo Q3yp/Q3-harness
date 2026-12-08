@@ -160,6 +160,9 @@ export interface UpdateThreadMetadataInput extends ThreadCommandInput {
   readonly branch?: string | null;
   readonly worktreePath?: string | null;
   readonly activeWorkspace?: import("@t3tools/contracts").ThreadActiveWorkspace | null;
+  readonly attachedWorkflows?: ReadonlyArray<import("@t3tools/contracts").MasterCatalogSlug>;
+  readonly attachedSubagents?: ReadonlyArray<import("@t3tools/contracts").MasterCatalogSlug>;
+  readonly subagentProfile?: import("@t3tools/contracts").MasterCatalogSlug | null;
   readonly regenerateTitle?: boolean;
   readonly linkedPullRequest?: ThreadLinkedPullRequest | null;
   readonly expectedEmpty?: boolean;
@@ -195,6 +198,9 @@ interface StartThreadBootstrap {
     readonly branch: string | null;
     readonly worktreePath: string | null;
     readonly activeWorkspace?: import("@t3tools/contracts").ThreadActiveWorkspace | null;
+    readonly attachedWorkflows?: ReadonlyArray<import("@t3tools/contracts").MasterCatalogSlug>;
+    readonly attachedSubagents?: ReadonlyArray<import("@t3tools/contracts").MasterCatalogSlug>;
+    readonly subagentProfile?: import("@t3tools/contracts").MasterCatalogSlug | null;
     readonly createdAt: string;
   };
   /**
@@ -785,6 +791,9 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
       input.branch !== undefined ||
       input.worktreePath !== undefined ||
       input.activeWorkspace !== undefined ||
+      input.attachedWorkflows !== undefined ||
+      input.attachedSubagents !== undefined ||
+      input.subagentProfile !== undefined ||
       input.regenerateTitle !== undefined ||
       input.linkedPullRequest !== undefined ||
       input.limitRecovery !== undefined
@@ -798,6 +807,13 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
         ...(input.branch === undefined ? {} : { branch: input.branch }),
         ...(input.worktreePath === undefined ? {} : { worktreePath: input.worktreePath }),
         ...(input.activeWorkspace === undefined ? {} : { activeWorkspace: input.activeWorkspace }),
+        ...(input.attachedWorkflows === undefined
+          ? {}
+          : { attachedWorkflows: input.attachedWorkflows }),
+        ...(input.attachedSubagents === undefined
+          ? {}
+          : { attachedSubagents: input.attachedSubagents }),
+        ...(input.subagentProfile === undefined ? {} : { subagentProfile: input.subagentProfile }),
         ...(input.expectedEmpty === true ? { expectedEmpty: true } : {}),
         ...(input.regenerateTitle === undefined ? {} : { regenerateTitle: input.regenerateTitle }),
         ...(input.linkedPullRequest === undefined
@@ -936,6 +952,15 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       ...(bootstrap?.activeWorkspace === undefined
         ? {}
         : { activeWorkspace: bootstrap.activeWorkspace }),
+      ...(bootstrap?.attachedWorkflows === undefined
+        ? {}
+        : { attachedWorkflows: bootstrap.attachedWorkflows }),
+      ...(bootstrap?.attachedSubagents === undefined
+        ? {}
+        : { attachedSubagents: bootstrap.attachedSubagents }),
+      ...(bootstrap?.subagentProfile === undefined
+        ? {}
+        : { subagentProfile: bootstrap.subagentProfile }),
       initialMessage: {
         messageId: input.message.messageId,
         text: input.message.text,

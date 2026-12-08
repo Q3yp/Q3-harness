@@ -187,6 +187,7 @@ import {
   buildAgentWorkspacesInstructions,
   buildMasterAgentsInstructionSections,
   buildMasterAssistantInstructionSections,
+  buildMasterAttachmentsInstructionSections,
   buildWorkspaceInstructions,
 } from "@t3tools/provider-core/server/runtimeInstructions";
 
@@ -1041,12 +1042,14 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     const masterAgentsSections = buildMasterAgentsInstructionSections(input.runtimePolicy, {
       omitWhenCwdMatches: nativeCwdForDedup,
     });
+    const masterAttachmentSections = buildMasterAttachmentsInstructionSections(input.runtimePolicy);
     const workspaceContext =
       workspaceInstructions === "" &&
       agentWorkspaceInstructions === "" &&
       governingWorkspaceSections.length === 0 &&
       masterAssistantSections.length === 0 &&
-      masterAgentsSections.length === 0
+      masterAgentsSections.length === 0 &&
+      masterAttachmentSections.length === 0
         ? undefined
         : {
             // Split to fit Codex's 4,000-byte per-entry cap; numbered keys preserve emit order.
@@ -1059,6 +1062,12 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
             ...Object.fromEntries(
               masterAgentsSections.map((section, index) => [
                 `t3_code_master_agents_${String(index + 1).padStart(2, "0")}`,
+                { kind: "application" as const, value: section },
+              ]),
+            ),
+            ...Object.fromEntries(
+              masterAttachmentSections.map((section, index) => [
+                `t3_code_master_attachments_${String(index + 1).padStart(2, "0")}`,
                 { kind: "application" as const, value: section },
               ]),
             ),

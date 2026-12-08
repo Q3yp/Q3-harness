@@ -497,6 +497,12 @@ export function buildLocalDraftThread(
     branch: draftThread.branch,
     worktreePath: draftThread.worktreePath,
     ...(draftThread.activeWorkspace ? { activeWorkspace: draftThread.activeWorkspace } : {}),
+    ...(draftThread.attachedWorkflows && draftThread.attachedWorkflows.length > 0
+      ? { attachedWorkflows: draftThread.attachedWorkflows }
+      : {}),
+    ...(draftThread.attachedSubagents && draftThread.attachedSubagents.length > 0
+      ? { attachedSubagents: draftThread.attachedSubagents }
+      : {}),
     activeProviderThreadId: null,
     lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
     forkedFrom: null,

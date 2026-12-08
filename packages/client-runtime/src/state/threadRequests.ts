@@ -1,5 +1,6 @@
 import type {
   EnvironmentId,
+  ProjectId,
   ScopedThreadRef,
   ThreadId,
   OrchestrationV2ThreadProjection,
@@ -620,29 +621,67 @@ export function createQuestionHistoryProjector<
 
 export interface ChildThreadApproval {
   readonly thread: ScopedThreadRef;
+  readonly projectId?: ProjectId;
   readonly title: string;
   readonly approval: ThreadPendingApproval;
 }
+
+const EMPTY_CHILD_THREAD_APPROVALS: ReadonlyArray<ChildThreadApproval> = [];
 
 export function createChildThreadApprovalsAtom(input: {
   readonly childThreadInputsAtom: (
     ref: ScopedThreadRef,
   ) => Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>;
   readonly pendingRequestsAtom: (ref: ScopedThreadRef) => Atom.Atom<PendingThreadRequests | null>;
+  /** Optional secondary candidate stream (e.g. top-level Master-launched threads). */
+  readonly extraThreadShellsAtom?: Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>;
+  readonly includeExtraThreadShell?: (
+    shell: EnvironmentThreadShell,
+    parent: ScopedThreadRef,
+  ) => boolean;
 }) {
   const family = Atom.family((key: string) => {
-    let previous: ReadonlyArray<ChildThreadApproval> = [];
+    const parentRef = parseThreadKey(key);
+    let previous: ReadonlyArray<ChildThreadApproval> = EMPTY_CHILD_THREAD_APPROVALS;
     return Atom.make((get) => {
-      const next = get(input.childThreadInputsAtom(parseThreadKey(key))).flatMap((child) => {
-        if (!child.hasPendingApprovals) return [];
-        const thread = { environmentId: child.environmentId, threadId: child.id };
-        // Only children asking for approval need a detail subscription.
+      const candidatesByKey = new Map<string, EnvironmentThreadShell>();
+      const addCandidate = (shell: EnvironmentThreadShell) => {
+        if (shell.id === parentRef.threadId && shell.environmentId === parentRef.environmentId) {
+          return;
+        }
+        if (shell.archivedAt !== null || shell.deletedAt !== null) return;
+        if (!shell.hasPendingApprovals) return;
+        const candidateKey = threadKey({ environmentId: shell.environmentId, threadId: shell.id });
+        if (!candidatesByKey.has(candidateKey)) {
+          candidatesByKey.set(candidateKey, shell);
+        }
+      };
+
+      for (const child of get(input.childThreadInputsAtom(parentRef))) {
+        addCandidate(child);
+      }
+      if (
+        input.extraThreadShellsAtom !== undefined &&
+        input.includeExtraThreadShell !== undefined
+      ) {
+        for (const shell of get(input.extraThreadShellsAtom)) {
+          if (input.includeExtraThreadShell(shell, parentRef)) {
+            addCandidate(shell);
+          }
+        }
+      }
+
+      const next = Array.from(candidatesByKey.values()).flatMap((candidate) => {
+        const thread = { environmentId: candidate.environmentId, threadId: candidate.id };
+        // Only candidates asking for approval need a detail subscription.
         return (get(input.pendingRequestsAtom(thread))?.approvals ?? []).map((approval) => ({
           thread,
-          title: child.title,
+          projectId: candidate.projectId,
+          title: candidate.title,
           approval,
         }));
       });
+
       if (
         next.length === previous.length &&
         next.every((entry, index) => {
@@ -650,15 +689,17 @@ export function createChildThreadApprovalsAtom(input: {
           return (
             old.approval === entry.approval &&
             old.title === entry.title &&
+            old.projectId === entry.projectId &&
             threadKey(old.thread) === threadKey(entry.thread)
           );
         })
-      )
+      ) {
         return previous;
+      }
       previous = next;
       return next;
     });
   });
-  const empty = Atom.make<ReadonlyArray<ChildThreadApproval>>([]);
+  const empty = Atom.make<ReadonlyArray<ChildThreadApproval>>(EMPTY_CHILD_THREAD_APPROVALS);
   return (ref: ScopedThreadRef | null) => (ref === null ? empty : family(threadKey(ref)));
 }

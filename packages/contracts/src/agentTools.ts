@@ -156,6 +156,44 @@ export const ThreadToolOverrides = Schema.Struct({
 });
 export type ThreadToolOverrides = typeof ThreadToolOverrides.Type;
 
+function mergeToolOverrideRecord(
+  inherited: Readonly<Record<string, boolean>> | undefined,
+  profile: Readonly<Record<string, boolean>> | undefined,
+): Record<string, boolean> | undefined {
+  if (inherited === undefined && profile === undefined) return undefined;
+  const merged: Record<string, boolean> = {
+    ...profile,
+    ...inherited,
+  };
+  if (profile !== undefined) {
+    for (const [name, enabled] of Object.entries(profile)) {
+      if (enabled === false) {
+        merged[name] = false;
+      }
+    }
+  }
+  return Object.keys(merged).length === 0 ? undefined : merged;
+}
+
+/**
+ * Merges a subagent profile's default tool overrides with the caller's inherited overrides.
+ * Caller explicit `false` disables always remain disabled; profile explicit `false` disables
+ * further restrict the child thread.
+ */
+export function mergeThreadToolOverrides(
+  inherited: ThreadToolOverrides | undefined,
+  profile: ThreadToolOverrides | undefined,
+): ThreadToolOverrides | undefined {
+  if (inherited === undefined && profile === undefined) return undefined;
+  const mcpServers = mergeToolOverrideRecord(inherited?.mcpServers, profile?.mcpServers);
+  const skills = mergeToolOverrideRecord(inherited?.skills, profile?.skills);
+  if (mcpServers === undefined && skills === undefined) return undefined;
+  return {
+    ...(mcpServers === undefined ? {} : { mcpServers }),
+    ...(skills === undefined ? {} : { skills }),
+  };
+}
+
 /** An MCP server as a provider session receives it: secrets materialized, enabled only. */
 export interface ResolvedMcpServer {
   readonly name: McpServerName;

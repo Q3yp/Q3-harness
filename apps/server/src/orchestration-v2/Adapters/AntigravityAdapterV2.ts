@@ -23,6 +23,7 @@ import {
   buildAgentWorkspaceInstructions,
   buildMasterAgentsInstructions,
   buildMasterAssistantInstructions,
+  buildMasterAttachmentsInstructions,
   PULL_REQUEST_LINKING_INSTRUCTIONS,
 } from "@t3tools/provider-core/server/runtimeInstructions";
 import type { AntigravityAuth } from "../../provider/AntigravityAuth.ts";
@@ -185,7 +186,7 @@ function buildAntigravitySessionSystemPromptAppend(
   effectiveCwd: string | null,
   runtimePolicy: Pick<
     ProviderAdapter.ProviderAdapterV2RuntimePolicy,
-    "masterAssistant" | "agentWorkspaces"
+    "masterAssistant" | "masterAttachments" | "agentWorkspaces"
   >,
 ): string {
   const masterAssistant = buildMasterAssistantInstructions(runtimePolicy);
@@ -193,6 +194,7 @@ function buildAntigravitySessionSystemPromptAppend(
     effectiveCwd,
     runtimePolicy,
   );
+  const masterAttachments = buildMasterAttachmentsInstructions(runtimePolicy);
   const agentWorkspaceInstructions = buildAntigravityAgentWorkspaceInstructions(
     effectiveCwd,
     runtimePolicy,
@@ -201,6 +203,7 @@ function buildAntigravitySessionSystemPromptAppend(
     PULL_REQUEST_LINKING_INSTRUCTIONS,
     ...(masterAssistant === "" ? [] : [masterAssistant]),
     ...(masterAgentsInstructions === "" ? [] : [masterAgentsInstructions]),
+    ...(masterAttachments === "" ? [] : [masterAttachments]),
     ...(agentWorkspaceInstructions === "" ? [] : [agentWorkspaceInstructions]),
   ].join("\n\n");
 }
@@ -374,6 +377,29 @@ export function makeAntigravityAcpAdapterFlavor(
       if (!antigravityAppendsSystemPrompt(initializeResult)) return false;
       return (
         needed === buildAntigravityAgentWorkspaceInstructions(sessionCwd, sessionRuntimePolicy)
+      );
+    },
+    sessionCarriesMasterAttachments: (
+      initializeResult,
+      sessionRuntimePolicy,
+      turnRuntimePolicy,
+    ) => {
+      const carried = buildMasterAttachmentsInstructions(sessionRuntimePolicy);
+      const needed = buildMasterAttachmentsInstructions(turnRuntimePolicy);
+      if (needed === "" && carried === "") return true;
+      if (!antigravityAppendsSystemPrompt(initializeResult)) return false;
+      return needed === carried;
+    },
+    requiresRuntimeRestartForPolicyChange: (
+      initializeResult,
+      sessionCwd,
+      sessionRuntimePolicy,
+      turnRuntimePolicy,
+    ) => {
+      if (!antigravityAppendsSystemPrompt(initializeResult)) return false;
+      return (
+        buildAntigravitySessionSystemPromptAppend(sessionCwd, sessionRuntimePolicy) !==
+        buildAntigravitySessionSystemPromptAppend(sessionCwd, turnRuntimePolicy)
       );
     },
     makeRuntime,

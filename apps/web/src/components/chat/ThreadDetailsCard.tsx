@@ -25,6 +25,7 @@ export function ThreadDetailsCard({
   anchor,
   handle,
   contentKey,
+  stacked = false,
   onContextMenu,
   children,
 }: {
@@ -33,6 +34,8 @@ export function ThreadDetailsCard({
   handle: ReturnType<typeof PopoverCreateHandle>;
   /** Changes when the set of rendered items changes, so cached heights are measured again. */
   contentKey: string;
+  /** Renders children as stacked floating glass cards instead of wrapping them in one card. */
+  stacked?: boolean;
   onContextMenu?: MouseEventHandler<HTMLDivElement>;
   children: (density: "full" | "compact" | "essential") => ReactNode;
 }) {
@@ -114,7 +117,24 @@ export function ThreadDetailsCard({
     environmentId,
     threadId,
   ]);
-  const card = (
+  const card = stacked ? (
+    <div
+      className={cn(
+        "grid max-h-full grid-rows-[minmax(0,1fr)]",
+        mode === "popover" &&
+          "max-h-[min(calc(100dvh-6.5rem),calc(var(--available-height,100dvh)-1rem))]",
+      )}
+      style={placement ? { maxHeight: height } : undefined}
+      onContextMenu={onContextMenu}
+      data-thread-details-card
+    >
+      <ScrollArea scrollFade className="min-h-0">
+        <div ref={setContentElement} className="flex flex-col gap-2">
+          {children(density)}
+        </div>
+      </ScrollArea>
+    </div>
+  ) : (
     <div
       className={cn(
         "dropdown-glass isolate contain-paint grid max-h-full grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl",

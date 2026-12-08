@@ -1798,10 +1798,13 @@ export function useComposerSend(input: ComposerSendInput) {
     let backgroundDraftOpened = false;
     let turnStartSucceeded = false;
     if (failure === null && turnAttachmentsResult._tag === "Success") {
-      const draftActiveWorkspace =
+      const draftSession =
         isLocalDraftThread && draftId !== null
-          ? (useComposerDraftStore.getState().getDraftSession(draftId)?.activeWorkspace ?? null)
+          ? useComposerDraftStore.getState().getDraftSession(draftId)
           : null;
+      const draftActiveWorkspace = draftSession?.activeWorkspace ?? null;
+      const draftAttachedWorkflows = draftSession?.attachedWorkflows;
+      const draftAttachedSubagents = draftSession?.attachedSubagents;
       const bootstrap =
         isLocalDraftThread || baseBranchForWorktree
           ? {
@@ -1816,6 +1819,12 @@ export function useComposerSend(input: ComposerSendInput) {
                       branch: activeThreadBranch,
                       worktreePath: activeThread.worktreePath,
                       ...(draftActiveWorkspace ? { activeWorkspace: draftActiveWorkspace } : {}),
+                      ...(draftAttachedWorkflows && draftAttachedWorkflows.length > 0
+                        ? { attachedWorkflows: draftAttachedWorkflows }
+                        : {}),
+                      ...(draftAttachedSubagents && draftAttachedSubagents.length > 0
+                        ? { attachedSubagents: draftAttachedSubagents }
+                        : {}),
                       createdAt: activeThread.createdAt,
                     },
                   }

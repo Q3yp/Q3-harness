@@ -1,6 +1,7 @@
 import type {
   EditorId,
   EnvironmentId,
+  MasterCatalogSlug,
   ProjectId,
   ProjectScript,
   ResolvedKeybindingsConfig,
@@ -20,7 +21,10 @@ import ProjectScriptsControl, { type ProjectScriptActionResult } from "../Projec
 import { T } from "gt-react";
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
+import { ThreadMasterAttachmentsSwitcher } from "./ThreadMasterAttachmentsSwitcher";
 import { ThreadWorkspaceSwitcher } from "./ThreadWorkspaceSwitcher";
+import { MasterDetailsCards } from "../master/MasterDetailsCards";
+import type { MasterBrainTarget } from "../../rightPanelStore";
 import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
@@ -60,12 +64,19 @@ interface ThreadDetailsPanelProps extends Pick<
   ComponentProps<typeof ThreadDetailsCard>,
   "anchor" | "handle"
 > {
+  isMasterThread?: boolean;
+  masterRoot?: string | undefined;
+  onOpenMasterInspector?: ((target?: MasterBrainTarget) => void) | undefined;
+  onTriggerMasterDream?: (() => void) | undefined;
   forceNewWorktree?: boolean;
   environmentId: EnvironmentId;
   threadId: ThreadId;
   projectId: ProjectId;
   worktreePath: string | null;
   activeWorkspace?: ThreadActiveWorkspace | null | undefined;
+  attachedWorkflows?: ReadonlyArray<MasterCatalogSlug>;
+  attachedSubagents?: ReadonlyArray<MasterCatalogSlug>;
+  subagentProfile?: MasterCatalogSlug | null | undefined;
   isServerThread: boolean;
   draftId?: DraftId;
   composerDraftTarget: ComposerThreadTarget;
@@ -161,6 +172,27 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       : {}),
   };
 
+  if (props.isMasterThread) {
+    return (
+      <ThreadDetailsCard
+        threadRef={{ environmentId: props.environmentId, threadId: props.threadId }}
+        anchor={props.anchor}
+        handle={props.handle}
+        contentKey="master-details-cards"
+        stacked
+      >
+        {() => (
+          <MasterDetailsCards
+            environmentId={props.environmentId}
+            threadId={props.threadId}
+            onOpenMasterInspector={props.onOpenMasterInspector ?? (() => {})}
+            onTriggerMasterDream={props.onTriggerMasterDream ?? (() => {})}
+          />
+        )}
+      </ThreadDetailsCard>
+    );
+  }
+
   return (
     <ThreadDetailsCard
       threadRef={{ environmentId: props.environmentId, threadId: props.threadId }}
@@ -230,6 +262,15 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 isServerThread={props.isServerThread}
                 draftId={props.draftId}
                 activeWorkspace={props.activeWorkspace ?? null}
+              />
+              <ThreadMasterAttachmentsSwitcher
+                environmentId={props.environmentId}
+                threadId={props.threadId}
+                isServerThread={props.isServerThread}
+                draftId={props.draftId}
+                attachedWorkflows={props.attachedWorkflows ?? []}
+                attachedSubagents={props.attachedSubagents ?? []}
+                subagentProfile={props.subagentProfile}
               />
             </>
           ),

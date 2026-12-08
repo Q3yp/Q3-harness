@@ -594,13 +594,13 @@ const layerWorkspaceFileSystem = WorkspaceFileSystem.layer.pipe(
   Layer.provide(WorkspacePaths.layer),
   Layer.provide(layerWorkspaceEntries),
   Layer.provide(layerKnownWorkspaces),
+  Layer.provide(MasterAssistantService.layerReadOnly.pipe(Layer.provide(layerServerSettings))),
 );
 
 const layerWorkspace = Layer.mergeAll(
   AgentWorkspaceService.layer,
   WorkspacePaths.layer,
   layerWorkspaceEntries,
-  layerWorkspaceFileSystem,
   WorkspaceFolders.layer.pipe(
     Layer.provide(Layer.mergeAll(ProjectStore.layer, TaskFolderStore.layer, GitVcsDriver.layer)),
   ),
@@ -766,6 +766,8 @@ const layerServerRestart = Layer.effect(
 );
 
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
+  // Built above layerOrchestrationApplication so it shares the single TextGeneration-backed MasterMemoryService instance.
+  layerWorkspaceFileSystem,
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
   HeldHooksWaker.layer,

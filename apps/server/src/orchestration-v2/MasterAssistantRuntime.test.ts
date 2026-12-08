@@ -605,6 +605,7 @@ it.effect(
             Effect.sync(() => {
               completedPasses += 1;
             }),
+          completeTurnSnapshot: () => Effect.succeed({ hadSnapshot: false, recorded: false }),
           releaseDreamLock: () => Effect.void,
         }),
       );
@@ -1003,6 +1004,7 @@ it.effect(
             }),
           tryAcquireDreamLock: () => Effect.succeed(false),
           completeDreamPass: () => Effect.void,
+          completeTurnSnapshot: () => Effect.succeed({ hadSnapshot: false, recorded: false }),
           releaseDreamLock: () => Effect.void,
         }),
       );

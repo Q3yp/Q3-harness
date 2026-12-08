@@ -101,6 +101,61 @@ export const ProviderAdapterV2MasterAssistant = Schema.Struct({
 });
 export type ProviderAdapterV2MasterAssistant = typeof ProviderAdapterV2MasterAssistant.Type;
 
+export const ProviderAdapterV2MasterAttachments = Schema.Struct({
+  workflows: Schema.Array(
+    Schema.Struct({
+      slug: Schema.String,
+      name: Schema.String,
+      description: Schema.String,
+      relativePath: Schema.String,
+      body: Schema.String,
+      subagents: Schema.optional(Schema.Array(Schema.String)),
+    }),
+  ),
+  subagents: Schema.Array(
+    Schema.Struct({
+      slug: Schema.String,
+      name: Schema.String,
+      description: Schema.String,
+      relativePath: Schema.String,
+      model: Schema.optional(Schema.String),
+      runtimeMode: Schema.optional(Schema.String),
+      interactionMode: Schema.optional(Schema.String),
+      isolation: Schema.optional(Schema.String),
+      readOnly: Schema.optional(Schema.Boolean),
+    }),
+  ),
+  subagentProfile: Schema.NullOr(
+    Schema.Struct({
+      slug: Schema.String,
+      name: Schema.String,
+      description: Schema.String,
+      relativePath: Schema.String,
+      body: Schema.String,
+      readOnly: Schema.optional(Schema.Boolean),
+    }),
+  ),
+  catalogIndex: Schema.optional(
+    Schema.Struct({
+      workflows: Schema.Array(
+        Schema.Struct({
+          slug: Schema.String,
+          name: Schema.String,
+          description: Schema.String,
+        }),
+      ),
+      subagents: Schema.Array(
+        Schema.Struct({
+          slug: Schema.String,
+          name: Schema.String,
+          description: Schema.String,
+        }),
+      ),
+    }),
+  ),
+});
+export type ProviderAdapterV2MasterAttachments = typeof ProviderAdapterV2MasterAttachments.Type;
+
 export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
@@ -115,6 +170,7 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   workspace: Schema.optional(ProviderAdapterV2RuntimeWorkspace),
   agentWorkspaces: Schema.optional(ProviderAdapterV2AgentWorkspaces),
   masterAssistant: Schema.optional(ProviderAdapterV2MasterAssistant),
+  masterAttachments: Schema.optional(ProviderAdapterV2MasterAttachments),
 });
 export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;
 

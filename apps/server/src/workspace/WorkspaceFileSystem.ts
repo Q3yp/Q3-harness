@@ -6,6 +6,8 @@ import type {
   FilesystemEntryMetadata,
   FilesystemGetMetadataInput,
   FilesystemGetMetadataResult,
+  ProjectDeleteFileInput,
+  ProjectDeleteFileResult,
   ProjectReadFileInput,
   ProjectReadFileResult,
   ProjectWriteFileInput,
@@ -18,11 +20,14 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
+import * as MasterAssistantService from "./MasterAssistantService.ts";
+import * as MasterMemoryService from "./MasterMemoryService.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
@@ -63,6 +68,7 @@ export class WorkspaceFileSystemOperationError extends Schema.TaggedError<Worksp
       "close",
       "make-directory",
       "write-file",
+      "unlink",
     ]),
     cause: Schema.Defect(),
   },
@@ -142,6 +148,15 @@ export class WorkspaceFileSystem extends Context.Service<
       | WorkspacePaths.WorkspacePathOutsideRootError
       | KnownWorkspaces.UnknownWorkspaceError
     >;
+    /** Deletes a regular file inside a known workspace only. */
+    readonly deleteFile: (
+      input: ProjectDeleteFileInput,
+    ) => Effect.Effect<
+      ProjectDeleteFileResult,
+      | WorkspaceFileSystemError
+      | WorkspacePaths.WorkspacePathOutsideRootError
+      | KnownWorkspaces.UnknownWorkspaceError
+    >;
   }
 >()("t3/workspace/WorkspaceFileSystem") {}
 
@@ -175,6 +190,18 @@ export const make = Effect.gen(function* () {
   const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
   const isServerInternalPath = yield* makeIsServerInternalPath;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const masterAssistant = Option.getOrUndefined(
+    yield* Effect.serviceOption(MasterAssistantService.MasterAssistantService),
+  );
+  const masterMemory = Option.getOrUndefined(
+    yield* Effect.serviceOption(MasterMemoryService.MasterMemoryService),
+  );
+
+  const isMasterManagedWrite = Effect.fnUntraced(function* (cwd: string, relativePath: string) {
+    if (masterAssistant === undefined || masterMemory === undefined) return false;
+    if (!MasterMemoryService.isMasterManagedRelativePath(relativePath)) return false;
+    return yield* masterAssistant.isMasterPath(cwd).pipe(Effect.orElseSucceed(() => false));
+  });
 
   const toHostPath = (requestedPath: string) =>
     toHostDrivePath(requestedPath).pipe(
@@ -522,9 +549,10 @@ export const make = Effect.gen(function* () {
   });
 
   // Resolve existing ancestors and reject dangling links so creation cannot follow symlinks outside root.
-  const resolveWriteTarget = Effect.fn("WorkspaceFileSystem.resolveWriteTarget")(function* (
-    input: ProjectWriteFileInput,
-  ) {
+  const resolveWriteTarget = Effect.fn("WorkspaceFileSystem.resolveWriteTarget")(function* (input: {
+    readonly cwd: string;
+    readonly relativePath: string;
+  }) {
     const target = yield* workspacePaths.resolveRelativePathWithinRoot({
       workspaceRoot: input.cwd,
       relativePath: input.relativePath,
@@ -612,6 +640,13 @@ export const make = Effect.gen(function* () {
     const replacesFile = yield* fileSystem
       .exists(realTargetPath)
       .pipe(Effect.orElseSucceed(() => false));
+    const trackMasterChange = yield* isMasterManagedWrite(input.cwd, target.relativePath);
+    const previousMasterContents =
+      trackMasterChange && replacesFile
+        ? yield* fileSystem
+            .readFileString(realTargetPath)
+            .pipe(Effect.orElseSucceed(() => null as string | null))
+        : null;
     // readFile decodes the BOM away, so an editor save would otherwise drop it from the file.
     const keepsBom =
       replacesFile &&
@@ -658,10 +693,176 @@ export const make = Effect.gen(function* () {
     if (!replacesFile) {
       yield* workspaceEntries.refresh(input.cwd);
     }
+    if (trackMasterChange && masterMemory !== undefined) {
+      yield* masterMemory
+        .recordManagedFileChange({
+          masterRoot: input.cwd,
+          kind: "edit",
+          relativePath: target.relativePath,
+          before: previousMasterContents,
+          after: input.contents,
+        })
+        .pipe(Effect.ignore);
+    }
     return { relativePath: target.relativePath };
   });
 
-  return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile });
+  // Resolve only parent directories so deleting a symlink inspects the link itself via lstat
+  // instead of dereferencing and unlinking its target file.
+  const resolveDeleteTarget = Effect.fn("WorkspaceFileSystem.resolveDeleteTarget")(
+    function* (input: { readonly cwd: string; readonly relativePath: string }) {
+      const target = yield* workspacePaths.resolveRelativePathWithinRoot({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+      });
+      const realWorkspaceRoot = yield* Effect.tryPromise({
+        try: () => NodeFSP.realpath(path.resolve(input.cwd)),
+        catch: (cause) =>
+          new WorkspaceFileSystemOperationError({
+            workspaceRoot: input.cwd,
+            relativePath: input.relativePath,
+            resolvedPath: target.absolutePath,
+            operationPath: input.cwd,
+            operation: "realpath-workspace-root",
+            cause,
+          }),
+      });
+      const segments = path.relative(input.cwd, target.absolutePath).split(path.sep);
+      if (segments.length === 0 || segments[0] === "") {
+        return yield* new WorkspacePathNotFileError({
+          workspaceRoot: input.cwd,
+          relativePath: input.relativePath,
+          resolvedPath: realWorkspaceRoot,
+        });
+      }
+      const parentSegments = segments.slice(0, -1);
+      const leafName = segments[segments.length - 1]!;
+      const realParentPath = yield* Effect.tryPromise({
+        try: async () => {
+          for (let depth = parentSegments.length; depth > 0; depth--) {
+            const candidate = path.join(realWorkspaceRoot, ...parentSegments.slice(0, depth));
+            try {
+              return path.join(await NodeFSP.realpath(candidate), ...parentSegments.slice(depth));
+            } catch (error) {
+              const exists = await NodeFSP.lstat(candidate).then(
+                () => true,
+                () => false,
+              );
+              if ((error as NodeJS.ErrnoException).code !== "ENOENT" || exists) throw error;
+            }
+          }
+          return path.join(realWorkspaceRoot, ...parentSegments);
+        },
+        catch: (cause) =>
+          new WorkspaceFileSystemOperationError({
+            workspaceRoot: input.cwd,
+            relativePath: input.relativePath,
+            resolvedPath: target.absolutePath,
+            operationPath: target.absolutePath,
+            operation: "realpath-target",
+            cause,
+          }),
+      });
+      const directTargetPath = path.join(realParentPath, leafName);
+      const namedTargetPath = path.join(realWorkspaceRoot, ...segments);
+      const inGitFolder = Effect.fn("WorkspaceFileSystem.inGitFolderForDelete")(
+        (checkedPath: string) =>
+          Effect.tryPromise({
+            try: () => isInGitFolder(checkedPath),
+            catch: (cause) =>
+              new WorkspaceFileSystemOperationError({
+                workspaceRoot: input.cwd,
+                relativePath: input.relativePath,
+                resolvedPath: directTargetPath,
+                operationPath: checkedPath,
+                operation: "stat",
+                cause,
+              }),
+          }),
+      );
+      if (
+        !isInsideRealRoot(realWorkspaceRoot, realParentPath) ||
+        !isInsideRealRoot(realWorkspaceRoot, directTargetPath) ||
+        (yield* inGitFolder(directTargetPath)) ||
+        (yield* inGitFolder(namedTargetPath))
+      ) {
+        return yield* new WorkspaceFilePathEscapeError({
+          workspaceRoot: input.cwd,
+          relativePath: input.relativePath,
+          resolvedWorkspaceRoot: realWorkspaceRoot,
+          resolvedPath: directTargetPath,
+        });
+      }
+      return { relativePath: target.relativePath, directTargetPath };
+    },
+  );
+
+  const deleteFile: WorkspaceFileSystem["Service"]["deleteFile"] = Effect.fn(
+    "WorkspaceFileSystem.deleteFile",
+  )(function* (input) {
+    yield* knownWorkspaces.assertContains(input.cwd);
+    const target = yield* resolveDeleteTarget(input);
+    const directTargetPath = target.directTargetPath;
+    const stat = yield* Effect.tryPromise({
+      try: () =>
+        NodeFSP.lstat(directTargetPath).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return null;
+          throw error;
+        }),
+      catch: (cause) =>
+        new WorkspaceFileSystemOperationError({
+          workspaceRoot: input.cwd,
+          relativePath: input.relativePath,
+          resolvedPath: directTargetPath,
+          operationPath: directTargetPath,
+          operation: "stat",
+          cause,
+        }),
+    });
+    if (stat === null) {
+      return { relativePath: target.relativePath, deleted: false };
+    }
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      return yield* new WorkspacePathNotFileError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+        resolvedPath: directTargetPath,
+      });
+    }
+    const trackMasterChange = yield* isMasterManagedWrite(input.cwd, target.relativePath);
+    const previousMasterContents = trackMasterChange
+      ? yield* fileSystem
+          .readFileString(directTargetPath)
+          .pipe(Effect.orElseSucceed(() => null as string | null))
+      : null;
+    yield* Effect.tryPromise({
+      try: () => NodeFSP.unlink(directTargetPath),
+      catch: (cause) =>
+        new WorkspaceFileSystemOperationError({
+          workspaceRoot: input.cwd,
+          relativePath: input.relativePath,
+          resolvedPath: directTargetPath,
+          operationPath: directTargetPath,
+          operation: "unlink",
+          cause,
+        }),
+    });
+    yield* workspaceEntries.refresh(input.cwd);
+    if (trackMasterChange && masterMemory !== undefined) {
+      yield* masterMemory
+        .recordManagedFileChange({
+          masterRoot: input.cwd,
+          kind: "edit",
+          relativePath: target.relativePath,
+          before: previousMasterContents,
+          after: null,
+        })
+        .pipe(Effect.ignore);
+    }
+    return { relativePath: target.relativePath, deleted: true };
+  });
+
+  return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile, deleteFile });
 });
 
 export const layer = Layer.effect(WorkspaceFileSystem, make);

@@ -2142,6 +2142,15 @@ export function threadShellFromProjection(
     ...(projection.thread.activeWorkspace === undefined
       ? {}
       : { activeWorkspace: projection.thread.activeWorkspace }),
+    ...(projection.thread.attachedWorkflows === undefined
+      ? {}
+      : { attachedWorkflows: projection.thread.attachedWorkflows }),
+    ...(projection.thread.attachedSubagents === undefined
+      ? {}
+      : { attachedSubagents: projection.thread.attachedSubagents }),
+    ...(projection.thread.subagentProfile === undefined
+      ? {}
+      : { subagentProfile: projection.thread.subagentProfile }),
     ...(projection.thread.launchedByMaster === true ? { launchedByMaster: true } : {}),
     pullRequests: threadPullRequestsOf(projection.thread),
     ...(projection.thread.linkedPullRequest === undefined
@@ -2481,6 +2490,15 @@ function shellFromState(input: {
     ...(input.state.thread.activeWorkspace === undefined
       ? {}
       : { activeWorkspace: input.state.thread.activeWorkspace }),
+    ...(input.state.thread.attachedWorkflows === undefined
+      ? {}
+      : { attachedWorkflows: input.state.thread.attachedWorkflows }),
+    ...(input.state.thread.attachedSubagents === undefined
+      ? {}
+      : { attachedSubagents: input.state.thread.attachedSubagents }),
+    ...(input.state.thread.subagentProfile === undefined
+      ? {}
+      : { subagentProfile: input.state.thread.subagentProfile }),
     ...(input.state.thread.launchedByMaster === true ? { launchedByMaster: true } : {}),
     pullRequests: threadPullRequestsOf(input.state.thread),
     ...(input.state.thread.linkedPullRequest === undefined

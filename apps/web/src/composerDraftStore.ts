@@ -22,6 +22,7 @@ import {
   PreviewAnnotationPayloadSchema,
   PastedTextAttachmentSource,
   type PreviewAnnotationPayload,
+  MasterCatalogSlug,
   RuntimeMode,
   ThreadActiveWorkspace,
   ThreadContextRecord,
@@ -417,6 +418,8 @@ const PersistedDraftThreadState = Schema.Struct({
   branch: Schema.NullOr(Schema.String),
   worktreePath: Schema.NullOr(Schema.String),
   activeWorkspace: Schema.optionalKey(Schema.NullOr(ThreadActiveWorkspace)),
+  attachedWorkflows: Schema.optionalKey(Schema.Array(MasterCatalogSlug)),
+  attachedSubagents: Schema.optionalKey(Schema.Array(MasterCatalogSlug)),
   envMode: DraftThreadEnvModeSchema,
   startFromOrigin: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   workspaceExplicit: Schema.optionalKey(Schema.Boolean),
@@ -519,6 +522,8 @@ export interface DraftSessionState {
   branch: string | null;
   worktreePath: string | null;
   activeWorkspace?: ThreadActiveWorkspace | null;
+  attachedWorkflows?: ReadonlyArray<MasterCatalogSlug>;
+  attachedSubagents?: ReadonlyArray<MasterCatalogSlug>;
   envMode: DraftThreadEnvMode;
   startFromOrigin: boolean;
   /** The user chose the workspace; without it a draft moving machine takes the new project's default. */
@@ -595,6 +600,8 @@ interface ComposerDraftStoreState {
       branch?: string | null;
       worktreePath?: string | null;
       activeWorkspace?: ThreadActiveWorkspace | null;
+      attachedWorkflows?: ReadonlyArray<MasterCatalogSlug>;
+      attachedSubagents?: ReadonlyArray<MasterCatalogSlug>;
       createdAt?: string;
       envMode?: DraftThreadEnvMode;
       startFromOrigin?: boolean;
@@ -614,6 +621,8 @@ interface ComposerDraftStoreState {
       branch?: string | null;
       worktreePath?: string | null;
       activeWorkspace?: ThreadActiveWorkspace | null;
+      attachedWorkflows?: ReadonlyArray<MasterCatalogSlug>;
+      attachedSubagents?: ReadonlyArray<MasterCatalogSlug>;
       createdAt?: string;
       envMode?: DraftThreadEnvMode;
       startFromOrigin?: boolean;
@@ -631,6 +640,8 @@ interface ComposerDraftStoreState {
       branch?: string | null;
       worktreePath?: string | null;
       activeWorkspace?: ThreadActiveWorkspace | null;
+      attachedWorkflows?: ReadonlyArray<MasterCatalogSlug>;
+      attachedSubagents?: ReadonlyArray<MasterCatalogSlug>;
       projectRef?: ScopedProjectRef;
       createdAt?: string;
       envMode?: DraftThreadEnvMode;
@@ -1743,6 +1754,8 @@ function createDraftThreadState(
     branch?: string | null;
     worktreePath?: string | null;
     activeWorkspace?: ThreadActiveWorkspace | null;
+    attachedWorkflows?: ReadonlyArray<MasterCatalogSlug>;
+    attachedSubagents?: ReadonlyArray<MasterCatalogSlug>;
     createdAt?: string;
     envMode?: DraftThreadEnvMode;
     startFromOrigin?: boolean;
@@ -1770,6 +1783,14 @@ function createDraftThreadState(
         ? null
         : (existingThread?.activeWorkspace ?? null)
       : (options.activeWorkspace ?? null);
+  const nextAttachedWorkflows =
+    options?.attachedWorkflows === undefined
+      ? existingThread?.attachedWorkflows
+      : options.attachedWorkflows;
+  const nextAttachedSubagents =
+    options?.attachedSubagents === undefined
+      ? existingThread?.attachedSubagents
+      : options.attachedSubagents;
   const nextBranch =
     options?.branch === undefined
       ? projectChanged
@@ -1809,6 +1830,12 @@ function createDraftThreadState(
     branch: nextBranch,
     worktreePath: nextWorktreePath,
     ...(nextActiveWorkspace ? { activeWorkspace: nextActiveWorkspace } : {}),
+    ...(nextAttachedWorkflows && nextAttachedWorkflows.length > 0
+      ? { attachedWorkflows: nextAttachedWorkflows }
+      : {}),
+    ...(nextAttachedSubagents && nextAttachedSubagents.length > 0
+      ? { attachedSubagents: nextAttachedSubagents }
+      : {}),
     envMode:
       options?.envMode ?? (nextWorktreePath ? "worktree" : (existingThread?.envMode ?? "local")),
     startFromOrigin: nextStartFromOrigin,
@@ -1871,6 +1898,15 @@ function activeWorkspacesEqual(
   return left.name === right.name && left.path === right.path;
 }
 
+function slugArraysEqual(
+  left: ReadonlyArray<string> | undefined,
+  right: ReadonlyArray<string> | undefined,
+): boolean {
+  const l = left ?? [];
+  const r = right ?? [];
+  return l.length === r.length && l.every((value, index) => value === r[index]);
+}
+
 function draftThreadsEqual(left: DraftThreadState | undefined, right: DraftThreadState): boolean {
   return (
     !!left &&
@@ -1886,6 +1922,8 @@ function draftThreadsEqual(left: DraftThreadState | undefined, right: DraftThrea
     left.branch === right.branch &&
     left.worktreePath === right.worktreePath &&
     activeWorkspacesEqual(left.activeWorkspace, right.activeWorkspace) &&
+    slugArraysEqual(left.attachedWorkflows, right.attachedWorkflows) &&
+    slugArraysEqual(left.attachedSubagents, right.attachedSubagents) &&
     left.envMode === right.envMode &&
     left.startFromOrigin === right.startFromOrigin &&
     left.workspaceExplicit === right.workspaceExplicit &&
@@ -2018,6 +2056,15 @@ function normalizePersistedDraftThreads(
           : rawActiveWorkspace === null
             ? null
             : undefined;
+      const normalizeSlugList = (raw: unknown): ReadonlyArray<MasterCatalogSlug> | undefined => {
+        if (!Array.isArray(raw)) return undefined;
+        const slugs = raw
+          .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+          .map((item) => MasterCatalogSlug.make(item.trim()));
+        return slugs.length > 0 ? slugs : undefined;
+      };
+      const normalizedAttachedWorkflows = normalizeSlugList(candidateDraftThread.attachedWorkflows);
+      const normalizedAttachedSubagents = normalizeSlugList(candidateDraftThread.attachedSubagents);
       const checkoutPullRequest = normalizePersistedCheckoutPullRequest(
         candidateDraftThread.checkoutPullRequest,
       );
@@ -2068,6 +2115,12 @@ function normalizePersistedDraftThreads(
         worktreePath: normalizedWorktreePath,
         ...(normalizedActiveWorkspace !== undefined
           ? { activeWorkspace: normalizedActiveWorkspace }
+          : {}),
+        ...(normalizedAttachedWorkflows !== undefined
+          ? { attachedWorkflows: normalizedAttachedWorkflows }
+          : {}),
+        ...(normalizedAttachedSubagents !== undefined
+          ? { attachedSubagents: normalizedAttachedSubagents }
           : {}),
         envMode: normalizeDraftThreadEnvMode(candidateDraftThread.envMode, normalizedWorktreePath),
         startFromOrigin,
@@ -2568,10 +2621,17 @@ export function partializeComposerDraftStoreState(
     if (!keptSessionKeys.has(threadKey)) {
       continue;
     }
-    const { worktreeRepositories, ...persistedDraftThread } = draftThread;
+    const { worktreeRepositories, attachedWorkflows, attachedSubagents, ...persistedDraftThread } =
+      draftThread;
     persistedDraftThreadsByThreadKey[threadKey] = {
       ...persistedDraftThread,
       ...(worktreeRepositories ? { worktreeRepositories: [...worktreeRepositories] } : {}),
+      ...(attachedWorkflows && attachedWorkflows.length > 0
+        ? { attachedWorkflows: [...attachedWorkflows] }
+        : {}),
+      ...(attachedSubagents && attachedSubagents.length > 0
+        ? { attachedSubagents: [...attachedSubagents] }
+        : {}),
     };
   }
   return {
@@ -2862,6 +2922,12 @@ function toHydratedDraftThreadState(
     ...(persistedDraftThread.activeWorkspace !== undefined
       ? { activeWorkspace: persistedDraftThread.activeWorkspace }
       : {}),
+    ...(persistedDraftThread.attachedWorkflows !== undefined
+      ? { attachedWorkflows: persistedDraftThread.attachedWorkflows }
+      : {}),
+    ...(persistedDraftThread.attachedSubagents !== undefined
+      ? { attachedSubagents: persistedDraftThread.attachedSubagents }
+      : {}),
     envMode: persistedDraftThread.envMode,
     startFromOrigin: persistedDraftThread.startFromOrigin,
     ...(persistedDraftThread.workspaceExplicit ? { workspaceExplicit: true } : {}),
@@ -3126,6 +3192,14 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                   ? null
                   : (existing.activeWorkspace ?? null)
                 : (options.activeWorkspace ?? null);
+            const nextAttachedWorkflows =
+              options.attachedWorkflows === undefined
+                ? existing.attachedWorkflows
+                : options.attachedWorkflows;
+            const nextAttachedSubagents =
+              options.attachedSubagents === undefined
+                ? existing.attachedSubagents
+                : options.attachedSubagents;
             const nextBranch =
               options.branch === undefined
                 ? projectChanged
@@ -3173,6 +3247,12 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               branch: nextBranch,
               worktreePath: nextWorktreePath,
               ...(nextActiveWorkspace ? { activeWorkspace: nextActiveWorkspace } : {}),
+              ...(nextAttachedWorkflows && nextAttachedWorkflows.length > 0
+                ? { attachedWorkflows: nextAttachedWorkflows }
+                : {}),
+              ...(nextAttachedSubagents && nextAttachedSubagents.length > 0
+                ? { attachedSubagents: nextAttachedSubagents }
+                : {}),
               envMode:
                 options.envMode ?? (nextWorktreePath ? "worktree" : (existing.envMode ?? "local")),
               startFromOrigin: nextStartFromOrigin,

@@ -87,6 +87,13 @@ describe("RPC authorization scopes", () => {
   it("still lets readers load settings the way installed Swift clients ask", () => {
     expect(requiredScopeForRpcMethod("server.getSettings")).toBe(AuthOrchestrationReadScope);
   });
+
+  it("guards master catalog and change history reads behind filesystem:read scope", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.masterListCatalog)).toBe(AuthFilesystemReadScope);
+    expect(requiredScopeForRpcMethod(WS_METHODS.masterListChangeHistory)).toBe(
+      AuthFilesystemReadScope,
+    );
+  });
 });
 
 it("requires operate permission for host retry while preserving read-only listing", () => {

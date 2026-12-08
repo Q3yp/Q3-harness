@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { maskMarkdownFrontmatter } from "./markdownFrontmatter.ts";
+import {
+  extractMarkdownHeadingAndSummary,
+  humanizeMarkdownSlug,
+  maskMarkdownFrontmatter,
+  normalizeFrontmatterScalar,
+  parseMarkdownFrontmatter,
+} from "./markdownFrontmatter.ts";
+import {
+  classifyMasterManagedPath,
+  isMasterManagedRelativePath,
+  resolveMasterRelativePath,
+} from "./masterPaths.ts";
 
 describe("maskMarkdownFrontmatter", () => {
   it("blanks leading frontmatter without moving later offsets", () => {
@@ -15,5 +26,40 @@ describe("maskMarkdownFrontmatter", () => {
     expect(maskMarkdownFrontmatter("---\na: 1\n")).toBe("---\na: 1\n");
     expect(maskMarkdownFrontmatter("# A\n---\nb\n---\n")).toBe("# A\n---\nb\n---\n");
     expect(maskMarkdownFrontmatter("---\na: 1\n----\n")).toBe("---\na: 1\n----\n");
+  });
+});
+
+describe("parseMarkdownFrontmatter & masterPaths", () => {
+  it("parses YAML frontmatter with folded scalars and extracts heading and summary", () => {
+    const parsed = parseMarkdownFrontmatter(
+      "---\nname: UI Reviewer\ndescription: >\n  Audits hierarchy\n  and spacing\n---\n\n# Fallback Title\nBody summary line.\n",
+    );
+    expect(parsed.hasFrontmatter).toBe(true);
+    expect(normalizeFrontmatterScalar(parsed.frontmatter?.name)).toBe("UI Reviewer");
+    expect(normalizeFrontmatterScalar(parsed.frontmatter?.description)).toBe(
+      "Audits hierarchy and spacing",
+    );
+    expect(
+      extractMarkdownHeadingAndSummary(parsed.body, {
+        fallbackTitle: humanizeMarkdownSlug("memory/2026-12-01-ui-review.md"),
+      }),
+    ).toEqual({
+      title: "Fallback Title",
+      summary: "Body summary line.",
+    });
+  });
+
+  it("resolves Master managed paths case-insensitively and rejects nested .. traversals", () => {
+    expect(
+      resolveMasterRelativePath(
+        "C:\\Users\\me\\.t3\\master\\Memory\\note.md",
+        "c:/users/me/.t3/master",
+      ),
+    ).toBe("Memory/note.md");
+    expect(classifyMasterManagedPath("Memory/prefs.md")?.filePath).toBe("memory/prefs.md");
+    expect(classifyMasterManagedPath("agent.md")?.filePath).toBe("AGENT.md");
+    expect(isMasterManagedRelativePath("memory/sub/../outside.md")).toBe(false);
+    expect(isMasterManagedRelativePath("memory/.dream-state.json")).toBe(false);
+    expect(resolveMasterRelativePath("/master/memory/../outside.md", "/master")).toBeNull();
   });
 });

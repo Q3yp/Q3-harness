@@ -10,15 +10,40 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages, Var } from "gt-react";
+import { ChevronLeftIcon, ChevronRightIcon, PanelRightOpenIcon } from "lucide-react";
 import { useState } from "react";
+import { useRightPanelStore } from "../../rightPanelStore";
+import { useProjects } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
-import { childThreadApprovalsAtom, threadEnvironment } from "../../state/threads";
+import {
+  childThreadApprovalsAtom,
+  masterDerivedApprovalsAtom,
+  threadEnvironment,
+} from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { Button } from "../ui/button";
 import { ApprovalText } from "./ApprovalText";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
 
-function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
+function ChildApproval({
+  entry,
+  projectTitle,
+  onOpenSplit,
+  pagination,
+}: {
+  entry: ChildThreadApproval;
+  projectTitle?: string | undefined;
+  onOpenSplit?: (() => void) | undefined;
+  pagination?:
+    | {
+        readonly index: number;
+        readonly total: number;
+        readonly onPrev: () => void;
+        readonly onNext: () => void;
+      }
+    | undefined;
+}) {
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
   const gt = useGT();
@@ -26,16 +51,53 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   const [responding, setResponding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { approval } = entry;
+  const sourceLabel = projectTitle ? `[${projectTitle}] ${entry.title}` : entry.title;
+
   return (
     <section
-      aria-label={gt`Approval from ${{ title: entry.title }}`}
+      aria-label={gt`Approval from ${{ title: sourceLabel }}`}
       className="rounded-lg border border-border bg-background p-3 text-xs"
     >
-      <p className="mb-2 font-medium">
-        <T>
-          Approval needed from <Var>{entry.title}</Var>
-        </T>
-      </p>
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <p className="min-w-0 truncate font-medium">
+          <T>
+            Approval needed from <Var>{sourceLabel}</Var>
+          </T>
+        </p>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {pagination && pagination.total > 1 ? (
+            <span className="inline-flex items-center gap-0.5 text-2xs tabular-nums text-muted-foreground">
+              <Button
+                variant="ghost-muted"
+                size="icon-micro"
+                onClick={pagination.onPrev}
+                aria-label={gt`Previous approval`}
+              >
+                <ChevronLeftIcon aria-hidden />
+              </Button>
+              <span>
+                {pagination.index + 1}/{pagination.total}
+              </span>
+              <Button
+                variant="ghost-muted"
+                size="icon-micro"
+                onClick={pagination.onNext}
+                aria-label={gt`Next approval`}
+              >
+                <ChevronRightIcon aria-hidden />
+              </Button>
+            </span>
+          ) : null}
+          {onOpenSplit ? (
+            <Button variant="ghost-muted" size="xs" onClick={onOpenSplit}>
+              <PanelRightOpenIcon aria-hidden />
+              <span>
+                <T>Split view</T>
+              </span>
+            </Button>
+          ) : null}
+        </div>
+      </div>
       {approval.pushHooks ? (
         <>
           <p className="mb-1">{messages(PUSH_HOOKS_APPROVAL_QUESTION)}</p>
@@ -93,21 +155,68 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   );
 }
 
-export function ChildThreadApprovals({ threadRef }: { threadRef: ScopedThreadRef | null }) {
-  const approvals = useAtomValue(childThreadApprovalsAtom(threadRef));
+export function ChildThreadApprovals({
+  threadRef,
+  isMasterThread = false,
+}: {
+  threadRef: ScopedThreadRef | null;
+  isMasterThread?: boolean;
+}) {
+  const childApprovals = useAtomValue(childThreadApprovalsAtom(isMasterThread ? null : threadRef));
+  const masterApprovals = useAtomValue(
+    masterDerivedApprovalsAtom(isMasterThread ? threadRef : null),
+  );
+  const projects = useProjects();
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  const approvals = isMasterThread ? masterApprovals : childApprovals;
   if (approvals.length === 0) return null;
+
+  const projectTitleByKey = isMasterThread
+    ? new Map(projects.map((project) => [`${project.environmentId}:${project.id}`, project.title]))
+    : null;
+
+  const projectTitleFor = (entry: {
+    readonly thread: ScopedThreadRef;
+    readonly projectId?: string;
+  }) =>
+    projectTitleByKey && entry.projectId
+      ? projectTitleByKey.get(`${entry.thread.environmentId}:${entry.projectId}`)
+      : undefined;
+
+  const openInSplit = (target: ScopedThreadRef) => {
+    if (!threadRef) return;
+    useRightPanelStore.getState().openThread(threadRef, target.threadId);
+  };
+
+  const clampedIndex = Math.min(Math.max(activeIndex, 0), approvals.length - 1);
+  const activeEntry = approvals[clampedIndex];
+  if (!activeEntry) return null;
+
   return (
-    <div className="mb-2 flex max-h-80 flex-col gap-2 overflow-auto">
-      {approvals.map((entry) => (
-        <ChildApproval
-          key={JSON.stringify([
-            entry.thread.environmentId,
-            entry.thread.threadId,
-            entry.approval.requestId,
-          ])}
-          entry={entry}
-        />
-      ))}
+    <div className="rounded-t-xl bg-background pb-2">
+      <ChildApproval
+        key={JSON.stringify([
+          activeEntry.thread.environmentId,
+          activeEntry.thread.threadId,
+          activeEntry.approval.requestId,
+        ])}
+        entry={activeEntry}
+        projectTitle={projectTitleFor(activeEntry)}
+        onOpenSplit={isMasterThread ? () => openInSplit(activeEntry.thread) : undefined}
+        pagination={
+          approvals.length > 1
+            ? {
+                index: clampedIndex,
+                total: approvals.length,
+                onPrev: () =>
+                  setActiveIndex((current) => (current <= 0 ? approvals.length - 1 : current - 1)),
+                onNext: () =>
+                  setActiveIndex((current) => (current >= approvals.length - 1 ? 0 : current + 1)),
+              }
+            : undefined
+        }
+      />
     </div>
   );
 }

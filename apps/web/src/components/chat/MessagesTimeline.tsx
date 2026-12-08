@@ -161,6 +161,8 @@ import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
 import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from "./useTimelineRows";
 import { useClientSettings } from "../../hooks/useSettings";
+import { collectMasterMemoryUpdatesByRun } from "../master/masterMemoryFrontmatter";
+import type { MasterBrainTarget } from "../../rightPanelStore";
 
 function timelineListStateFor(identity: string): {
   readonly identity: string;
@@ -286,6 +288,8 @@ interface MessagesTimelineProps {
   listRef: React.RefObject<LegendListRef | null>;
   timelineEntries: ReadonlyArray<TimelineEntry>;
   isMasterThread?: boolean;
+  emptyState?: ReactNode;
+  onOpenMasterBrain?: ((target: MasterBrainTarget) => void) | undefined;
   latestRun: TimelineLatestRun | null;
   usageLimitRunId?: RunId | null;
   /** The run the screen reader announcer follows; see announcedRun. */
@@ -420,6 +424,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   listRef,
   timelineEntries,
   isMasterThread = false,
+  emptyState,
+  onOpenMasterBrain,
   findOpen = false,
   findExpanded = false,
   findQuery = "",
@@ -1322,6 +1328,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
       .filter(isVisiblePendingApproval)
       .map((approval) => [approval.requestId, approval]),
   );
+  const masterMemoryUpdatesByRun =
+    isMasterThread && onOpenMasterBrain !== undefined
+      ? collectMasterMemoryUpdatesByRun(timelineEntries, workspaceRoot)
+      : undefined;
   const sharedState: TimelineRowSharedState = {
     pendingApprovals: pendingApprovalsByRequestId,
     respondingRequestIds,
@@ -1366,6 +1376,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocally ?? null,
     onOpenWorktreeSetupTerminal: onOpenWorktreeSetupTerminal ?? null,
     workGroupViewState,
+    masterMemoryUpdatesByRun,
+    onOpenMasterBrain,
   };
   const compactionAwaitingRow =
     isCompacting &&
@@ -1691,7 +1703,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
               {footerStatus}
             </div>
           )}
-          {hideEmptyPlaceholder ? null : (
+          {hideEmptyPlaceholder ? null : emptyState !== undefined ? (
+            emptyState
+          ) : (
             <p className="text-sm text-muted-foreground">
               <T>Send a message to start the conversation.</T>
             </p>

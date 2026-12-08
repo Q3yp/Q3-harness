@@ -123,6 +123,9 @@ export const THREAD_SHELL_WIRE_POLICY = {
   titleRegeneration: "null",
   lastTitleRegeneration: "null",
   activeWorkspace: "keep",
+  attachedWorkflows: "keep",
+  attachedSubagents: "keep",
+  subagentProfile: "keep",
   launchedByMaster: "keep",
   deletedAt: "null",
 } as const satisfies ShellWirePolicy<ThreadShellEncoded, ThreadShellDerivedKey>;

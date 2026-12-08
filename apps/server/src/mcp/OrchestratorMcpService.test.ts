@@ -7,6 +7,7 @@ import {
   EnvironmentId,
   GitCommandError,
   isLiveSubagentShell,
+  MasterCatalogSlug,
   MessageId,
   NodeId,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
@@ -24,6 +25,7 @@ import {
   ProviderTurnId,
   RunId,
   ThreadId,
+  TrimmedNonEmptyString,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
@@ -70,6 +72,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { buildUnavailableProviderSnapshot } from "../provider/unavailableProviderSnapshot.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as MasterAssistantService from "../workspace/MasterAssistantService.ts";
+import * as MasterCatalogService from "../workspace/MasterCatalogService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -2425,6 +2428,144 @@ describe("OrchestratorMcpService provider resolution", () => {
       assert.equal(error.code, "invalid_request");
       assert.include(error.message, "t3_thread_launch");
     }),
+  );
+
+  it.effect("refuses remote delegate_task when a custom subagent is requested", () =>
+    Effect.gen(function* () {
+      let remoteDelegateCalls = 0;
+      const layerDependencies = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          hasReceipt: () => Effect.succeed(false),
+          getThreadRecords: () => Effect.succeed(parentProjection([])),
+        }),
+        ServerSettings.layerTest(),
+        providerRegistryLayer([]),
+        adapterRegistryLayer([]),
+        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({
+          delegate: () =>
+            Effect.sync(() => {
+              remoteDelegateCalls += 1;
+              return { taskId };
+            }),
+        }),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+      );
+      const error = yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        return yield* service
+          .delegateTask(scope, {
+            task: "Run visual review remotely.",
+            subagent: "ui-review",
+            target: { environmentId: EnvironmentId.make("environment:remote-box") },
+            mode: "async",
+            clientRequestId: "remote-subagent-refusal",
+          })
+          .pipe(Effect.flip);
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
+      assert.equal(error.code, "invalid_request");
+      assert.include(error.message, "local");
+      assert.equal(remoteDelegateCalls, 0);
+    }),
+  );
+
+  it.effect(
+    "local delegate_task merges parent and subagent toolOverrides without re-enabling parent disables",
+    () =>
+      Effect.gen(function* () {
+        const commands: Array<unknown> = [];
+        const task = {
+          id: taskId,
+          threadId: parentThreadId,
+          origin: "app_owned",
+          childThreadId,
+          providerInstanceId: codexInstanceId,
+          model: "gpt-5.4",
+          status: "running",
+          result: null,
+        };
+        const layerDependencies = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            hasReceipt: () => Effect.succeed(false),
+            getThreadRecords: (threadId) =>
+              Effect.succeed(
+                threadId === parentThreadId
+                  ? (() => {
+                      const parent = parentProjection(commands.length > 0 ? [task] : []);
+                      return {
+                        ...parent,
+                        thread: {
+                          ...parent.thread,
+                          toolOverrides: {
+                            mcpServers: { secret: false, docs: true },
+                            skills: { deploy: false },
+                          },
+                        },
+                      } as OrchestrationV2ThreadProjection;
+                    })()
+                  : childProjection,
+              ),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                commands.push(command);
+                return {
+                  sequence: 1,
+                  storedEvents: [{ event: { type: "subagent.updated", payload: task } }],
+                } as never;
+              }),
+          }),
+          ServerSettings.layerTest(),
+          providerRegistryLayer([
+            providerSnapshot({
+              instanceId: codexInstanceId,
+              driver: ProviderDriverKind.make("codex"),
+              model: "gpt-5.4",
+            }),
+          ]),
+          adapterRegistryLayer([codexInstanceId]),
+          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+          Layer.mock(MasterCatalogService.MasterCatalogService)({
+            getSubagent: (slug) =>
+              Effect.succeed(
+                slug === "reviewer"
+                  ? Option.some({
+                      slug: MasterCatalogSlug.make("reviewer"),
+                      relativePath: TrimmedNonEmptyString.make("subagents/reviewer.md"),
+                      name: TrimmedNonEmptyString.make("Reviewer"),
+                      description: "Reviews changes.",
+                      tools: {
+                        mcpServers: { secret: true, github: false },
+                        skills: { deploy: true, lint: false },
+                      },
+                      body: "Review carefully.",
+                    })
+                  : Option.none(),
+              ),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          yield* service.delegateTask(scope, {
+            task: "Review the diff.",
+            subagent: "reviewer",
+            mode: "async",
+            clientRequestId: "delegate-tool-overrides-merge",
+          });
+          assert.equal(commands.length, 1);
+          assert.deepStrictEqual((commands[0] as { toolOverrides?: unknown }).toolOverrides, {
+            mcpServers: { secret: false, docs: true, github: false },
+            skills: { deploy: false, lint: false },
+          });
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
+      }),
   );
 
   it.effect("an unadvertised model refusal names advertised slugs to retry with", () =>

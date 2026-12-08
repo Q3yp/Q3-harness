@@ -161,6 +161,103 @@ describe("AntigravityAdapterV2 flavor", () => {
       ),
     );
   });
+
+  it("requires runtime restart when attached Master workflows are replaced or detached to empty", () => {
+    const withSystemPromptAppend: EffectAcpSchema.InitializeResponse = {
+      protocolVersion: 1,
+      agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: true } } } },
+    };
+    const withoutSystemPromptAppend: EffectAcpSchema.InitializeResponse = {
+      protocolVersion: 1,
+      agentCapabilities: {},
+    };
+    const basePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      cwd: process.cwd(),
+    });
+    const policyWithWorkflow = (slug: string) =>
+      ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+        masterAttachments: {
+          workflows: [
+            {
+              slug,
+              name: slug,
+              description: "Workflow",
+              relativePath: `workflows/${slug}.md`,
+              body: `Follow ${slug}.`,
+            },
+          ],
+          subagents: [],
+          subagentProfile: null,
+        },
+      });
+
+    const workflowA = policyWithWorkflow("workflow-a");
+    const workflowB = policyWithWorkflow("workflow-b");
+
+    // Same attachments: no restart needed, session carries them.
+    assert.isFalse(
+      flavor.requiresRuntimeRestartForPolicyChange?.(
+        withSystemPromptAppend,
+        process.cwd(),
+        workflowA,
+        workflowA,
+      ),
+    );
+    assert.isTrue(
+      flavor.sessionCarriesMasterAttachments?.(withSystemPromptAppend, workflowA, workflowA),
+    );
+
+    // Replacing workflow requires restart so stale systemPromptAppend is dropped.
+    assert.isTrue(
+      flavor.requiresRuntimeRestartForPolicyChange?.(
+        withSystemPromptAppend,
+        process.cwd(),
+        workflowA,
+        workflowB,
+      ),
+    );
+    assert.isFalse(
+      flavor.sessionCarriesMasterAttachments?.(withSystemPromptAppend, workflowA, workflowB),
+    );
+
+    // Detaching all workflows back to empty MUST require restart and NOT claim session carries empty.
+    assert.isTrue(
+      flavor.requiresRuntimeRestartForPolicyChange?.(
+        withSystemPromptAppend,
+        process.cwd(),
+        workflowA,
+        basePolicy,
+      ),
+    );
+    assert.isFalse(
+      flavor.sessionCarriesMasterAttachments?.(withSystemPromptAppend, workflowA, basePolicy),
+    );
+
+    // Attaching a workflow from empty also requires restart when systemPromptAppend is used.
+    assert.isTrue(
+      flavor.requiresRuntimeRestartForPolicyChange?.(
+        withSystemPromptAppend,
+        process.cwd(),
+        basePolicy,
+        workflowA,
+      ),
+    );
+
+    // When session does not support systemPromptAppend, restart is not triggered.
+    assert.isFalse(
+      flavor.requiresRuntimeRestartForPolicyChange?.(
+        withoutSystemPromptAppend,
+        process.cwd(),
+        workflowA,
+        basePolicy,
+      ),
+    );
+  });
 });
 
 const layerSession = Layer.mergeAll(

@@ -31,6 +31,7 @@ import { useV2ItemSupport } from "../../state/v2ItemSupport";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { MasterMemoryUpdatePills } from "../master/MasterMemoryUpdatePills";
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
@@ -95,6 +96,16 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
           <div className="mt-1.5 flex">
             <AssistantStatusBadge status="interrupted" />
           </div>
+        ) : null}
+        {row.showAssistantMeta &&
+        !row.message.streaming &&
+        row.message.runId != null &&
+        ctx.masterMemoryUpdatesByRun &&
+        ctx.onOpenMasterBrain ? (
+          <MasterMemoryUpdatePills
+            updates={ctx.masterMemoryUpdatesByRun.get(row.message.runId) ?? []}
+            onOpenBrain={ctx.onOpenMasterBrain}
+          />
         ) : null}
         {row.showAssistantMeta ? (
           <AssistantMessageMeta
@@ -201,8 +212,17 @@ export function AssistantMetaTimelineRow({
 }: {
   row: Extract<TimelineRow, { kind: "assistant-meta" }>;
 }) {
+  const ctx = use(TimelineRowCtx);
+  const memoryUpdates =
+    !row.message.streaming && row.message.runId != null && ctx.masterMemoryUpdatesByRun
+      ? (ctx.masterMemoryUpdatesByRun.get(row.message.runId) ?? [])
+      : [];
+
   return (
     <div className="px-1">
+      {memoryUpdates.length > 0 && ctx.onOpenMasterBrain ? (
+        <MasterMemoryUpdatePills updates={memoryUpdates} onOpenBrain={ctx.onOpenMasterBrain} />
+      ) : null}
       <AssistantMessageMeta
         className="mt-0.5"
         projectedItem={row.projectedItem}

@@ -879,6 +879,26 @@ export interface AcpAdapterV2Flavor {
     sessionRuntimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
     turnRuntimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
   ) => boolean;
+  /**
+   * True when this session's native system prompt already carries the current turn's attached
+   * Master workflows, subagents, subagent profile, and catalog index.
+   */
+  readonly sessionCarriesMasterAttachments?: (
+    initializeResult: EffectAcpSchema.InitializeResponse,
+    sessionRuntimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+    turnRuntimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+  ) => boolean;
+  /**
+   * True when the live runtime's native system prompt no longer matches the incoming turn policy
+   * (for example, Master workflows/subagents were attached, replaced, or detached), requiring a
+   * runtime restart with the fresh policy before activating/resuming the session.
+   */
+  readonly requiresRuntimeRestartForPolicyChange?: (
+    initializeResult: EffectAcpSchema.InitializeResponse,
+    sessionCwd: string,
+    sessionRuntimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+    turnRuntimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+  ) => boolean;
 }
 
 /**
@@ -11430,6 +11450,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 sessionRuntimePolicy,
                 turnInput.runtimePolicy,
               ) !== true,
+            masterAttachments:
+              sessionSetup === null ||
+              flavor.sessionCarriesMasterAttachments?.(
+                sessionSetup.initializeResult,
+                sessionRuntimePolicy,
+                turnInput.runtimePolicy,
+              ) !== true,
           });
           // The agent keeps its own history, so resend only after compaction or when the text changes.
           const sendRuntimeInstructions =
@@ -11858,8 +11885,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             // load/resume can invoke client methods; install the incoming policy before activation.
             latestRuntimePolicy = turnInput.runtimePolicy;
             const requestedSessionId = yield* nativeThreadId(driver, turnInput.providerThread);
+            const currentSetupBeforeTurn = yield* Ref.get(activeSessionSetup);
+            if (
+              currentSetupBeforeTurn !== null &&
+              flavor.requiresRuntimeRestartForPolicyChange?.(
+                currentSetupBeforeTurn.initializeResult,
+                sessionCwd,
+                sessionRuntimePolicy,
+                turnInput.runtimePolicy,
+              ) === true
+            ) {
+              yield* Ref.set(runtimeRestartRequired, true);
+            }
             const restartAfterInterrupt = yield* restartRuntimeAfterTeardownIfRequired(
               turnInput.threadId,
+              turnInput.runtimePolicy,
             );
             const needsSessionActivation =
               (yield* Ref.get(activeSessionId)) !== requestedSessionId || restartAfterInterrupt;

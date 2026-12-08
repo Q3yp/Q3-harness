@@ -4,6 +4,8 @@ import {
   type RunId,
   idleCompactionOf,
   isProviderAvailable,
+  isRuntimeModeAbove,
+  mergeThreadToolOverrides,
   MessageId,
   type ModelSelection,
   NodeId,
@@ -127,6 +129,7 @@ import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as MasterAssistantService from "../workspace/MasterAssistantService.ts";
+import * as MasterCatalogService from "../workspace/MasterCatalogService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -1489,6 +1492,9 @@ const make = Effect.gen(function* () {
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
   const masterAssistant = Option.getOrUndefined(
     yield* Effect.serviceOption(MasterAssistantService.MasterAssistantService),
+  );
+  const masterCatalog = Option.getOrUndefined(
+    yield* Effect.serviceOption(MasterCatalogService.MasterCatalogService),
   );
   const fileSystem = Option.getOrUndefined(yield* Effect.serviceOption(FileSystem.FileSystem));
   const pathService = Option.getOrUndefined(yield* Effect.serviceOption(Path.Path));
@@ -3188,6 +3194,12 @@ const make = Effect.gen(function* () {
           ? undefined
           : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
       if (input.target !== undefined && environmentId !== undefined) {
+        if (input.subagent !== undefined) {
+          return yield* failure(
+            "invalid_request",
+            `Custom subagent "${input.subagent}" is only supported for local delegated tasks, not remote environments.`,
+          );
+        }
         if (input.target.worktreePath !== undefined) {
           return yield* failure(
             "invalid_request",
@@ -3207,11 +3219,40 @@ const make = Effect.gen(function* () {
           : readTask(scope, taskId, false, true);
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
-      const targetProjectId = input.target?.projectId ?? parent.thread.projectId;
+      const subagentProfile =
+        input.subagent === undefined
+          ? undefined
+          : masterCatalog === undefined
+            ? yield* failure(
+                "invalid_request",
+                `Custom subagent "${input.subagent}" is unavailable on this server.`,
+              )
+            : Option.getOrUndefined(yield* masterCatalog.getSubagent(input.subagent));
+      if (input.subagent !== undefined && subagentProfile === undefined) {
+        return yield* failure(
+          "invalid_request",
+          `Custom subagent "${input.subagent}" was not found under Master subagents/.`,
+        );
+      }
+      const effectiveIsolation = input.isolation ?? subagentProfile?.isolation;
+      const effectiveTarget =
+        subagentProfile === undefined
+          ? input.target
+          : {
+              ...(subagentProfile.providerInstanceId === undefined
+                ? {}
+                : { providerInstanceId: subagentProfile.providerInstanceId }),
+              ...(subagentProfile.model === undefined ? {} : { model: subagentProfile.model }),
+              ...(subagentProfile.options === undefined
+                ? {}
+                : { options: subagentProfile.options }),
+              ...input.target,
+            };
+      const targetProjectId = effectiveTarget?.projectId ?? parent.thread.projectId;
       const crossProject = targetProjectId !== parent.thread.projectId;
-      const explicitWorktreePath = input.target?.worktreePath;
+      const explicitWorktreePath = effectiveTarget?.worktreePath;
       const needsTargetProject =
-        crossProject || explicitWorktreePath !== undefined || input.isolation === "worktree";
+        crossProject || explicitWorktreePath !== undefined || effectiveIsolation === "worktree";
       const targetProject = needsTargetProject ? yield* requireProject(targetProjectId) : undefined;
       const resolvedWorktree =
         explicitWorktreePath !== undefined && targetProject !== undefined
@@ -3247,20 +3288,25 @@ const make = Effect.gen(function* () {
       const target = yield* resolveTargetRechecking({
         parent,
         projectId: targetProjectId,
-        target: input.target,
+        target: effectiveTarget,
         providers,
         cwd: targetCwd,
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
+      const clampedProfileRuntimeMode =
+        subagentProfile?.runtimeMode !== undefined &&
+        isRuntimeModeAbove(subagentProfile.runtimeMode, parent.thread.runtimeMode)
+          ? parent.thread.runtimeMode
+          : subagentProfile?.runtimeMode;
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
-        input.runtimeMode,
+        input.runtimeMode ?? clampedProfileRuntimeMode,
         target,
       );
       const interactionMode = yield* resolveInteractionMode(
         parent.thread.interactionMode,
-        input.interactionMode,
+        input.interactionMode ?? subagentProfile?.interactionMode,
       );
       const effectiveBaseWorktreePath =
         resolvedWorktree !== undefined
@@ -3270,7 +3316,7 @@ const make = Effect.gen(function* () {
             : parent.thread.worktreePath;
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
       if (
-        input.isolation === "worktree" &&
+        effectiveIsolation === "worktree" &&
         !isRetryOfAcceptedDelegation &&
         (yield* threadLaunch.isNonGitProject(targetProjectId))
       ) {
@@ -3296,7 +3342,7 @@ const make = Effect.gen(function* () {
           baseRef: baseBranch ?? "HEAD",
           ...(repositories === undefined ? {} : { repositories }),
         };
-      } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
+      } else if (effectiveIsolation === "worktree" && !isRetryOfAcceptedDelegation) {
         const project = targetProject ?? (yield* requireProject(targetProjectId));
         const baseCwd = effectiveBaseWorktreePath ?? project.workspaceRoot;
         const base = yield* gitDriver
@@ -3387,6 +3433,14 @@ const make = Effect.gen(function* () {
                   }
                 : {}),
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
+              ...(subagentProfile === undefined ? {} : { subagentProfile: subagentProfile.slug }),
+              ...(() => {
+                const mergedTools = mergeThreadToolOverrides(
+                  parent.thread.toolOverrides,
+                  subagentProfile?.tools,
+                );
+                return mergedTools === undefined ? {} : { toolOverrides: mergedTools };
+              })(),
               // Async delegations wake the parent on every child terminal; wait
               // delegations deliver through the blocking tool call until `awaitTask`
               // gives up the wait (timeout, cancelled call) and upgrades the wake.
@@ -4164,6 +4218,21 @@ const make = Effect.gen(function* () {
           mode,
           ...(input.freshContext ? { freshContext: true } : {}),
           ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
+          ...(input.attachedWorkflows === undefined
+            ? {}
+            : { attachedWorkflows: input.attachedWorkflows }),
+          ...(input.attachedSubagents === undefined
+            ? {}
+            : { attachedSubagents: input.attachedSubagents }),
+          ...(input.attachedWorkflows !== undefined || input.attachedSubagents !== undefined
+            ? {
+                attachmentsCommandId: stableCommandId({
+                  scope,
+                  requestKey: key,
+                  operation: "thread-send-attachments",
+                }),
+              }
+            : {}),
           createdBy: "agent",
           creationSource: "mcp",
         })

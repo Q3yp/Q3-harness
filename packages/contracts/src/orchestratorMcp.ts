@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { AuthMcpClientAccess } from "./auth.ts";
+import { MasterCatalogSlug } from "./master.ts";
 import {
   ContextTransferId,
   EnvironmentId,
@@ -189,6 +190,12 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   ),
   title: Schema.optional(OrchestratorMcpTitle),
   role: Schema.optional(OrchestratorMcpTaskRole),
+  subagent: Schema.optional(
+    MasterCatalogSlug.annotate({
+      description:
+        "Custom Master subagent slug (`~/.t3/master/subagents/<slug>.md`). Applies its persona, model, mode, isolation, and tool defaults unless overridden.",
+    }),
+  ),
   isolation: Schema.optional(
     Schema.Literals(["shared", "worktree"]).annotate({
       description:
@@ -580,6 +587,18 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
     Schema.Record(Schema.String, Schema.Json).annotate({
       description:
         "JSON Schema for a result the turn must return as data, read back as `output` from `t3_thread_wait`. Never steers.",
+    }),
+  ),
+  attachedWorkflows: Schema.optional(
+    Schema.Array(MasterCatalogSlug).annotate({
+      description:
+        "Replace this thread's attached Master workflows (`~/.t3/master/workflows/<slug>.md`) before sending the message.",
+    }),
+  ),
+  attachedSubagents: Schema.optional(
+    Schema.Array(MasterCatalogSlug).annotate({
+      description:
+        "Replace this thread's attached Master subagents (`~/.t3/master/subagents/<slug>.md`) before sending the message.",
     }),
   ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),

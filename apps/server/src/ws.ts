@@ -100,6 +100,7 @@ import {
   ProjectReadFileError,
   ProjectSearchContentsError,
   ProjectSearchEntriesError,
+  ProjectDeleteFileError,
   ProjectWriteFileError,
   ProjectMutationError,
   ProviderUploadFeedbackError,
@@ -263,6 +264,8 @@ import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
 import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
 import * as AgentWorkspaceService from "./workspace/AgentWorkspaceService.ts";
 import * as MasterAssistantService from "./workspace/MasterAssistantService.ts";
+import * as MasterCatalogService from "./workspace/MasterCatalogService.ts";
+import * as MasterMemoryService from "./workspace/MasterMemoryService.ts";
 import * as AgentWorkspaceProjectSync from "./workspace/AgentWorkspaceProjectSync.ts";
 import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalWrites.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
@@ -2155,6 +2158,12 @@ export const layerWsRpc = (
       const masterAssistant = Option.getOrUndefined(
         yield* Effect.serviceOption(MasterAssistantService.MasterAssistantService),
       );
+      const masterCatalog = Option.getOrUndefined(
+        yield* Effect.serviceOption(MasterCatalogService.MasterCatalogService),
+      );
+      const masterMemory = Option.getOrUndefined(
+        yield* Effect.serviceOption(MasterMemoryService.MasterMemoryService),
+      );
       const taskFolders = yield* TaskFolders.TaskFolders;
       const layoutCommandApprovalWrites =
         yield* LayoutCommandApprovalWrites.LayoutCommandApprovalWrites;
@@ -3041,6 +3050,15 @@ export const layerWsRpc = (
                           ...(verifiedActiveWorkspace === undefined
                             ? {}
                             : { activeWorkspace: verifiedActiveWorkspace }),
+                          ...(input.attachedWorkflows === undefined
+                            ? {}
+                            : { attachedWorkflows: input.attachedWorkflows }),
+                          ...(input.attachedSubagents === undefined
+                            ? {}
+                            : { attachedSubagents: input.attachedSubagents }),
+                          ...(input.subagentProfile === undefined
+                            ? {}
+                            : { subagentProfile: input.subagentProfile }),
                           ...(input.initialMessage === undefined
                             ? {}
                             : {
@@ -4079,6 +4097,18 @@ export const layerWsRpc = (
                 }),
             ),
           ),
+        [WS_METHODS.projectsDeleteFile]: (input) =>
+          workspaceFileSystem.deleteFile(input).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProjectDeleteFileError({
+                  cwd: input.cwd,
+                  relativePath: input.relativePath,
+                  ...projectFileFailureContext(cause),
+                  cause,
+                }),
+            ),
+          ),
         [WS_METHODS.projectsMutate]: (mutation) =>
           startup.enqueueCommand(mutateProject(mutation)).pipe(
             Effect.mapError(
@@ -4132,6 +4162,20 @@ export const layerWsRpc = (
               ),
             ),
         [WS_METHODS.agentWorkspacesUnregister]: (input) => agentWorkspaces.unregister(input.path),
+        [WS_METHODS.masterListChangeHistory]: Effect.fn("WsServer.masterListChangeHistory")(
+          function* (input) {
+            if (masterAssistant === undefined || masterMemory === undefined) {
+              return { entries: [] };
+            }
+            const masterRoot = yield* masterAssistant.masterRoot;
+            const entries = yield* masterMemory.listChangeHistory(masterRoot, input.limit);
+            return { entries };
+          },
+        ),
+        [WS_METHODS.masterListCatalog]: () =>
+          masterCatalog === undefined
+            ? Effect.succeed({ subagents: [], workflows: [] })
+            : masterCatalog.listCatalog(),
         [WS_METHODS.workspaceLayoutCommands]: (input) =>
           taskFolders.layoutCommands(input.projectId),
         // The one place an approval is recorded: a person's client session, behind the scope.

@@ -34,6 +34,7 @@ import { PullRequestDetailPanel } from "../pullRequest/PullRequestDetailPanel";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 import { ThreadPullRequestsPanel } from "../pullRequest/ThreadPullRequestsPanel";
+import { MasterBrainPanel } from "../master/MasterBrainPanel";
 
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
@@ -93,6 +94,12 @@ export function RightPanelSurfaceContent(props: {
   readonly issuesSupported: boolean;
   readonly files: RightPanelFileProps;
   readonly sideChatParentPanel: SideChatParentPanel;
+  readonly master?:
+    | {
+        readonly workspaceRoot: string | undefined;
+        readonly onTriggerDream: () => void;
+      }
+    | undefined;
 }) {
   const { surface, threadRef, visible, onCloseSurface } = props;
   const gt = useGT();
@@ -274,6 +281,20 @@ export function RightPanelSurfaceContent(props: {
             }}
           />
         </Suspense>
+      );
+    case "master-brain":
+      return (
+        <MasterBrainPanel
+          environmentId={props.environmentId}
+          masterThreadRef={threadRef}
+          masterRoot={props.master?.workspaceRoot ?? props.files.workspaceRoot}
+          initialSection={surface.section}
+          initialFilePath={surface.filePath}
+          initialChangeId={surface.changeId}
+          initialInlineDiff={surface.inlineDiff}
+          revealRequestId={surface.revealRequestId}
+          onTriggerDream={props.master?.onTriggerDream ?? (() => {})}
+        />
       );
     case "files":
     case "file": {

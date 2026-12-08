@@ -1,15 +1,32 @@
-import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  NodeId,
+  NonNegativeInt,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  TrimmedNonEmptyString,
+  TurnItemId,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as ServerConfig from "../config.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as KnownWorkspaces from "./KnownWorkspaces.ts";
+import * as MasterAssistantService from "./MasterAssistantService.ts";
 import * as MasterMemoryService from "./MasterMemoryService.ts";
+import * as WorkspaceEntries from "./WorkspaceEntries.ts";
+import * as WorkspaceFileSystem from "./WorkspaceFileSystem.ts";
+import * as WorkspacePaths from "./WorkspacePaths.ts";
 
 it("truncates MEMORY.md at 200 lines and excludes frontmatter/comments from the count", () => {
   const header = "---\nname: index\n---\n<!-- comment line 1\ncomment line 2 -->\n";
@@ -328,5 +345,369 @@ it.effect("persists previous-dream diff across back-to-back dream passes", () =>
     assert.include(secondPass.lastDreamDiff!, "MEMORY.md");
     assert.include(secondPass.lastDreamDiff!, "+- updated");
     assert.include(secondPass.lastDreamDiff!, "memory/prefs.md");
+
+    // Full structured unified patches are persisted in .change-history.jsonl.
+    const history = yield* memory.listChangeHistory(root);
+    assert.equal(history.length, 1);
+    assert.equal(history[0]?.kind, "dream");
+    const paths = history[0]?.files.map((file) => file.path) ?? [];
+    assert.include(paths, "MEMORY.md");
+    assert.include(paths, "memory/prefs.md");
+  }).pipe(Effect.provide(Layer.provideMerge(MasterMemoryService.layer, NodeServices.layer))),
+);
+
+it.effect("records managed file edits and deletes in .change-history.jsonl", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-12-03T10:00:00Z"));
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.makeTempDirectoryScoped();
+    const memory = yield* MasterMemoryService.MasterMemoryService;
+
+    yield* memory.recordManagedFileChange({
+      masterRoot: root,
+      kind: "edit",
+      relativePath: "AGENT.md",
+      before: "# Rules\n- old rule\n",
+      after: "# Rules\n- new rule\n- extra line\n",
+    });
+    yield* memory.recordManagedFileChange({
+      masterRoot: root,
+      kind: "edit",
+      relativePath: "memory/obsolete.md",
+      before: "# Old note\nremove me\n",
+      after: null,
+    });
+    // Non-managed paths are ignored.
+    yield* memory.recordManagedFileChange({
+      masterRoot: root,
+      kind: "edit",
+      relativePath: "AGENTS.md",
+      before: "a",
+      after: "b",
+    });
+
+    const history = yield* memory.listChangeHistory(root);
+    assert.equal(history.length, 2);
+    assert.equal(history[0]?.files[0]?.path, "memory/obsolete.md");
+    assert.equal(history[0]?.files[0]?.status, "deleted");
+    assert.equal(history[1]?.files[0]?.path, "AGENT.md");
+    assert.equal(history[1]?.files[0]?.status, "modified");
+    assert.equal(history[1]?.files[0]?.additions, 2);
+    assert.equal(history[1]?.files[0]?.deletions, 1);
+    assert.include(history[1]?.files[0]?.patch ?? "", "+- new rule");
+  }).pipe(Effect.provide(Layer.provideMerge(MasterMemoryService.layer, NodeServices.layer))),
+);
+
+it.effect(
+  "shares one TextGeneration-backed MasterMemoryService across WorkspaceFileSystem and recallForTurn",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-12-04T09:00:00Z"));
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      yield* fs.makeDirectory(path.join(root, "memory"), { recursive: true });
+      yield* fs.writeFileString(path.join(root, "MEMORY.md"), "# Memory\n- initial\n");
+      yield* fs.writeFileString(
+        path.join(root, "memory", "prefs.md"),
+        "---\nname: prefs\ndescription: User preferences\ntype: user\n---\nPrefer concise replies.\n",
+      );
+
+      const realTextGen = TextGenerationOperations.fromRunner("TestRunner", (request) =>
+        TextGenerationOperations.decodeJsonReply(
+          request,
+          "TestRunner",
+          '{"paths": ["memory/prefs.md"]}',
+        ),
+      );
+      const layerMasterMemory = MasterMemoryService.layer.pipe(
+        Layer.provide(Layer.succeed(TextGeneration.TextGeneration, realTextGen)),
+      );
+      const layerWorkspaceEntries = WorkspaceEntries.layer.pipe(
+        Layer.provide(WorkspacePaths.layer),
+      );
+      const layerWorkspaceFileSystem = WorkspaceFileSystem.layer.pipe(
+        Layer.provide(WorkspacePaths.layer),
+        Layer.provide(layerWorkspaceEntries),
+        Layer.provide(
+          Layer.mock(KnownWorkspaces.KnownWorkspaces)({
+            assertContains: () => Effect.void,
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(MasterAssistantService.MasterAssistantService)({
+            isMasterPath: (candidate) =>
+              Effect.succeed(path.resolve(candidate) === path.resolve(root)),
+          }),
+        ),
+      );
+      // Mirrors server.ts: WorkspaceFileSystem is constructed above the TextGeneration-backed MasterMemoryService.
+      const composedLayer = layerWorkspaceFileSystem.pipe(
+        Layer.provideMerge(layerMasterMemory),
+        Layer.provideMerge(ServerConfig.ServerConfig.layerTest(root, { prefix: "t3-master-di-" })),
+        Layer.provideMerge(NodeServices.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        const memory = yield* MasterMemoryService.MasterMemoryService;
+        const workspaceFs = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+
+        const recall = yield* memory.recallForTurn({
+          threadId: ThreadId.make("thread:master-di-check"),
+          masterRoot: root,
+          query: "How should replies be formatted?",
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("codex"),
+            model: "gpt-5.4-mini",
+          },
+        });
+        assert.equal(recall.status, "recalled");
+
+        yield* workspaceFs.writeFile({
+          cwd: root,
+          relativePath: "MEMORY.md",
+          contents: "# Memory\n- updated via editor\n",
+        });
+
+        const history = yield* memory.listChangeHistory(root);
+        assert.equal(history.length, 1);
+        assert.equal(history[0]?.kind, "edit");
+        assert.equal(history[0]?.files[0]?.path, "MEMORY.md");
+      }).pipe(Effect.provide(composedLayer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "commits ordinary turn snapshots only on completed runs and ignores failed or cancelled turns",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-12-04T10:00:00Z"));
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      yield* fs.makeDirectory(path.join(root, "memory"), { recursive: true });
+      yield* fs.writeFileString(path.join(root, "MEMORY.md"), "# Memory\n- v1\n");
+
+      const memory = yield* MasterMemoryService.MasterMemoryService;
+      const threadId = ThreadId.make("thread:master-turn-snap");
+
+      // Failed turn must discard snapshot and write nothing.
+      const failedRunId = RunId.make("run:failed");
+      yield* memory.beginTurnSnapshot(root, failedRunId);
+      yield* fs.writeFileString(path.join(root, "MEMORY.md"), "# Memory\n- aborted\n");
+      const failedRecorded = yield* memory.completeTurnSnapshot(root, {
+        threadId,
+        runId: failedRunId,
+        commit: false,
+      });
+      assert.deepStrictEqual(failedRecorded, { hadSnapshot: true, recorded: false });
+      assert.deepStrictEqual(yield* memory.listChangeHistory(root), []);
+
+      // Completed turn commits real disk diff.
+      const okRunId = RunId.make("run:completed");
+      yield* memory.beginTurnSnapshot(root, okRunId);
+      yield* fs.writeFileString(path.join(root, "MEMORY.md"), "# Memory\n- committed\n");
+      yield* fs.writeFileString(path.join(root, "memory", "decision.md"), "# Decision\nkeep\n");
+      const okRecorded = yield* memory.completeTurnSnapshot(root, {
+        threadId,
+        runId: okRunId,
+        commit: true,
+      });
+      assert.deepStrictEqual(okRecorded, { hadSnapshot: true, recorded: true });
+      const history = yield* memory.listChangeHistory(root);
+      assert.equal(history.length, 1);
+      assert.equal(history[0]?.kind, "turn");
+      assert.deepStrictEqual(history[0]?.files.map((file) => file.path).toSorted(), [
+        "MEMORY.md",
+        "memory/decision.md",
+      ]);
+    }).pipe(Effect.provide(Layer.provideMerge(MasterMemoryService.layer, NodeServices.layer))),
+);
+
+it("extractCompletedTurnFileChanges skips failed items and splits Codex multi-file unified diffs", () => {
+  const now = DateTime.makeUnsafe("2026-12-04T10:00:00.000Z");
+  const baseItem = {
+    id: TurnItemId.make("item:1"),
+    threadId: ThreadId.make("thread:1"),
+    runId: RunId.make("run:1"),
+    nodeId: NodeId.make("node:1"),
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: NonNegativeInt.make(1),
+    title: null,
+    type: "file_change" as const,
+    startedAt: null,
+    completedAt: null,
+    updatedAt: now,
+  };
+  const items: ReadonlyArray<OrchestrationV2TurnItem> = [
+    {
+      ...baseItem,
+      id: TurnItemId.make("item:failed"),
+      status: "failed",
+      fileName: TrimmedNonEmptyString.make("MEMORY.md"),
+      diffStr: "--- a/MEMORY.md\n+++ b/MEMORY.md\n@@ -1 +1 @@\n-a\n+b\n",
+    },
+    {
+      ...baseItem,
+      id: TurnItemId.make("item:cancelled"),
+      status: "cancelled",
+      fileName: TrimmedNonEmptyString.make("SOUL.md"),
+      diffStr: "--- a/SOUL.md\n+++ b/SOUL.md\n@@ -1 +1 @@\n-a\n+b\n",
+    },
+    {
+      ...baseItem,
+      id: TurnItemId.make("item:multi"),
+      status: "completed",
+      fileName: TrimmedNonEmptyString.make("MEMORY.md"),
+      diffStr: [
+        "diff --git a/MEMORY.md b/MEMORY.md",
+        "--- a/MEMORY.md",
+        "+++ b/MEMORY.md",
+        "@@ -1 +1 @@",
+        "-old",
+        "+new",
+        "diff --git a/memory/notes.md b/memory/notes.md",
+        "--- /dev/null",
+        "+++ b/memory/notes.md",
+        "@@ -0,0 +1 @@",
+        "+added note",
+        "diff --git a/unrelated.txt b/unrelated.txt",
+        "--- /dev/null",
+        "+++ b/unrelated.txt",
+        "@@ -0,0 +1 @@",
+        "+ignored",
+      ].join("\n"),
+    },
+  ];
+  const extracted = MasterMemoryService.extractCompletedTurnFileChanges("/master", items);
+  assert.deepStrictEqual(
+    extracted.map((entry) => ({ path: entry.path, status: entry.status })),
+    [
+      { path: "MEMORY.md", status: "modified" },
+      { path: "memory/notes.md", status: "added" },
+    ],
+  );
+});
+
+it.effect(
+  "enforces unified per-patch and total byte budgets and preserves history on non-NotFound read errors",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-12-04T11:00:00Z"));
+      const baseFs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* baseFs.makeTempDirectoryScoped();
+      let failHistoryRead = false;
+
+      const gatedFsLayer = Layer.succeed(FileSystem.FileSystem, {
+        ...baseFs,
+        readFileString: (filePath, encoding) =>
+          failHistoryRead && filePath.endsWith(".change-history.jsonl")
+            ? baseFs.readFileString(root, encoding)
+            : baseFs.readFileString(filePath, encoding),
+      });
+      const serviceLayer = MasterMemoryService.layer.pipe(
+        Layer.provide(gatedFsLayer),
+        Layer.provide(NodeServices.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        const memory = yield* MasterMemoryService.MasterMemoryService;
+        const hugePatch = `+${"中".repeat(20_000)}\n`;
+        yield* memory.recordChangeFiles({
+          masterRoot: root,
+          kind: "turn",
+          files: [
+            {
+              path: "MEMORY.md" as never,
+              status: "modified",
+              additions: 1 as never,
+              deletions: 0 as never,
+              patch: hugePatch,
+            },
+          ],
+        });
+
+        const afterHuge = yield* memory.listChangeHistory(root);
+        assert.equal(afterHuge.length, 1);
+        assert.isAtMost(
+          Buffer.byteLength(afterHuge[0]!.files[0]!.patch, "utf8"),
+          MasterMemoryService.CHANGE_HISTORY_FILE_PATCH_MAX_BYTES,
+        );
+
+        // A transient non-NotFound read error must NOT wipe existing history.
+        failHistoryRead = true;
+        yield* memory.recordManagedFileChange({
+          masterRoot: root,
+          kind: "edit",
+          relativePath: "USER.md",
+          before: "a",
+          after: "b",
+        });
+        failHistoryRead = false;
+
+        const preserved = yield* memory.listChangeHistory(root);
+        assert.equal(preserved.length, 1);
+        assert.equal(preserved[0]?.files[0]?.path, "MEMORY.md");
+
+        // Total file size stays within CHANGE_HISTORY_MAX_TOTAL_BYTES under heavy writes.
+        const chunkPatch = `+${"x".repeat(24 * 1024)}\n`;
+        for (let i = 0; i < 30; i += 1) {
+          yield* memory.recordChangeFiles({
+            masterRoot: root,
+            kind: "turn",
+            files: [
+              {
+                path: `memory/topic-${i}.md` as never,
+                status: "added",
+                additions: 1 as never,
+                deletions: 0 as never,
+                patch: chunkPatch,
+              },
+            ],
+          });
+        }
+        const raw = yield* baseFs.readFileString(
+          path.join(root, "memory", ".change-history.jsonl"),
+        );
+        assert.isAtMost(
+          Buffer.byteLength(raw, "utf8"),
+          MasterMemoryService.CHANGE_HISTORY_MAX_TOTAL_BYTES + 16,
+        );
+      }).pipe(Effect.provide(serviceLayer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("refuses to follow symlinks for .change-history.jsonl and .dream-state.json", () =>
+  Effect.gen(function* () {
+    if (!symlinksSupported) return;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const parent = yield* fs.makeTempDirectoryScoped();
+    const root = path.join(parent, "master");
+    const outsideHistory = path.join(parent, "outside-history.txt");
+    const outsideDream = path.join(parent, "outside-dream.txt");
+    yield* fs.makeDirectory(path.join(root, "memory"), { recursive: true });
+    yield* fs.writeFileString(outsideHistory, "ORIGINAL_HISTORY");
+    yield* fs.writeFileString(outsideDream, "ORIGINAL_DREAM");
+    yield* fs.symlink(outsideHistory, path.join(root, "memory", ".change-history.jsonl"));
+    yield* fs.symlink(outsideDream, path.join(root, "memory", ".dream-state.json"));
+
+    const memory = yield* MasterMemoryService.MasterMemoryService;
+    yield* memory.recordManagedFileChange({
+      masterRoot: root,
+      kind: "edit",
+      relativePath: "MEMORY.md",
+      before: "old",
+      after: "new",
+    });
+    yield* memory.recordDreamSignal(root, "thread:1");
+
+    assert.equal(yield* fs.readFileString(outsideHistory), "ORIGINAL_HISTORY");
+    assert.equal(yield* fs.readFileString(outsideDream), "ORIGINAL_DREAM");
+    assert.deepStrictEqual(yield* memory.listChangeHistory(root), []);
   }).pipe(Effect.provide(Layer.provideMerge(MasterMemoryService.layer, NodeServices.layer))),
 );

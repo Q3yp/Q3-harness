@@ -14,7 +14,7 @@ import {
   runRanAfter,
   usageLimitBlockedRun,
 } from "@t3tools/shared/orchestrationV2ThreadError";
-import { threadIssueKeysEqual } from "@t3tools/contracts";
+import { mergeThreadToolOverrides, threadIssueKeysEqual } from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
@@ -4414,6 +4414,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.activeWorkspace === undefined
         ? {}
         : { activeWorkspace: command.activeWorkspace }),
+      ...(command.attachedWorkflows === undefined
+        ? {}
+        : { attachedWorkflows: command.attachedWorkflows }),
+      ...(command.attachedSubagents === undefined
+        ? {}
+        : { attachedSubagents: command.attachedSubagents }),
+      ...(command.subagentProfile === undefined
+        ? {}
+        : { subagentProfile: command.subagentProfile }),
       ...(command.launchedByMaster === true ? { launchedByMaster: true } : {}),
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
       activeProviderThreadId: null,
@@ -5664,6 +5673,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.activeWorkspace === undefined
               ? {}
               : { activeWorkspace: command.activeWorkspace }),
+            ...(command.attachedWorkflows === undefined
+              ? {}
+              : { attachedWorkflows: command.attachedWorkflows }),
+            ...(command.attachedSubagents === undefined
+              ? {}
+              : { attachedSubagents: command.attachedSubagents }),
+            ...(command.subagentProfile === undefined
+              ? {}
+              : { subagentProfile: command.subagentProfile }),
             ...(command.linkedPullRequest === undefined
               ? {}
               : {
@@ -10964,6 +10982,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       const crossProject =
         command.projectId !== undefined && command.projectId !== parentProjection.thread.projectId;
+      const effectiveChildToolOverrides = mergeThreadToolOverrides(
+        parentProjection.thread.toolOverrides,
+        command.toolOverrides,
+      );
       const childThread: OrchestrationV2AppThread = {
         ...makeSubagentChildThread({
           parentThread: parentProjection.thread,
@@ -10980,6 +11002,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runtimeMode: command.runtimeMode,
         interactionMode: command.interactionMode,
         ...(command.projectId === undefined ? {} : { projectId: command.projectId }),
+        ...(command.attachedWorkflows === undefined
+          ? {}
+          : { attachedWorkflows: command.attachedWorkflows }),
+        ...(command.attachedSubagents === undefined
+          ? {}
+          : { attachedSubagents: command.attachedSubagents }),
+        ...(command.subagentProfile === undefined
+          ? {}
+          : { subagentProfile: command.subagentProfile }),
+        ...(effectiveChildToolOverrides === undefined
+          ? {}
+          : { toolOverrides: effectiveChildToolOverrides }),
         ...(command.workspaceStrategy !== undefined
           ? { branch: null, worktreePath: null, activeWorkspace: null }
           : command.worktreePath !== undefined || crossProject

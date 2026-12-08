@@ -2904,3 +2904,46 @@ effectIt.effect.each([
     );
   }),
 );
+
+it("routes Master /dream, /init, and Turn 2+ memory recall through handoff delivery even with zero pending handoffs", () => {
+  expect(
+    ProviderTurnStart.shouldDeliverTurnThroughHandoffs({
+      carriesPendingContext: false,
+      isMasterDream: false,
+      isMasterInit: false,
+      hasMasterAssistant: false,
+    }),
+  ).toBe(false);
+  expect(
+    ProviderTurnStart.shouldDeliverTurnThroughHandoffs({
+      carriesPendingContext: true,
+      isMasterDream: false,
+      isMasterInit: false,
+      hasMasterAssistant: false,
+    }),
+  ).toBe(true);
+  expect(
+    ProviderTurnStart.shouldDeliverTurnThroughHandoffs({
+      carriesPendingContext: false,
+      isMasterDream: true,
+      isMasterInit: false,
+      hasMasterAssistant: false,
+    }),
+  ).toBe(true);
+  expect(
+    ProviderTurnStart.shouldDeliverTurnThroughHandoffs({
+      carriesPendingContext: false,
+      isMasterDream: false,
+      isMasterInit: true,
+      hasMasterAssistant: false,
+    }),
+  ).toBe(true);
+  expect(
+    ProviderTurnStart.shouldDeliverTurnThroughHandoffs({
+      carriesPendingContext: false,
+      isMasterDream: false,
+      isMasterInit: false,
+      hasMasterAssistant: true,
+    }),
+  ).toBe(true);
+});

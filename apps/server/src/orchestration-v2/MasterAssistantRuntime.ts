@@ -604,7 +604,10 @@ export const make = Effect.gen(function* () {
         if (masterRoot !== null) {
           if (eventThread.value.lineage.sideChatKind === "dream") {
             if (status === "completed") {
-              yield* masterMemory.completeDreamPass(masterRoot);
+              yield* masterMemory.completeDreamPass(masterRoot, {
+                threadId: eventThread.value.id,
+                runId: event.payload.id,
+              });
               yield* masterAssistant.assembleAgentsMd.pipe(Effect.ignore);
             } else {
               yield* masterMemory.releaseDreamLock(masterRoot);
@@ -638,12 +641,54 @@ export const make = Effect.gen(function* () {
               );
             if (runUserMessage !== null && parseMasterDreamCommand(runUserMessage.text) !== null) {
               if (status === "completed") {
-                yield* masterMemory.completeDreamPass(masterRoot);
+                yield* masterMemory.completeDreamPass(masterRoot, {
+                  threadId: eventThread.value.id,
+                  runId: event.payload.id,
+                });
                 yield* masterAssistant.assembleAgentsMd.pipe(Effect.ignore);
               } else {
                 yield* masterMemory.releaseDreamLock(masterRoot);
               }
               return;
+            }
+            const turnSnapshot = yield* masterMemory
+              .completeTurnSnapshot(masterRoot, {
+                threadId: eventThread.value.id,
+                runId: event.payload.id,
+                commit: status === "completed",
+              })
+              .pipe(Effect.orElseSucceed(() => ({ hadSnapshot: false, recorded: false })));
+            if (status === "completed") {
+              if (turnSnapshot.recorded) {
+                yield* masterAssistant.assembleAgentsMd.pipe(Effect.ignore);
+              } else if (!turnSnapshot.hadSnapshot) {
+                // Fallback when the server restarted mid-turn and the pre-turn snapshot was lost.
+                const turnFileItems = yield* projections
+                  .getThreadRecords(eventThread.value.id, ["turnItems"], {
+                    turnItemTypes: ["file_change"],
+                    turnItemRunIds: [event.payload.id],
+                  })
+                  .pipe(
+                    Effect.map((records) => records.turnItems),
+                    Effect.orElseSucceed(() => [] as ReadonlyArray<OrchestrationV2TurnItem>),
+                  );
+                const turnChanges = MasterMemoryService.extractCompletedTurnFileChanges(
+                  masterRoot,
+                  turnFileItems,
+                );
+                if (turnChanges.length > 0) {
+                  yield* masterMemory
+                    .recordChangeFiles({
+                      masterRoot,
+                      kind: "turn",
+                      files: turnChanges,
+                      threadId: eventThread.value.id,
+                      runId: event.payload.id,
+                    })
+                    .pipe(Effect.ignore);
+                  yield* masterAssistant.assembleAgentsMd.pipe(Effect.ignore);
+                }
+              }
             }
             if (runUserMessage !== null && parseMasterInitCommand(runUserMessage.text) !== null) {
               if (status === "completed") {

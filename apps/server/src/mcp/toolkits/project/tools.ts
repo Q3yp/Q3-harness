@@ -2,6 +2,7 @@ import { McpAttachmentInput } from "../attachment/input.ts";
 import {
   AgentWorkspaceName,
   clampedPositiveInt,
+  MasterCatalogSlug,
   NonNegativeInt,
   ModelSelection,
   TrimmedNonEmptyString,
@@ -161,6 +162,24 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
       OrchestrationV2ThreadLaunchWorkspaceStrategy.annotate({
         description:
           "'worktree': new checkout from `baseRef`. Honor a requested base. Otherwise, independent work uses the default branch as `remote/branch` (e.g. `origin/main`) with `startFromOrigin: true`; with no remote, use the local default branch. Required unpublished commits and dependent or stacked work use their local base with `startFromOrigin: false`. 'existing_worktree': bind `worktreePath`, a project worktree. 'root': project checkout, the default, not your worktree. Uncommitted edits are not copied.",
+      }),
+    ),
+    workflows: Schema.optional(
+      Schema.Array(MasterCatalogSlug).annotate({
+        description:
+          "Master workflows (`~/.t3/master/workflows/<slug>.md`) to attach to the new thread.",
+      }),
+    ),
+    subagents: Schema.optional(
+      Schema.Array(MasterCatalogSlug).annotate({
+        description:
+          "Master custom subagents (`~/.t3/master/subagents/<slug>.md`) to attach to the new thread.",
+      }),
+    ),
+    subagent: Schema.optional(
+      MasterCatalogSlug.annotate({
+        description:
+          "Master custom subagent profile (`~/.t3/master/subagents/<slug>.md`) to drive this thread's own behavior and defaults.",
       }),
     ),
     message: Schema.optional(

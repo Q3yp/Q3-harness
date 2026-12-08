@@ -290,5 +290,38 @@ export function createProjectEnvironmentAtoms<R, E>(
             fileMetadata.refreshPath(environmentId, path, registry);
         }),
     }),
+    deleteFile: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:delete-file",
+      tag: WS_METHODS.projectsDeleteFile,
+      scheduler: fileScheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.cwd, input.relativePath]),
+      },
+      execute: (input) =>
+        requestGuarded(WS_METHODS.projectsDeleteFile, input).pipe(
+          Effect.tap((result) =>
+            Effect.forEach(
+              new Set(
+                [result.relativePath, input.relativePath].map((path) =>
+                  resolveWorkspaceFilePath(path, input.cwd),
+                ),
+              ),
+              fileMetadata.invalidate,
+            ),
+          ),
+        ),
+      onSuccess: ({ environmentId, input }, registry, result) =>
+        Effect.sync(() => {
+          for (const path of new Set(
+            [result.relativePath, input.relativePath].map((filePath) =>
+              resolveWorkspaceFilePath(filePath, input.cwd),
+            ),
+          )) {
+            fileMetadata.refreshPath(environmentId, path, registry);
+          }
+        }),
+    }),
   };
 }

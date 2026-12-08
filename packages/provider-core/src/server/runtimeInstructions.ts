@@ -31,11 +31,13 @@ export function buildRuntimeInstructions(runtime: {
   readonly masterAgentsInstructions?: boolean;
   /** False when the session's system prompt or native cwd load already carries governing workspace instructions. */
   readonly agentWorkspaceInstructions?: boolean;
+  /** False when the session's system prompt already carries attached Master workflows/subagents/profile. */
+  readonly masterAttachments?: boolean;
   /** Adds the folder list of a multi-folder thread and the Agent Workspaces catalog. */
   readonly runtimePolicy?:
     | Pick<
         ProviderAdapterV2RuntimePolicy,
-        "cwd" | "workspace" | "agentWorkspaces" | "masterAssistant"
+        "cwd" | "workspace" | "agentWorkspaces" | "masterAssistant" | "masterAttachments"
       >
     | undefined;
 }): string {
@@ -68,6 +70,10 @@ export function buildRuntimeInstructions(runtime: {
     runtime.masterAgentsInstructions === false || runtime.runtimePolicy === undefined
       ? ""
       : buildMasterAgentsInstructions(runtime.runtimePolicy);
+  const masterAttachments =
+    runtime.masterAttachments === false || runtime.runtimePolicy === undefined
+      ? ""
+      : buildMasterAttachmentsInstructions(runtime.runtimePolicy);
   const linked =
     runtime.pullRequestLinking === false
       ? runtimeInfo
@@ -76,6 +82,7 @@ export function buildRuntimeInstructions(runtime: {
     linked + feedback,
     ...(masterAssistant === "" ? [] : [masterAssistant]),
     ...(masterAgentsInstructions === "" ? [] : [masterAgentsInstructions]),
+    ...(masterAttachments === "" ? [] : [masterAttachments]),
     ...(workspace === "" ? [] : [workspace]),
     ...(agentWorkspaces === "" ? [] : [agentWorkspaces]),
     ...(agentWorkspaceInstructions === "" ? [] : [agentWorkspaceInstructions]),
@@ -433,4 +440,127 @@ export function buildAgentWorkspaceInstructionSections(
   const full = buildAgentWorkspaceInstructions(runtimePolicy, options);
   if (full === "") return [];
   return splitUtf8Chunks(full, options?.maxBytes ?? MASTER_SECTION_MAX_BYTES);
+}
+
+/**
+ * Formats Master-defined thread attachments: active subagent profile instructions,
+ * attached workflow SOPs, attached custom subagents callable via `delegate_task`,
+ * and (on the Master thread itself) a lightweight catalog index.
+ */
+export function buildMasterAttachmentsInstructions(
+  runtimePolicy: Pick<ProviderAdapterV2RuntimePolicy, "masterAttachments">,
+): string {
+  const attachments = runtimePolicy.masterAttachments;
+  if (attachments === undefined) return "";
+  const blocks: Array<string> = [];
+
+  if (attachments.subagentProfile !== null) {
+    const profile = attachments.subagentProfile;
+    const slug = folderLabel(profile.slug).replaceAll('"', "'");
+    const name = folderLabel(profile.name).replaceAll('"', "'");
+    const description = workspaceDescription(profile.description);
+    const body = profile.body.trim();
+    const lines = [
+      `<subagent_profile slug="${slug}" name="${name}"${profile.readOnly ? ' read_only="true"' : ""}>`,
+      ...(description ? [`Role: ${description}`] : []),
+      ...(profile.readOnly
+        ? [
+            "Constraint: This subagent profile is read-only. Inspect files and report findings without editing files or running mutating commands.",
+          ]
+        : []),
+      ...(body ? ["", body] : []),
+      "</subagent_profile>",
+    ];
+    blocks.push(lines.join("\n"));
+  }
+
+  if (attachments.workflows.length > 0) {
+    const workflowBlocks = attachments.workflows.map((workflow) => {
+      const slug = folderLabel(workflow.slug).replaceAll('"', "'");
+      const name = folderLabel(workflow.name).replaceAll('"', "'");
+      const description = workspaceDescription(workflow.description);
+      const body = workflow.body.trim();
+      return [
+        `<workflow slug="${slug}" name="${name}">`,
+        ...(description ? [`Summary: ${description}`] : []),
+        ...(workflow.subagents && workflow.subagents.length > 0
+          ? [`Companion subagents: ${workflow.subagents.map(folderLabel).join(", ")}`]
+          : []),
+        ...(body ? ["", body] : []),
+        "</workflow>",
+      ].join("\n");
+    });
+    blocks.push(
+      [
+        "<attached_workflows>",
+        "Follow these attached workflow procedures for this thread:",
+        "",
+        workflowBlocks.join("\n\n"),
+        "</attached_workflows>",
+      ].join("\n"),
+    );
+  }
+
+  if (attachments.subagents.length > 0) {
+    const entries = attachments.subagents.map((subagent) => {
+      const meta: Array<string> = [];
+      if (subagent.model) meta.push(`model: ${toSingleLine(subagent.model)}`);
+      if (subagent.isolation) meta.push(`isolation: ${toSingleLine(subagent.isolation)}`);
+      if (subagent.readOnly) meta.push("read-only");
+      const suffix = meta.length > 0 ? ` [${meta.join(", ")}]` : "";
+      const description = workspaceDescription(subagent.description);
+      return `- \`${folderLabel(subagent.slug)}\` (${folderLabel(subagent.name)})${suffix}${description ? `: ${description}` : ""}`;
+    });
+    blocks.push(
+      [
+        "<attached_subagents>",
+        'These custom subagents are attached to this thread. Delegate to one via `delegate_task` with `subagent: "<slug>"` (or launch a visible top-level thread via `t3_thread_launch` with `subagent: "<slug>"`). Its instructions, model, mode, and tool defaults apply automatically unless you override them:',
+        ...entries,
+        "</attached_subagents>",
+      ].join("\n"),
+    );
+  }
+
+  const catalog = attachments.catalogIndex;
+  if (catalog !== undefined && (catalog.workflows.length > 0 || catalog.subagents.length > 0)) {
+    const lines = [
+      "<master_catalog>",
+      "Reusable custom subagents and workflows defined under Master (`subagents/*.md`, `workflows/*.md`). Attach them when launching or updating threads (`t3_thread_launch` with `workflows`/`subagents`/`subagent`, `t3_thread_send` with `attachedWorkflows`/`attachedSubagents`, or `delegate_task` with `subagent`):",
+      ...(catalog.subagents.length > 0
+        ? [
+            "Custom subagents:",
+            ...catalog.subagents.map((entry) => {
+              const desc = workspaceDescription(entry.description);
+              return `- \`${folderLabel(entry.slug)}\` (${folderLabel(entry.name)})${desc ? `: ${desc}` : ""}`;
+            }),
+          ]
+        : []),
+      ...(catalog.workflows.length > 0
+        ? [
+            "Workflows:",
+            ...catalog.workflows.map((entry) => {
+              const desc = workspaceDescription(entry.description);
+              return `- \`${folderLabel(entry.slug)}\` (${folderLabel(entry.name)})${desc ? `: ${desc}` : ""}`;
+            }),
+          ]
+        : []),
+      "</master_catalog>",
+    ];
+    blocks.push(lines.join("\n"));
+  }
+
+  return blocks.join("\n\n");
+}
+
+/**
+ * Splits Master attachment instructions into UTF-8-byte-bounded sections for providers
+ * (like Codex) that silently truncate individual additionalContext entries over 4,000 bytes.
+ */
+export function buildMasterAttachmentsInstructionSections(
+  runtimePolicy: Pick<ProviderAdapterV2RuntimePolicy, "masterAttachments">,
+  maxBytes: number = MASTER_SECTION_MAX_BYTES,
+): ReadonlyArray<string> {
+  const full = buildMasterAttachmentsInstructions(runtimePolicy);
+  if (full === "") return [];
+  return splitUtf8Chunks(full, maxBytes);
 }

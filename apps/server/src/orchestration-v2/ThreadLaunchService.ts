@@ -118,6 +118,9 @@ export interface ThreadLaunchInput {
   readonly toolOverrides?: ThreadToolOverrides;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
   readonly activeWorkspace?: ThreadActiveWorkspace | null;
+  readonly attachedWorkflows?: ReadonlyArray<import("@t3tools/contracts").MasterCatalogSlug>;
+  readonly attachedSubagents?: ReadonlyArray<import("@t3tools/contracts").MasterCatalogSlug>;
+  readonly subagentProfile?: import("@t3tools/contracts").MasterCatalogSlug | null;
   readonly launchedByMaster?: boolean;
   readonly initialMessage?: ThreadLaunchInitialMessage;
   readonly importedNativeThread?: {
@@ -1617,6 +1620,15 @@ const make = Effect.gen(function* () {
                 ...(input.activeWorkspace === undefined
                   ? {}
                   : { activeWorkspace: input.activeWorkspace }),
+                ...(input.attachedWorkflows === undefined
+                  ? {}
+                  : { attachedWorkflows: input.attachedWorkflows }),
+                ...(input.attachedSubagents === undefined
+                  ? {}
+                  : { attachedSubagents: input.attachedSubagents }),
+                ...(input.subagentProfile === undefined
+                  ? {}
+                  : { subagentProfile: input.subagentProfile }),
               })
             : threads.dispatch({
                 type: "thread.create",
@@ -1633,6 +1645,15 @@ const make = Effect.gen(function* () {
                 ...(input.activeWorkspace === undefined
                   ? {}
                   : { activeWorkspace: input.activeWorkspace }),
+                ...(input.attachedWorkflows === undefined
+                  ? {}
+                  : { attachedWorkflows: input.attachedWorkflows }),
+                ...(input.attachedSubagents === undefined
+                  ? {}
+                  : { attachedSubagents: input.attachedSubagents }),
+                ...(input.subagentProfile === undefined
+                  ? {}
+                  : { subagentProfile: input.subagentProfile }),
                 ...(input.launchedByMaster === true ? { launchedByMaster: true } : {}),
                 ...(input.toolOverrides === undefined
                   ? {}

@@ -5,6 +5,8 @@ import {
   buildAgentWorkspaceInstructionSections,
   buildMasterAssistantInstructions,
   buildMasterAssistantInstructionSections,
+  buildMasterAttachmentsInstructions,
+  buildMasterAttachmentsInstructionSections,
   buildRuntimeInstructions,
   PULL_REQUEST_LINKING_INSTRUCTIONS,
 } from "./runtimeInstructions.ts";
@@ -230,5 +232,71 @@ describe("buildRuntimeInstructions", () => {
       "Governing workspace (auto-loaded): coding (C:\\Users\\padyu\\workspaces\\coding)",
     );
     assert.notInclude(runtimeWithGoverning, "<agent_workspace_instructions");
+  });
+
+  it("formats attached workflows, custom subagents, subagent profile, and catalog under Codex's 3600B cap", () => {
+    const encoder = new TextEncoder();
+    const policy = {
+      masterAttachments: {
+        subagentProfile: {
+          slug: "ui-review",
+          name: "UI Reviewer",
+          description: "Checks rendered screens.",
+          relativePath: "subagents/ui-review.md",
+          body: "Inspect at 100% zoom.\n" + "Detail checklist item.\n".repeat(120),
+          readOnly: true,
+        },
+        workflows: [
+          {
+            slug: "frontend-polish",
+            name: "Frontend Polish",
+            description: "Build and visual review.",
+            relativePath: "workflows/frontend-polish.md",
+            body: "1. Build.\n2. Screenshot.",
+            subagents: ["ui-review"],
+          },
+        ],
+        subagents: [
+          {
+            slug: "ui-review",
+            name: "UI Reviewer",
+            description: "Checks rendered screens.",
+            relativePath: "subagents/ui-review.md",
+            model: "claude-sonnet-4-6",
+            isolation: "shared",
+            readOnly: true,
+          },
+        ],
+        catalogIndex: {
+          workflows: [
+            { slug: "frontend-polish", name: "Frontend Polish", description: "Build and review." },
+          ],
+          subagents: [
+            { slug: "ui-review", name: "UI Reviewer", description: "Checks rendered screens." },
+          ],
+        },
+      },
+    };
+
+    const full = buildMasterAttachmentsInstructions(policy);
+    assert.include(full, '<subagent_profile slug="ui-review"');
+    assert.include(full, 'read_only="true"');
+    assert.include(full, "<attached_workflows>");
+    assert.include(full, "<attached_subagents>");
+    assert.include(full, "<master_catalog>");
+
+    const sections = buildMasterAttachmentsInstructionSections(policy);
+    assert.isAbove(sections.length, 1);
+    for (const section of sections) {
+      assert.isAtMost(encoder.encode(section).length, 3_600);
+    }
+    assert.equal(sections.join("\n"), full);
+
+    const omitted = buildRuntimeInstructions({
+      harness: "Antigravity",
+      masterAttachments: false,
+      runtimePolicy: { cwd: "/work/app", ...policy },
+    });
+    assert.notInclude(omitted, "<attached_workflows>");
   });
 });

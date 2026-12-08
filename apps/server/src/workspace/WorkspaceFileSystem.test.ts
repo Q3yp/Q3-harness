@@ -682,5 +682,24 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         }
       }),
     );
+
+    it.effect("refuses to delete an in-workspace symlink without deleting its target file", () =>
+      Effect.gen(function* () {
+        if (!symlinksSupported) return;
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, "real.txt", "keep me\n");
+        yield* fileSystem.symlink(path.join(cwd, "real.txt"), path.join(cwd, "alias.txt"));
+
+        const error = yield* workspaceFileSystem
+          .deleteFile({ cwd, relativePath: "alias.txt" })
+          .pipe(Effect.flip);
+        expect(error).toBeInstanceOf(WorkspaceFileSystem.WorkspacePathNotFileError);
+        expect(yield* fileSystem.readFileString(path.join(cwd, "real.txt"))).toBe("keep me\n");
+        expect(yield* fileSystem.exists(path.join(cwd, "alias.txt"))).toBe(true);
+      }),
+    );
   });
 });

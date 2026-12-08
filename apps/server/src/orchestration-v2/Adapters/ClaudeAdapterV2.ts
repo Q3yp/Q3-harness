@@ -240,7 +240,10 @@ import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  buildMasterAttachmentsInstructions,
+  buildRuntimeInstructions,
+} from "@t3tools/provider-core/server/runtimeInstructions";
 import {
   mcpToolPresentation,
   normalizeMcpText,
@@ -2710,6 +2713,7 @@ export function makeClaudeQueryOptions(input: {
   readonly agentFeedback?: AgentFeedbackMode;
   readonly agentWorkspaces?: ProviderAdapter.ProviderAdapterV2AgentWorkspaces;
   readonly masterAssistant?: ProviderAdapter.ProviderAdapterV2MasterAssistant;
+  readonly masterAttachments?: ProviderAdapter.ProviderAdapterV2MasterAttachments;
   /** The thread's T3 MCP session holds the `device` capability. */
   readonly deviceToolsAvailable?: boolean;
   readonly tools?: ClaudeAgentSdkQueryTools;
@@ -2881,6 +2885,9 @@ export function makeClaudeQueryOptions(input: {
             ...(input.masterAssistant === undefined
               ? {}
               : { masterAssistant: input.masterAssistant }),
+            ...(input.masterAttachments === undefined
+              ? {}
+              : { masterAttachments: input.masterAttachments }),
           },
         }) +
           (input.mcpServers?.[CLAUDE_T3_MCP_SERVER] === undefined
@@ -6031,6 +6038,7 @@ interface ClaudeLiveQueryContext {
   readonly queryPolicyKey: string;
   readonly queryPolicyKeyWithoutWorkspace: string;
   readonly masterContextKey: string | undefined;
+  readonly masterAttachmentsContextKey: string | undefined;
   readonly workspaceContextKey: string | undefined;
   selection: CompiledClaudeModelSelection;
   // A model change made during a turn; applied when the turn settles, before a wake can start.
@@ -14803,6 +14811,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             turnInput.runtimePolicy.masterAssistant === undefined
               ? undefined
               : `${turnInput.runtimePolicy.masterAssistant.constitution ?? ""}\0${turnInput.runtimePolicy.masterAssistant.agentsInstructions ?? ""}`;
+          const currentMasterAttachmentsContextKey =
+            turnInput.runtimePolicy.masterAttachments === undefined
+              ? undefined
+              : buildMasterAttachmentsInstructions(turnInput.runtimePolicy);
           const currentWorkspaceContextKey =
             turnInput.runtimePolicy.agentWorkspaces?.governingWorkspace === undefined &&
             turnInput.runtimePolicy.agentWorkspaces?.activeWorkspace == null
@@ -14864,6 +14876,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ));
             const promptContextChanged =
               existing.masterContextKey !== currentMasterContextKey ||
+              existing.masterAttachmentsContextKey !== currentMasterAttachmentsContextKey ||
               existing.workspaceContextKey !== currentWorkspaceContextKey;
             if (promptContextChanged || (yield* liveProcessMissedTranscriptMessages(existing))) {
               if (keepsWork) {
@@ -15060,6 +15073,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(turnInput.runtimePolicy.masterAssistant === undefined
               ? {}
               : { masterAssistant: turnInput.runtimePolicy.masterAssistant }),
+            ...(turnInput.runtimePolicy.masterAttachments === undefined
+              ? {}
+              : { masterAttachments: turnInput.runtimePolicy.masterAttachments }),
             attachmentsDir,
             settings: adapterOptions.settings,
             // Delegated threads have no one typing, so they never ask for suggestions.
@@ -15163,6 +15179,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             queryPolicyKey: openedQueryPolicyKey,
             queryPolicyKeyWithoutWorkspace,
             masterContextKey: currentMasterContextKey,
+            masterAttachmentsContextKey: currentMasterAttachmentsContextKey,
             workspaceContextKey: currentWorkspaceContextKey,
             selection: compiledSelection,
             pendingSelection: undefined,

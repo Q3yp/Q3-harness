@@ -14,6 +14,7 @@ import {
   AgentFeedbackTrace,
 } from "./agentFeedback.ts";
 import { ThreadActiveWorkspace } from "./agentWorkspace.ts";
+import { MasterCatalogSlug } from "./master.ts";
 import {
   GitRefName,
   CheckpointId,
@@ -580,6 +581,12 @@ export const OrchestrationV2AppThread = Schema.Struct({
   worktreePath: Schema.NullOr(TrimmedNonEmptyString),
   /** Active Agent Workspace for this thread, overriding the effective working root without mutating worktreePath. */
   activeWorkspace: Schema.optional(Schema.NullOr(ThreadActiveWorkspace)),
+  /** Attached Master workflows (`~/.t3/master/workflows/<slug>.md`) injected into turns on this thread. */
+  attachedWorkflows: Schema.optional(Schema.Array(MasterCatalogSlug)),
+  /** Attached Master custom subagents (`~/.t3/master/subagents/<slug>.md`) exposed on this thread. */
+  attachedSubagents: Schema.optional(Schema.Array(MasterCatalogSlug)),
+  /** Custom subagent profile (`~/.t3/master/subagents/<slug>.md`) driving this thread's own behavior. */
+  subagentProfile: Schema.optional(Schema.NullOr(MasterCatalogSlug)),
   /** True when this top-level thread was launched from the Master assistant thread. */
   launchedByMaster: Schema.optional(Schema.Boolean),
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
@@ -2663,6 +2670,12 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   worktreePath: Schema.NullOr(TrimmedNonEmptyString),
   /** Active Agent Workspace for this thread, overriding the effective working root without mutating worktreePath. */
   activeWorkspace: Schema.optional(Schema.NullOr(ThreadActiveWorkspace)),
+  /** Attached Master workflows (`~/.t3/master/workflows/<slug>.md`) injected into turns on this thread. */
+  attachedWorkflows: Schema.optional(Schema.Array(MasterCatalogSlug)),
+  /** Attached Master custom subagents (`~/.t3/master/subagents/<slug>.md`) exposed on this thread. */
+  attachedSubagents: Schema.optional(Schema.Array(MasterCatalogSlug)),
+  /** Custom subagent profile (`~/.t3/master/subagents/<slug>.md`) driving this thread's own behavior. */
+  subagentProfile: Schema.optional(Schema.NullOr(MasterCatalogSlug)),
   /** True when this top-level thread was launched from the Master assistant thread. */
   launchedByMaster: Schema.optional(Schema.Boolean),
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
@@ -2825,6 +2838,9 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   titleRegeneration: OrchestrationV2ThreadShell.fields.titleRegeneration,
   lastTitleRegeneration: OrchestrationV2ThreadShell.fields.lastTitleRegeneration,
   activeWorkspace: OrchestrationV2ThreadShell.fields.activeWorkspace,
+  attachedWorkflows: OrchestrationV2ThreadShell.fields.attachedWorkflows,
+  attachedSubagents: OrchestrationV2ThreadShell.fields.attachedSubagents,
+  subagentProfile: OrchestrationV2ThreadShell.fields.subagentProfile,
   launchedByMaster: OrchestrationV2ThreadShell.fields.launchedByMaster,
   deletedAt: Schema.optionalKey(OrchestrationV2ThreadShell.fields.deletedAt),
 } satisfies Record<Exclude<keyof typeof OrchestrationV2ThreadShell.fields, "id">, unknown>);
@@ -3750,6 +3766,9 @@ export const OrchestrationV2Command = Schema.Union([
     branch: Schema.NullOr(GitRefName),
     worktreePath: Schema.NullOr(TrimmedNonEmptyString),
     activeWorkspace: Schema.optional(Schema.NullOr(ThreadActiveWorkspace)),
+    attachedWorkflows: Schema.optional(Schema.Array(MasterCatalogSlug)),
+    attachedSubagents: Schema.optional(Schema.Array(MasterCatalogSlug)),
+    subagentProfile: Schema.optional(Schema.NullOr(MasterCatalogSlug)),
     /** Only the server sets this when a top-level thread is launched from the Master assistant. */
     launchedByMaster: Schema.optional(Schema.Boolean),
     toolOverrides: Schema.optional(ThreadToolOverrides),
@@ -3917,6 +3936,9 @@ export const OrchestrationV2Command = Schema.Union([
     branch: Schema.optional(Schema.NullOr(GitRefName)),
     worktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
     activeWorkspace: Schema.optional(Schema.NullOr(ThreadActiveWorkspace)),
+    attachedWorkflows: Schema.optional(Schema.Array(MasterCatalogSlug)),
+    attachedSubagents: Schema.optional(Schema.Array(MasterCatalogSlug)),
+    subagentProfile: Schema.optional(Schema.NullOr(MasterCatalogSlug)),
     expectedWorktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
     expectedBranch: Schema.optional(Schema.NullOr(GitRefName)),
     /** A message queued in the same commit, so a workspace change cannot settle the thread first. */
@@ -4240,6 +4262,10 @@ export const OrchestrationV2Command = Schema.Union([
     worktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
     branch: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
     workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
+    attachedWorkflows: Schema.optional(Schema.Array(MasterCatalogSlug)),
+    attachedSubagents: Schema.optional(Schema.Array(MasterCatalogSlug)),
+    subagentProfile: Schema.optional(Schema.NullOr(MasterCatalogSlug)),
+    toolOverrides: Schema.optional(ThreadToolOverrides),
     // Defaults to settled_only; fire-and-forget wakes require always.
     completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
     createdAt: Schema.optional(Schema.DateTimeUtc),
@@ -4740,6 +4766,9 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   interactionMode: ProviderInteractionMode,
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   activeWorkspace: Schema.optional(Schema.NullOr(ThreadActiveWorkspace)),
+  attachedWorkflows: Schema.optional(Schema.Array(MasterCatalogSlug)),
+  attachedSubagents: Schema.optional(Schema.Array(MasterCatalogSlug)),
+  subagentProfile: Schema.optional(Schema.NullOr(MasterCatalogSlug)),
   initialMessage: Schema.optional(
     Schema.Struct({
       messageId: Schema.optional(MessageId),

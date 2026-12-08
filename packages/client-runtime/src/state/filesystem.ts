@@ -289,6 +289,18 @@ export function createFilesystemEnvironmentAtoms<R, E>(
       label: "environment-data:agent-workspaces:unregister",
       tag: WS_METHODS.agentWorkspacesUnregister,
     }),
+    /** Persistent change history for Master managed files and Dream consolidation passes. */
+    listMasterChangeHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:master:list-change-history",
+      tag: WS_METHODS.masterListChangeHistory,
+      staleTimeMs: 0,
+    }),
+    /** Live Master custom subagents (`subagents/*.md`) and workflows (`workflows/*.md`) catalog. */
+    listMasterCatalog: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:master:list-catalog",
+      tag: WS_METHODS.masterListCatalog,
+      staleTimeMs: 0,
+    }),
     /** A project's `worktreeLayout` commands as its `t3.json` holds them now, and whether each is approved. */
     layoutCommands: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:workspace:layout-commands",

@@ -131,6 +131,13 @@ import {
   WorkspaceTaskFolderResult,
 } from "./workspaceFolders.ts";
 import {
+  MasterError,
+  MasterListCatalogInput,
+  MasterListCatalogResult,
+  MasterListChangeHistoryInput,
+  MasterListChangeHistoryResult,
+} from "./master.ts";
+import {
   AgentWorkspaceError,
   AgentWorkspaceListInput,
   AgentWorkspaceListResult,
@@ -345,6 +352,9 @@ import {
   ProjectSearchEntriesError,
   ProjectSearchEntriesInput,
   ProjectSearchEntriesResult,
+  ProjectDeleteFileError,
+  ProjectDeleteFileInput,
+  ProjectDeleteFileResult,
   ProjectWriteFileError,
   ProjectWriteFileInput,
   ProjectWriteFileResult,
@@ -533,6 +543,7 @@ export const WS_METHODS = {
   projectsSearchContents: "projects.searchContents",
   projectsSearchEntries: "projects.searchEntries",
   projectsWriteFile: "projects.writeFile",
+  projectsDeleteFile: "projects.deleteFile",
   projectsMutate: "projects.mutate",
   projectsEnsureScratch: "projects.ensureScratch",
   projectsEnsureMaster: "projects.ensureMaster",
@@ -550,6 +561,8 @@ export const WS_METHODS = {
   agentWorkspacesList: "agentWorkspaces.list",
   agentWorkspacesRegister: "agentWorkspaces.register",
   agentWorkspacesUnregister: "agentWorkspaces.unregister",
+  masterListChangeHistory: "master.listChangeHistory",
+  masterListCatalog: "master.listCatalog",
   workspaceLayoutCommands: "workspace.layoutCommands",
   workspaceApproveLayoutCommands: "workspace.approveLayoutCommands",
   filesystemGetMetadata: "filesystem.getMetadata",
@@ -1805,6 +1818,12 @@ const WsProjectsWriteFileRpc = Rpc.make(WS_METHODS.projectsWriteFile, {
   error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectsDeleteFileRpc = Rpc.make(WS_METHODS.projectsDeleteFile, {
+  payload: ProjectDeleteFileInput,
+  success: ProjectDeleteFileResult,
+  error: Schema.Union([ProjectDeleteFileError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectsMutateRpc = Rpc.make(WS_METHODS.projectsMutate, {
   payload: ProjectMutation,
   success: Project,
@@ -1912,6 +1931,18 @@ const WsAgentWorkspacesUnregisterRpc = Rpc.make(WS_METHODS.agentWorkspacesUnregi
   payload: AgentWorkspaceUnregisterInput,
   success: AgentWorkspaceUnregisterResult,
   error: Schema.Union([AgentWorkspaceError, EnvironmentAuthorizationError]),
+});
+
+const WsMasterListChangeHistoryRpc = Rpc.make(WS_METHODS.masterListChangeHistory, {
+  payload: MasterListChangeHistoryInput,
+  success: MasterListChangeHistoryResult,
+  error: Schema.Union([MasterError, EnvironmentAuthorizationError]),
+});
+
+const WsMasterListCatalogRpc = Rpc.make(WS_METHODS.masterListCatalog, {
+  payload: MasterListCatalogInput,
+  success: MasterListCatalogResult,
+  error: Schema.Union([MasterError, EnvironmentAuthorizationError]),
 });
 
 const WsWorkspaceLayoutCommandsRpc = Rpc.make(WS_METHODS.workspaceLayoutCommands, {
@@ -2905,6 +2936,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsCreateFromThreadRpc,
   WsThreadsMoveWorkspaceRpc,
   WsProjectsWriteFileRpc,
+  WsProjectsDeleteFileRpc,
   WsProjectsMutateRpc,
   WsShellOpenInEditorRpc,
   WsFilesystemBrowseRpc,
@@ -3014,4 +3046,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsAgentWorkspacesListRpc,
   WsAgentWorkspacesRegisterRpc,
   WsAgentWorkspacesUnregisterRpc,
+  WsMasterListChangeHistoryRpc,
+  WsMasterListCatalogRpc,
 ).middleware(RpcScopeAuthorization);

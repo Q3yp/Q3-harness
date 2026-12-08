@@ -79,39 +79,38 @@ function useMasterAssistantBase() {
       return;
     }
     setIsOpening(true);
-    try {
-      let targetProject = masterProject;
-      if (targetProject === null) {
-        const command = projectEnvironment.openMaster;
-        const result = await runAtomCommand(
-          registry,
-          command,
-          { environmentId: masterEnvironmentId, input: {} },
-          { label: command.label, reportFailure: false, reportDefect: true },
-        );
-        if (result._tag === "Failure") {
-          if (!isAtomCommandInterrupted(result)) {
-            toastManager.add(
-              stackedThreadToast({
-                type: "error",
-                title: m(msg("Could not open Master")),
-                description:
-                  thrownErrorMessage(squashAtomCommandFailure(result), m) ??
-                  m(msg("An error occurred.")),
-              }),
-            );
-          }
-          return;
+    let targetProject = masterProject;
+    if (targetProject === null) {
+      const command = projectEnvironment.openMaster;
+      const result = await runAtomCommand(
+        registry,
+        command,
+        { environmentId: masterEnvironmentId, input: {} },
+        { label: command.label, reportFailure: false, reportDefect: true },
+      );
+      if (result._tag === "Failure") {
+        if (!isAtomCommandInterrupted(result)) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: m(msg("Could not open Master")),
+              description:
+                thrownErrorMessage(squashAtomCommandFailure(result), m) ??
+                m(msg("An error occurred.")),
+            }),
+          );
         }
-        targetProject = result.value;
+        setIsOpening(false);
+        return;
       }
-      await handleNewThread(scopeProjectRef(targetProject.environmentId, targetProject.id), {
-        activeWorkspace: null,
-        envMode: "local",
-      });
-    } finally {
-      setIsOpening(false);
+      targetProject = result.value;
     }
+    await handleNewThread(scopeProjectRef(targetProject.environmentId, targetProject.id), {
+      activeWorkspace: null,
+      envMode: "local",
+    }).finally(() => {
+      setIsOpening(false);
+    });
   };
 
   return {

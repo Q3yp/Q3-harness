@@ -15,6 +15,7 @@ import {
   isDelegatedAppThread,
   isListedThreadLineage,
   isOrchestrationV2WorkActive,
+  type MasterCatalogSlug,
   MessageId,
   OrchestrationV2StopWorkflowError,
   type OrchestrationV2StopWorkflowInput,
@@ -191,6 +192,10 @@ export interface ThreadManagementSendInput {
   readonly freshContext?: boolean;
   /** Ask the run for a result as data matching this JSON Schema; it is queued, never steered. */
   readonly outputSchema?: Readonly<Record<string, Schema.Json>>;
+  /** Optional Master workflow/subagent attachment updates applied only after send preconditions pass. */
+  readonly attachedWorkflows?: ReadonlyArray<MasterCatalogSlug>;
+  readonly attachedSubagents?: ReadonlyArray<MasterCatalogSlug>;
+  readonly attachmentsCommandId?: CommandId;
   readonly createdBy: OrchestrationV2Actor;
   readonly creationSource: OrchestrationV2CreationSource;
 }
@@ -952,13 +957,21 @@ const make = Effect.gen(function* () {
     const steerableRun = mode === "queue" ? undefined : latestSteerableRun(target);
     const explicitSteer = mode === "steer" || mode === "restart";
     const missingSteeringTarget = explicitSteer && steerableRun === undefined;
+    const isReplay = yield* hasReceipt(input.commandId);
     // A command receipt outlives its target turn. Dispatch validates and replays it.
-    if (missingSteeringTarget && !(yield* hasReceipt(input.commandId))) {
+    if (missingSteeringTarget && !isReplay) {
       return yield* new ThreadManagementNoSteerableRunError({
         threadId: input.threadId,
         mode,
       });
     }
+
+    const effectiveInstanceId = (input.modelSelection ?? target.thread.modelSelection).instanceId;
+    yield* assertProviderInstanceEnabled({
+      projectId: target.thread.projectId,
+      commandId: input.commandId,
+      instanceId: effectiveInstanceId,
+    });
 
     let dispatchMode: Extract<
       OrchestrationV2Command,
@@ -996,6 +1009,23 @@ const make = Effect.gen(function* () {
             ),
           ),
         );
+    }
+
+    if (
+      !isReplay &&
+      (input.attachedWorkflows !== undefined || input.attachedSubagents !== undefined)
+    ) {
+      yield* dispatch({
+        type: "thread.metadata.update",
+        commandId: input.attachmentsCommandId ?? CommandId.make(`${input.commandId}:attachments`),
+        threadId: input.threadId,
+        ...(input.attachedWorkflows === undefined
+          ? {}
+          : { attachedWorkflows: input.attachedWorkflows }),
+        ...(input.attachedSubagents === undefined
+          ? {}
+          : { attachedSubagents: input.attachedSubagents }),
+      });
     }
 
     const dispatched = yield* dispatch({

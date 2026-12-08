@@ -19,6 +19,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as ServerSettings from "../serverSettings.ts";
 import * as AgentWorkspaceService from "../workspace/AgentWorkspaceService.ts";
 import * as MasterAssistantService from "../workspace/MasterAssistantService.ts";
+import * as MasterCatalogService from "../workspace/MasterCatalogService.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 
@@ -148,6 +149,9 @@ export const layerFromProjectStore: Layer.Layer<
     const masterAssistantService = Option.getOrUndefined(
       yield* Effect.serviceOption(MasterAssistantService.MasterAssistantService),
     );
+    const masterCatalogService = Option.getOrUndefined(
+      yield* Effect.serviceOption(MasterCatalogService.MasterCatalogService),
+    );
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
     // The same ceiling the orchestrator enforces, fixed for the server's life.
@@ -241,6 +245,65 @@ export const layerFromProjectStore: Layer.Layer<
                 ),
               )
             : undefined;
+        const resolvedAttachments =
+          masterCatalogService === undefined
+            ? undefined
+            : yield* masterCatalogService.resolveThreadAttachments({
+                attachedWorkflows: input.thread.attachedWorkflows,
+                attachedSubagents: input.thread.attachedSubagents,
+                subagentProfile: input.thread.subagentProfile,
+                includeCatalogIndex: isMasterAssistant,
+              });
+        const hasMasterAttachments =
+          resolvedAttachments !== undefined &&
+          (resolvedAttachments.workflows.length > 0 ||
+            resolvedAttachments.subagents.length > 0 ||
+            resolvedAttachments.subagentProfile !== null ||
+            resolvedAttachments.catalogIndex !== undefined);
+        const masterAttachments: ProviderAdapter.ProviderAdapterV2MasterAttachments | undefined =
+          hasMasterAttachments
+            ? {
+                workflows: resolvedAttachments.workflows.map((workflow) => ({
+                  slug: workflow.slug,
+                  name: workflow.name,
+                  description: workflow.description,
+                  relativePath: workflow.relativePath,
+                  body: workflow.body,
+                  ...(workflow.subagents === undefined ? {} : { subagents: workflow.subagents }),
+                })),
+                subagents: resolvedAttachments.subagents.map((subagent) => ({
+                  slug: subagent.slug,
+                  name: subagent.name,
+                  description: subagent.description,
+                  relativePath: subagent.relativePath,
+                  ...(subagent.model === undefined ? {} : { model: subagent.model }),
+                  ...(subagent.runtimeMode === undefined
+                    ? {}
+                    : { runtimeMode: subagent.runtimeMode }),
+                  ...(subagent.interactionMode === undefined
+                    ? {}
+                    : { interactionMode: subagent.interactionMode }),
+                  ...(subagent.isolation === undefined ? {} : { isolation: subagent.isolation }),
+                  ...(subagent.readOnly === undefined ? {} : { readOnly: subagent.readOnly }),
+                })),
+                subagentProfile:
+                  resolvedAttachments.subagentProfile === null
+                    ? null
+                    : {
+                        slug: resolvedAttachments.subagentProfile.slug,
+                        name: resolvedAttachments.subagentProfile.name,
+                        description: resolvedAttachments.subagentProfile.description,
+                        relativePath: resolvedAttachments.subagentProfile.relativePath,
+                        body: resolvedAttachments.subagentProfile.body,
+                        ...(resolvedAttachments.subagentProfile.readOnly === undefined
+                          ? {}
+                          : { readOnly: resolvedAttachments.subagentProfile.readOnly }),
+                      },
+                ...(resolvedAttachments.catalogIndex === undefined
+                  ? {}
+                  : { catalogIndex: resolvedAttachments.catalogIndex }),
+              }
+            : undefined;
         const runtimeWorkspaceCatalog =
           agentWorkspaceService === undefined
             ? undefined
@@ -298,6 +361,7 @@ export const layerFromProjectStore: Layer.Layer<
                 },
               }
             : {}),
+          ...(masterAttachments === undefined ? {} : { masterAttachments }),
           ...(hasAgentWorkspaces
             ? {
                 agentWorkspaces: {

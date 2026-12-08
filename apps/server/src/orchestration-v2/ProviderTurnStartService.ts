@@ -93,6 +93,20 @@ import {
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+
+export function shouldDeliverTurnThroughHandoffs(input: {
+  readonly carriesPendingContext: boolean;
+  readonly isMasterDream: boolean;
+  readonly isMasterInit: boolean;
+  readonly hasMasterAssistant: boolean;
+}): boolean {
+  return (
+    input.carriesPendingContext ||
+    input.isMasterDream ||
+    input.isMasterInit ||
+    input.hasMasterAssistant
+  );
+}
 import {
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
@@ -2401,7 +2415,9 @@ export const layer: Layer.Layer<
         retryHandoff.attachments.length > 0 ||
         sideChatHandoff !== undefined ||
         restartNote !== "" ||
-        noteContinuation;
+        noteContinuation ||
+        isMasterDream ||
+        isMasterInit;
       // Pending context turns the resume into a prompted turn, which needs no native resume.
       if (
         manualResume &&
@@ -2740,6 +2756,17 @@ export const layer: Layer.Layer<
           ) {
             yield* masterMemory.clearSurfaced(projection.thread.id);
           }
+          if (
+            !compact &&
+            !isDreamSideChat &&
+            !isMasterDream &&
+            masterMemory !== undefined &&
+            turnInput.runtimePolicy.masterAssistant !== undefined
+          ) {
+            yield* masterMemory
+              .beginTurnSnapshot(turnInput.runtimePolicy.masterAssistant.path, run.id)
+              .pipe(Effect.ignore);
+          }
           // SOUL.md, AGENT.md, USER.md, and MEMORY.md are auto-assembled into AGENTS.md and loaded
           // persistently across compaction; per-turn memory injection only recalls relevant memory/*.md topic files.
           const masterMemoryContext =
@@ -3026,7 +3053,12 @@ export const layer: Layer.Layer<
               }),
         ),
       );
-      const deliverySession = carriesPendingContext
+      const deliverySession = shouldDeliverTurnThroughHandoffs({
+        carriesPendingContext,
+        isMasterDream,
+        isMasterInit,
+        hasMasterAssistant: resolvedRuntimePolicy.masterAssistant !== undefined,
+      })
         ? makeDeliverySession(session, startWithHandoffs)
         : session;
       return runExecution.startRootRun({
