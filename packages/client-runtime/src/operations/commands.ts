@@ -842,6 +842,21 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
   },
 );
 
+export interface ResetThreadContextInput {
+  readonly commandId?: CommandId;
+  readonly threadId: ThreadId;
+}
+
+export const resetThreadContext = Effect.fn("EnvironmentCommands.resetThreadContext")(function* (
+  input: ResetThreadContextInput,
+) {
+  return yield* dispatch({
+    type: "thread.context.reset",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+  });
+});
+
 export const setThreadRuntimeMode = Effect.fn("EnvironmentCommands.setThreadRuntimeMode")(
   function* (input: SetThreadRuntimeModeInput) {
     return yield* dispatch({

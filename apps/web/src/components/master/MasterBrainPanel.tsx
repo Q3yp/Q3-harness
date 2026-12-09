@@ -3,28 +3,41 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { masterSectionForRelativePath } from "@t3tools/shared/masterPaths";
+import * as DateTime from "effect/DateTime";
 import { T, useGT, useMessages } from "gt-react";
-import { MoonIcon, PlusIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  BotIcon,
+  BrainIcon,
+  FileDiffIcon,
+  FileTextIcon,
+  MoonIcon,
+  PlusIcon,
+  ShieldIcon,
+  WorkflowIcon,
+} from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
+import { useClientSettings } from "~/hooks/useSettings";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import {
   useRightPanelStore,
   type MasterBrainSection,
   type MasterInlineDiffPayload,
 } from "~/rightPanelStore";
+import { useThreadRelationshipShells } from "~/state/entities";
 import { useEnvironmentMasterCatalog, useEnvironmentMasterChangeHistory } from "~/state/master";
 import { projectEnvironment } from "~/state/projects";
 import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
+import { formatDayAwareTimestamp } from "~/timestampFormat";
 import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
 import { toastManager } from "../ui/toast";
-import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { MasterCatalogSection, type MasterCatalogKind } from "./MasterCatalogSection";
 import { MasterDiffSection } from "./MasterDiffSection";
 import {
@@ -39,6 +52,12 @@ import {
   MasterPrinciplesSection,
   type CorePrincipleRelativePath,
 } from "./MasterPrinciplesSection";
+import {
+  filterChangeHistoryForBucket,
+  parseChangeTimestampMs,
+  useMasterChangeBadgeStore,
+  type MasterChangeBadgeBucket,
+} from "./masterChangeBadgeStore";
 import {
   formatIsoDateToday,
   parseMasterMemoryMarkdown,
@@ -60,6 +79,37 @@ function isCorePrinciplePath(value: string | undefined): value is CorePrincipleR
   return value === "AGENT.md" || value === "USER.md" || value === "SOUL.md";
 }
 
+function isChangeBadgeBucket(section: MasterBrainSection): section is MasterChangeBadgeBucket {
+  return (
+    section === "constitution" ||
+    section === "principles" ||
+    section === "memory" ||
+    section === "dream"
+  );
+}
+
+function sectionHeaderMeta(section: MasterBrainSection): {
+  readonly icon: typeof BrainIcon;
+  readonly label: ReactNode;
+} {
+  switch (section) {
+    case "constitution":
+      return { icon: ShieldIcon, label: <T>Constitution</T> };
+    case "principles":
+      return { icon: FileTextIcon, label: <T>Rules & principles</T> };
+    case "memory":
+      return { icon: BrainIcon, label: <T context="Master assistant memory">Memory</T> };
+    case "dream":
+      return { icon: MoonIcon, label: <T>Dream</T> };
+    case "subagents":
+      return { icon: BotIcon, label: <T>Custom agents</T> };
+    case "workflows":
+      return { icon: WorkflowIcon, label: <T>Workflows</T> };
+    case "diff":
+      return { icon: FileDiffIcon, label: <T>Changes</T> };
+  }
+}
+
 export function MasterBrainPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly masterThreadRef: ScopedThreadRef;
@@ -68,11 +118,13 @@ export function MasterBrainPanel(props: {
   readonly initialFilePath?: string | undefined;
   readonly initialChangeId?: string | undefined;
   readonly initialInlineDiff?: MasterInlineDiffPayload | undefined;
+  readonly initialShowChanges?: boolean | undefined;
   readonly revealRequestId?: number | undefined;
   readonly onTriggerDream: () => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const timestampFormat = useClientSettings((s) => s.timestampFormat);
   const readFileRunner = useAtomQueryRunner(projectEnvironment.readFile, {
     label: "master inspector read file",
     reportFailure: false,
@@ -97,10 +149,13 @@ export function MasterBrainPanel(props: {
     workflows,
     refresh: refreshCatalog,
   } = useEnvironmentMasterCatalog(props.environmentId);
+  const relationshipShells = useThreadRelationshipShells(props.masterThreadRef);
+  const markBucketSeen = useMasterChangeBadgeStore((state) => state.markSeen);
 
   const [activeSection, setActiveSection] = useState<MasterBrainSection>(
     props.initialSection ?? "principles",
   );
+  const [showingChanges, setShowingChanges] = useState<boolean>(props.initialShowChanges === true);
   const [handledRevealId, setHandledRevealId] = useState<number | undefined>(undefined);
   const [refreshTick, setRefreshTick] = useState(0);
 
@@ -157,10 +212,12 @@ export function MasterBrainPanel(props: {
       (props.initialFilePath && props.initialFilePath !== "__new__"
         ? masterSectionForRelativePath(props.initialFilePath)
         : activeSection);
+    const nextShowChanges = props.initialShowChanges === true;
     setActiveSection(nextSection);
+    setShowingChanges(nextShowChanges);
     resetEditors();
 
-    if (nextSection === "diff") {
+    if (nextSection === "diff" || nextShowChanges) {
       setSelectedChangeId(props.initialChangeId ?? null);
       setSelectedDiffFilePath(props.initialFilePath ?? props.initialInlineDiff?.filePath ?? null);
       setActiveInlineDiff(props.initialInlineDiff ?? null);
@@ -289,6 +346,51 @@ export function MasterBrainPanel(props: {
   const memoryIndexContents =
     memoryIndexQuery.data?.exists !== false ? (memoryIndexQuery.data?.contents ?? "") : "";
 
+  const scopedChangeHistory = isChangeBadgeBucket(activeSection)
+    ? filterChangeHistoryForBucket(changeHistory, activeSection)
+    : changeHistory;
+
+  const dreamSessions = (() => {
+    const list: Array<{
+      readonly threadId: ThreadId;
+      readonly title: string;
+      readonly updatedAt: string;
+      readonly running: boolean;
+    }> = relationshipShells
+      .filter(
+        (shell) =>
+          shell.lineage.parentThreadId === props.masterThreadRef.threadId &&
+          shell.lineage.sideChatKind === "dream",
+      )
+      .toSorted(
+        (left, right) =>
+          DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
+      )
+      .map((shell) => ({
+        threadId: shell.id,
+        title: shell.title,
+        updatedAt: DateTime.formatIso(shell.updatedAt),
+        running:
+          shell.status === "running" || shell.status === "starting" || shell.status === "preparing",
+      }));
+    const seen = new Set<ThreadId>(list.map((entry) => entry.threadId));
+    for (const entry of changeHistory) {
+      if (entry.kind !== "dream" || !entry.threadId || seen.has(entry.threadId)) continue;
+      seen.add(entry.threadId);
+      list.push({
+        threadId: entry.threadId,
+        title: entry.summary ?? gt`Dream consolidation`,
+        updatedAt: entry.createdAt,
+        running: false,
+      });
+    }
+    return list;
+  })();
+
+  const openDreamSession = (dreamThreadId: ThreadId) => {
+    useRightPanelStore.getState().openThread(props.masterThreadRef, dreamThreadId);
+  };
+
   const refreshAll = () => {
     memoryDirQuery.refresh();
     memoryIndexQuery.refresh();
@@ -373,6 +475,7 @@ export function MasterBrainPanel(props: {
   const jumpToFile = (relativePath: string) => {
     const targetSection = masterSectionForRelativePath(relativePath);
     setActiveSection(targetSection);
+    setShowingChanges(false);
     resetEditors();
     if (targetSection === "principles") {
       const upper = relativePath.toUpperCase();
@@ -384,6 +487,10 @@ export function MasterBrainPanel(props: {
     } else if (targetSection === "workflows") {
       setSelectedWorkflowPath(relativePath);
     }
+    useRightPanelStore.getState().openMasterBrain(props.masterThreadRef, {
+      section: targetSection,
+      filePath: relativePath,
+    });
   };
 
   const openCatalogEditor = (relativePath: string) => {
@@ -399,18 +506,6 @@ export function MasterBrainPanel(props: {
     });
   };
 
-  const showDiffNav =
-    activeSection === "diff" || changeHistory.length > 0 || activeInlineDiff !== null;
-
-  const navItems: ReadonlyArray<{ readonly id: MasterBrainSection; readonly label: ReactNode }> = [
-    ...(showDiffNav ? [{ id: "diff" as const, label: <T>Changes</T> }] : []),
-    { id: "constitution", label: <T>Constitution</T> },
-    { id: "principles", label: <T>Principles</T> },
-    { id: "memory", label: <T context="Master assistant memory">Memory</T> },
-    { id: "subagents", label: <T>Agents</T> },
-    { id: "workflows", label: <T>Workflows</T> },
-  ];
-
   const startCreatingCatalog = (kind: MasterCatalogKind) => {
     if (kind === "subagents") setSelectedSubagentPath(null);
     else setSelectedWorkflowPath(null);
@@ -420,85 +515,107 @@ export function MasterBrainPanel(props: {
     setCatalogDraftContents(kind === "subagents" ? SUBAGENT_TEMPLATE : WORKFLOW_TEMPLATE);
   };
 
-  const hasHeaderActions =
-    activeSection === "memory" || activeSection === "subagents" || activeSection === "workflows";
+  const openScopedChanges = () => {
+    if (isChangeBadgeBucket(activeSection) && scopedChangeHistory[0]) {
+      const latestAtMs = Math.max(
+        ...scopedChangeHistory.map((entry) => parseChangeTimestampMs(entry.createdAt)),
+      );
+      markBucketSeen(props.environmentId, activeSection, latestAtMs);
+      setSelectedChangeId(scopedChangeHistory[0].id);
+      setSelectedDiffFilePath(scopedChangeHistory[0].files[0]?.path ?? null);
+      setActiveInlineDiff(null);
+    }
+    setShowingChanges(true);
+  };
+
+  const renderDiffView = activeSection === "diff" || showingChanges;
+  const headerMeta = sectionHeaderMeta(activeSection);
+  const HeaderIcon = headerMeta.icon;
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border/65 px-3 py-1.5">
-        <ToggleGroup
-          variant="default"
-          size="compact"
-          className="max-w-full flex-wrap"
-          value={[activeSection]}
-          onValueChange={(values) => {
-            const next = values[0] as MasterBrainSection | undefined;
-            if (!next) return;
-            setActiveSection(next);
-            resetEditors();
-            if (next === "diff" && selectedChangeId === null && changeHistory[0]) {
-              setSelectedChangeId(changeHistory[0].id);
-              setActiveInlineDiff(null);
-            }
-            useRightPanelStore.getState().openMasterBrain(props.masterThreadRef, { section: next });
-          }}
-        >
-          {navItems.map((item) => (
-            <ToggleGroupItem key={item.id} value={item.id}>
-              {item.label}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
+    <div
+      className="flex h-full min-h-0 flex-col bg-background text-foreground"
+      data-master-brain-view={activeSection}
+    >
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/65 px-3 py-2">
+        <div className="flex min-w-0 items-center gap-2">
+          {showingChanges && activeSection !== "diff" ? (
+            <Button
+              variant="ghost-muted"
+              size="xs"
+              onClick={() => setShowingChanges(false)}
+              aria-label={gt`Back`}
+            >
+              <ArrowLeftIcon aria-hidden />
+              <span>{headerMeta.label}</span>
+            </Button>
+          ) : (
+            <div className="flex min-w-0 items-center gap-2 text-xs font-medium text-foreground">
+              <HeaderIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              <span className="truncate">{headerMeta.label}</span>
+            </div>
+          )}
+        </div>
 
-        {hasHeaderActions ? (
-          <div className="ml-auto flex shrink-0 items-center gap-1">
-            {activeSection === "memory" ? (
-              <>
-                <Button
-                  variant="ghost-muted"
-                  size="xs"
-                  onClick={props.onTriggerDream}
-                  aria-label={gt`Run Dream consolidation`}
-                >
-                  <MoonIcon aria-hidden />
-                  <span>
-                    <T>Dream</T>
-                  </span>
-                </Button>
-                <Button
-                  variant="ghost-muted"
-                  size="icon-xs"
-                  onClick={() => {
-                    setSelectedMemoryPath(null);
-                    setEditingMemory(false);
-                    setCreatingMemory(true);
-                    setMemoryDraftSlug("");
-                    setMemoryDraftContents(MEMORY_NOTE_TEMPLATE());
-                  }}
-                  aria-label={gt`New memory note`}
-                >
-                  <PlusIcon aria-hidden />
-                </Button>
-              </>
-            ) : null}
+        <div className="flex shrink-0 items-center gap-1">
+          {!renderDiffView &&
+          isChangeBadgeBucket(activeSection) &&
+          scopedChangeHistory.length > 0 ? (
+            <Button variant="ghost-muted" size="xs" onClick={openScopedChanges}>
+              <FileDiffIcon aria-hidden />
+              <span>
+                <T>Changes</T>
+              </span>
+            </Button>
+          ) : null}
 
-            {activeSection === "subagents" || activeSection === "workflows" ? (
-              <Button
-                variant="ghost-muted"
-                size="icon-xs"
-                onClick={() => startCreatingCatalog(activeSection)}
-                aria-label={activeSection === "subagents" ? gt`New custom agent` : gt`New workflow`}
-              >
-                <PlusIcon aria-hidden />
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
+          {!renderDiffView && activeSection === "dream" ? (
+            <Button
+              variant="ghost-muted"
+              size="xs"
+              onClick={props.onTriggerDream}
+              aria-label={gt`Run Dream consolidation`}
+            >
+              <MoonIcon aria-hidden />
+              <span>
+                <T>Run Dream</T>
+              </span>
+            </Button>
+          ) : null}
+
+          {!renderDiffView && activeSection === "memory" ? (
+            <Button
+              variant="ghost-muted"
+              size="icon-xs"
+              onClick={() => {
+                setSelectedMemoryPath(null);
+                setEditingMemory(false);
+                setCreatingMemory(true);
+                setMemoryDraftSlug("");
+                setMemoryDraftContents(MEMORY_NOTE_TEMPLATE());
+              }}
+              aria-label={gt`New memory note`}
+            >
+              <PlusIcon aria-hidden />
+            </Button>
+          ) : null}
+
+          {!renderDiffView && (activeSection === "subagents" || activeSection === "workflows") ? (
+            <Button
+              variant="ghost-muted"
+              size="icon-xs"
+              onClick={() => startCreatingCatalog(activeSection)}
+              aria-label={activeSection === "subagents" ? gt`New custom agent` : gt`New workflow`}
+            >
+              <PlusIcon aria-hidden />
+            </Button>
+          ) : null}
+        </div>
       </div>
 
-      {activeSection === "diff" ? (
+      {renderDiffView ? (
         <MasterDiffSection
-          changeHistory={changeHistory}
+          changeHistory={scopedChangeHistory}
           selectedChangeId={selectedChangeId}
           selectedDiffFilePath={selectedDiffFilePath}
           activeInlineDiff={activeInlineDiff}
@@ -597,6 +714,45 @@ export function MasterBrainPanel(props: {
                   })
                 }
               />
+            ) : null}
+
+            {activeSection === "dream" ? (
+              <div className="space-y-4">
+                {dreamSessions.length > 0 ? (
+                  <div className="divide-y divide-border/60 rounded-xl border border-border/65">
+                    {dreamSessions.map((session) => (
+                      <button
+                        key={session.threadId}
+                        type="button"
+                        onClick={() => openDreamSession(session.threadId)}
+                        className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-muted/45"
+                      >
+                        <MoonIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                        <span className="min-w-0 flex-1 truncate text-sm text-foreground">
+                          {session.title}
+                        </span>
+                        {session.running ? (
+                          <span className="size-1.5 shrink-0 rounded-full bg-primary" />
+                        ) : (
+                          <span className="shrink-0 font-mono text-2xs tabular-nums text-muted-foreground">
+                            {formatDayAwareTimestamp(
+                              session.updatedAt,
+                              timestampFormat,
+                              undefined,
+                              undefined,
+                              messages,
+                            )}
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="py-10 text-center text-sm text-muted-foreground">
+                    <T>No Dream sessions recorded yet.</T>
+                  </div>
+                )}
+              </div>
             ) : null}
 
             {activeSection === "subagents" || activeSection === "workflows" ? (

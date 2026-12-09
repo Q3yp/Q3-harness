@@ -308,6 +308,7 @@ export function RightPanelSurfaceContent(props: {
           initialFilePath={surface.filePath}
           initialChangeId={surface.changeId}
           initialInlineDiff={surface.inlineDiff}
+          initialShowChanges={surface.showChanges}
           revealRequestId={surface.revealRequestId}
           onTriggerDream={props.master?.onTriggerDream ?? (() => {})}
         />

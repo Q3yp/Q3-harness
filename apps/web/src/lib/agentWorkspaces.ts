@@ -146,8 +146,8 @@ export function flattenEntriesByAgentWorkspace<
   readonly entries: ReadonlyArray<T>;
   readonly workspaces: ReadonlyArray<W>;
   readonly getPath: (entry: T) => string | null;
-  readonly mapWorkspace: (workspace: W, exactEntry: T | undefined) => R;
-  readonly mapEntry: (entry: T, nestedUnderWorkspace: boolean) => R | null;
+  readonly mapWorkspace: (workspace: W, exactEntry: T | undefined, childCount: number) => R;
+  readonly mapEntry: (entry: T, nestedUnderWorkspace: boolean, parentWorkspace?: W) => R | null;
 }): {
   readonly items: Array<R>;
   readonly exactByWorkspacePath: Map<string, T>;
@@ -159,9 +159,12 @@ export function flattenEntriesByAgentWorkspace<
   });
   const items: Array<R> = [];
   for (const workspace of input.workspaces) {
-    items.push(input.mapWorkspace(workspace, exactByWorkspacePath.get(workspace.path)));
-    for (const entry of nestedByWorkspacePath.get(workspace.path) ?? []) {
-      const mapped = input.mapEntry(entry, true);
+    const nested = nestedByWorkspacePath.get(workspace.path) ?? [];
+    items.push(
+      input.mapWorkspace(workspace, exactByWorkspacePath.get(workspace.path), nested.length),
+    );
+    for (const entry of nested) {
+      const mapped = input.mapEntry(entry, true, workspace);
       if (mapped !== null) items.push(mapped);
     }
   }

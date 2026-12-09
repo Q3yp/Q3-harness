@@ -201,8 +201,9 @@ function buildAntigravitySessionSystemPromptAppend(
     effectiveCwd,
     runtimePolicy,
   );
+  const isMaster = runtimePolicy.masterAssistant !== undefined;
   return [
-    PULL_REQUEST_LINKING_INSTRUCTIONS,
+    ...(isMaster ? [] : [PULL_REQUEST_LINKING_INSTRUCTIONS]),
     ...(masterAssistant === "" ? [] : [masterAssistant]),
     ...(masterAgentsInstructions === "" ? [] : [masterAgentsInstructions]),
     ...(masterAttachments === "" ? [] : [masterAttachments]),

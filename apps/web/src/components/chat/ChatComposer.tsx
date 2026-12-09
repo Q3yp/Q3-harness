@@ -478,6 +478,8 @@ export interface ChatComposerProps {
   isMasterThread?: boolean;
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   onFreshSession?: (() => void) | undefined;
+  /** Immediately resets Master's server-side context boundary (`/new`). */
+  onResetContext?: (() => void) | undefined;
   environmentUnavailable: {
     readonly label: string;
     readonly connection: EnvironmentConnectionPresentation;
@@ -1389,6 +1391,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     sideChatAvailable: props.sideChatAvailable === true,
     sideChatDisabledReason: props.sideChatDisabledReason ?? null,
     offersMasterDream: props.offersMasterDream === true,
+    resetContextAvailable: props.onResetContext !== undefined,
     freshSessionAvailable: props.onFreshSession !== undefined,
     compactSlashCommandAvailable,
     selectedProvider,
@@ -2303,6 +2306,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
         return;
       }
+      if (item.command === "new") {
+        const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
+          expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+        });
+        if (applied) {
+          setComposerHighlightedItemId(null);
+          props.onResetContext?.();
+        }
+        return;
+      }
       if (item.command === "clear") {
         const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
           expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
@@ -3063,6 +3076,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     usageLimits: props.onUsageLimitsCommand !== undefined,
     codexFeedback: codexFeedbackOffered,
     freshSession: props.onFreshSession !== undefined,
+    resetContext: props.onResetContext !== undefined,
   });
   // `/feedback` runs with a pending reply too, which then stays in the bar.
   const feedbackRunsLocally =

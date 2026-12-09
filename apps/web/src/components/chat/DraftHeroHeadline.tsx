@@ -8,7 +8,14 @@ import {
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { T, useGT, Var } from "gt-react";
-import { FolderPlusIcon, LayersIcon, ListTreeIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  CircleDashedIcon,
+  FolderPlusIcon,
+  LayersIcon,
+  ListTreeIcon,
+} from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 
@@ -63,15 +70,20 @@ import { DraftProjectName } from "./DraftProjectName";
 import { DraftHeroProjectHeading } from "./DraftHeroProjectHeading";
 import { TriageDraftHero } from "./TriageDraftHero";
 
+const NO_PROJECT_VALUE = "no-project";
 const ADD_PROJECT_VALUE = "add-project";
 const WORKSPACE_ITEM_PREFIX = "workspace:";
 
 interface PickerItem {
   readonly value: string;
   readonly label: string;
-  readonly kind: "workspace" | "project" | "add-project";
+  readonly kind: "no-project" | "workspace" | "project" | "add-project";
   readonly description?: string | undefined;
   readonly nestedUnderWorkspace?: boolean | undefined;
+  readonly workspacePath?: string | undefined;
+  readonly parentWorkspacePath?: string | undefined;
+  readonly parentWorkspaceName?: string | undefined;
+  readonly childCount?: number | undefined;
 }
 
 interface DraftHeroHeadlineProps {
@@ -111,7 +123,18 @@ export function DraftHeroHeadline({
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerQuery, setPickerQuery] = useState("");
+  const [expandedWorkspacePaths, setExpandedWorkspacePaths] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const pickerFilter = useComboboxFilter();
+  const toggleWorkspaceExpanded = (workspacePath: string) => {
+    setExpandedWorkspacePaths((current) => {
+      const next = new Set(current);
+      if (next.has(workspacePath)) next.delete(workspacePath);
+      else next.add(workspacePath);
+      return next;
+    });
+  };
   const highlightedPickerValueRef = useRef<string | null>(null);
   const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();
 
@@ -183,20 +206,38 @@ export function DraftHeroHeadline({
       entry.targetProject.environmentId === workspaceEnvironmentId
         ? entry.targetProject.workspaceRoot
         : null,
-    mapWorkspace: (workspace): PickerItem => ({
+    mapWorkspace: (workspace, _exactEntry, childCount): PickerItem => ({
       value: `${WORKSPACE_ITEM_PREFIX}${workspace.path}`,
       label: workspace.name,
       kind: "workspace",
       description: workspace.description,
+      workspacePath: workspace.path,
+      childCount,
     }),
-    mapEntry: (entry, nestedUnderWorkspace): PickerItem => ({
+    mapEntry: (entry, nestedUnderWorkspace, parentWorkspace): PickerItem => ({
       value: entry.group.projectKey,
       label: entry.group.displayName,
       kind: "project",
       ...(nestedUnderWorkspace ? { nestedUnderWorkspace: true } : {}),
+      ...(parentWorkspace
+        ? {
+            parentWorkspacePath: parentWorkspace.path,
+            parentWorkspaceName: parentWorkspace.name,
+          }
+        : {}),
     }),
   });
   const hierarchicalPickerItems: Array<PickerItem> = [
+    ...(scratchWorkspaceRoot !== null
+      ? [
+          {
+            value: NO_PROJECT_VALUE,
+            label: gt`No project`,
+            kind: "no-project" as const,
+            description: gt`Scratch`,
+          },
+        ]
+      : []),
     ...groupedPickerItems,
     {
       value: ADD_PROJECT_VALUE,
@@ -214,7 +255,12 @@ export function DraftHeroHeadline({
   const pickerSearch = pickerQuery.trim();
   const filteredPickerItems =
     pickerSearch.length === 0
-      ? pickerItems
+      ? pickerItems.filter(
+          (item) =>
+            !item.nestedUnderWorkspace ||
+            (item.parentWorkspacePath !== undefined &&
+              expandedWorkspacePaths.has(item.parentWorkspacePath)),
+        )
       : pickerItems.filter(
           (item) =>
             item.value !== ADD_PROJECT_VALUE &&
@@ -224,6 +270,12 @@ export function DraftHeroHeadline({
                   item,
                   pickerSearch,
                   (candidate) => candidate.description ?? "",
+                )) ||
+              (item.parentWorkspaceName !== undefined &&
+                pickerFilter.contains(
+                  item,
+                  pickerSearch,
+                  (candidate) => candidate.parentWorkspaceName ?? "",
                 ))),
         );
   const matchedActiveWorkspace = draftActiveWorkspace
@@ -235,6 +287,9 @@ export function DraftHeroHeadline({
     ? `${WORKSPACE_ITEM_PREFIX}${matchedActiveWorkspace.path}`
     : null;
   const selectedPickerItem =
+    (isPlainScratchDraft
+      ? pickerItems.find((item) => item.value === NO_PROJECT_VALUE)
+      : undefined) ??
     (activeWorkspaceItemValue
       ? pickerItems.find((item) => item.value === activeWorkspaceItemValue)
       : undefined) ??
@@ -353,11 +408,18 @@ export function DraftHeroHeadline({
       onOpenChange={(open) => {
         setPickerOpen(open);
         setPickerQuery("");
+        if (!open) {
+          setExpandedWorkspacePaths(new Set());
+        }
       }}
       value={selectedPickerItem}
       onValueChange={(item) => {
         if (!item) return;
         setPickerOpen(false);
+        if (item.value === NO_PROJECT_VALUE) {
+          void startScratch();
+          return;
+        }
         if (item.value === ADD_PROJECT_VALUE) {
           openAddProject();
           return;
@@ -438,10 +500,17 @@ export function DraftHeroHeadline({
           {(item: PickerItem) => {
             const workspace = workspaceByItemValue.get(item.value);
             const entry = projectEntryByKey.get(item.value);
+            const workspaceChildCount = item.childCount ?? 0;
+            const workspaceExpanded =
+              workspace !== undefined && expandedWorkspacePaths.has(workspace.path);
+            const showNestedIndent =
+              item.nestedUnderWorkspace === true && pickerSearch.length === 0;
             return (
               <ComboboxItem key={item.value} hideIndicator value={item}>
-                {item.nestedUnderWorkspace ? <span className="w-3 shrink-0" aria-hidden /> : null}
-                {item.value === ADD_PROJECT_VALUE ? (
+                {showNestedIndent ? <span className="w-3 shrink-0" aria-hidden /> : null}
+                {item.value === NO_PROJECT_VALUE ? (
+                  <CircleDashedIcon className="size-4 shrink-0 text-muted-foreground" />
+                ) : item.value === ADD_PROJECT_VALUE ? (
                   <FolderPlusIcon className="size-4 shrink-0" />
                 ) : workspace ? (
                   <LayersIcon className="size-4 shrink-0 text-primary" />
@@ -463,10 +532,47 @@ export function DraftHeroHeadline({
                         {workspace.description}
                       </span>
                     </span>
+                  ) : item.nestedUnderWorkspace &&
+                    pickerSearch.length > 0 &&
+                    item.parentWorkspaceName ? (
+                    <span className="flex min-w-0 flex-col">
+                      <DraftProjectName value={item.label} />
+                      <span className="truncate text-2xs text-muted-foreground">
+                        {item.parentWorkspaceName}
+                      </span>
+                    </span>
                   ) : (
                     <DraftProjectName value={item.label} />
                   )}
                 </SharedTooltipTrigger>
+                {workspace && workspaceChildCount > 0 && pickerSearch.length === 0 ? (
+                  <button
+                    type="button"
+                    aria-expanded={workspaceExpanded}
+                    aria-label={
+                      workspaceExpanded
+                        ? gt`Collapse ${{ name: workspace.name }}`
+                        : gt`Expand ${{ name: workspace.name }}`
+                    }
+                    onPointerDown={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                    }}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      toggleWorkspaceExpanded(workspace.path);
+                    }}
+                    className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-0.5 rounded-md px-1.5 text-2xs text-muted-foreground transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.1]"
+                  >
+                    <span className="font-mono tabular-nums">{workspaceChildCount}</span>
+                    {workspaceExpanded ? (
+                      <ChevronDownIcon className="size-3.5" aria-hidden />
+                    ) : (
+                      <ChevronRightIcon className="size-3.5" aria-hidden />
+                    )}
+                  </button>
+                ) : null}
                 {entry && canPinProjectGroup(entry.group) ? (
                   <ProjectPinButton
                     name={entry.group.displayName}

@@ -32,7 +32,7 @@ export type ComposerTriggerKind =
   | "slash-command"
   | "skill"
   | "subagent-preset";
-export type ComposerSlashCommand = "model" | "side" | "btw" | "init" | "dream" | "clear";
+export type ComposerSlashCommand = "model" | "side" | "btw" | "init" | "dream" | "new" | "clear";
 export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
 
 export interface ComposerTrigger {

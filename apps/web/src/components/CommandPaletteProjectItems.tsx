@@ -170,6 +170,8 @@ export function groupProjectItemsByAgentWorkspace(input: {
   readonly valuePrefix: string;
   readonly pin?: (project: CommandPaletteProject) => CommandPaletteItemPin | null;
   readonly runWorkspace: (workspace: AgentWorkspaceSummary) => Promise<void>;
+  readonly expandedWorkspacePaths?: ReadonlySet<string>;
+  readonly onToggleWorkspace?: (workspacePath: string) => void;
 }): CommandPaletteActionItem[] {
   if (input.workspaces.length === 0) return [...input.baseItems];
   const itemByProjectKey = new Map(
@@ -183,7 +185,7 @@ export function groupProjectItemsByAgentWorkspace(input: {
     workspaces: input.workspaces,
     getPath: (project) =>
       project.environmentId === input.workspaceEnvironmentId ? project.workspaceRoot : null,
-    mapWorkspace: (workspace, exactProject): CommandPaletteActionItem => {
+    mapWorkspace: (workspace, exactProject, childCount): CommandPaletteActionItem => {
       const pin = exactProject && input.pin ? input.pin(exactProject) : null;
       return {
         kind: "action",
@@ -193,13 +195,33 @@ export function groupProjectItemsByAgentWorkspace(input: {
         description: workspace.description || workspace.path,
         icon: <LayersIcon className="size-4 text-primary" />,
         ...(pin ? { pin } : {}),
+        ...(childCount > 0 && input.onToggleWorkspace
+          ? {
+              workspaceToggle: {
+                expanded: input.expandedWorkspacePaths?.has(workspace.path) ?? false,
+                childCount,
+                label: workspace.name,
+                toggle: () => input.onToggleWorkspace?.(workspace.path),
+              },
+            }
+          : {}),
         run: () => input.runWorkspace(workspace),
       };
     },
-    mapEntry: (project, nestedUnderWorkspace): CommandPaletteActionItem | null => {
+    mapEntry: (project, nestedUnderWorkspace, parentWorkspace): CommandPaletteActionItem | null => {
       const item = itemByProjectKey.get(`${project.environmentId}:${project.id}`);
       if (!item) return null;
-      return nestedUnderWorkspace ? { ...item, nested: true } : item;
+      if (!nestedUnderWorkspace) return item;
+      return {
+        ...item,
+        nested: true,
+        ...(parentWorkspace
+          ? {
+              nestedParentWorkspacePath: parentWorkspace.path,
+              searchTerms: [...item.searchTerms, parentWorkspace.name],
+            }
+          : {}),
+      };
     },
   }).items;
 }

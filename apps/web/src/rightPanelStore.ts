@@ -42,6 +42,7 @@ export type MasterBrainSection =
   | "constitution"
   | "principles"
   | "memory"
+  | "dream"
   | "subagents"
   | "workflows"
   | "diff";
@@ -57,6 +58,7 @@ export interface MasterBrainTarget {
   readonly filePath?: string;
   readonly changeId?: string;
   readonly inlineDiff?: MasterInlineDiffPayload;
+  readonly showChanges?: boolean;
 }
 
 export type PullRequestDetailTab = "summary" | "guide" | "timeline" | "code";
@@ -152,6 +154,7 @@ export type RightPanelSurface =
       filePath?: string;
       changeId?: string;
       inlineDiff?: MasterInlineDiffPayload;
+      showChanges?: boolean;
       revealRequestId?: number;
     };
 
@@ -863,6 +866,7 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                         rawSection === "constitution" ||
                         rawSection === "principles" ||
                         rawSection === "memory" ||
+                        rawSection === "dream" ||
                         rawSection === "subagents" ||
                         rawSection === "workflows" ||
                         rawSection === "diff"
@@ -878,6 +882,7 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                         typeof surface.changeId === "string" && surface.changeId.length > 0
                           ? surface.changeId
                           : undefined;
+                      const showChanges = surface.showChanges === true ? true : undefined;
                       return [
                         {
                           id: "master-brain" as const,
@@ -885,6 +890,7 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                           ...(section !== undefined ? { section } : {}),
                           ...(filePath !== undefined ? { filePath } : {}),
                           ...(changeId !== undefined ? { changeId } : {}),
+                          ...(showChanges !== undefined ? { showChanges } : {}),
                         },
                       ];
                     }
@@ -1098,6 +1104,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               ...(target?.filePath !== undefined ? { filePath: target.filePath } : {}),
               ...(target?.changeId !== undefined ? { changeId: target.changeId } : {}),
               ...(target?.inlineDiff !== undefined ? { inlineDiff: target.inlineDiff } : {}),
+              ...(target?.showChanges !== undefined ? { showChanges: target.showChanges } : {}),
               revealRequestId,
             };
             const hasExisting = current.surfaces.some((entry) => entry.id === "master-brain");

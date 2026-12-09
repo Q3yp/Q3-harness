@@ -843,6 +843,8 @@ export interface AcpAdapterV2Flavor {
    * fail before `session/prompt`.
    */
   readonly supportsImagePrompts?: boolean;
+  /** Keep idle ACP subprocesses alive longer than the 2m default to avoid cold-start and prompt-cache churn. */
+  readonly idleTimeoutMs?: number;
   /**
    * True when this session's native system prompt carries T3's PR-linking instructions, so
    * turns omit them. Must use the same negotiated check that sent them on session setup.
@@ -2695,6 +2697,7 @@ const emptySnapshotState = (): SnapshotMessageState => ({
 
 /** How long a Stop waits for the agent to confirm before the user is offered Force stop. */
 const ACP_STOP_CONFIRM_TIMEOUT_MS = 10_000;
+const DEFAULT_ACP_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const TOOL_UPDATE_PERSIST_EVERY = 10;
 
 // Agents can resend whole calls while streaming arguments.
@@ -11421,6 +11424,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             hasT3Mcp: mcpSession !== undefined,
             hasDeviceTools: mcpSession?.capabilities?.has("device") === true,
             hasBrowserTools: mcpSession?.capabilities?.has("preview") === true,
+            isMaster: turnInput.runtimePolicy.masterAssistant !== undefined,
             ...(toolExposure === undefined ? {} : { toolExposure }),
           } satisfies T3AcpInstructionState;
           const userText =
@@ -12798,6 +12802,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             return providerSession;
           },
           canResumeAfterRestart: canLoadSession || canResumeSession,
+          idleTimeoutMs: flavor.idleTimeoutMs ?? DEFAULT_ACP_IDLE_TIMEOUT_MS,
           events: Stream.fromEffectRepeat(Queue.take(events)),
           ...(flavor.getModelContextWindow === undefined
             ? {}

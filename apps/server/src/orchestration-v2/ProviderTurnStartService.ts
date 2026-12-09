@@ -2768,7 +2768,8 @@ export const layer: Layer.Layer<
               .pipe(Effect.ignore);
           }
           // SOUL.md, AGENT.md, USER.md, and MEMORY.md are auto-assembled into AGENTS.md and loaded
-          // persistently across compaction; per-turn memory injection only recalls relevant memory/*.md topic files.
+          // persistently across compaction; per-turn memory injection only recalls relevant memory/*.md topic files
+          // when an explicit memory recall selector model is configured.
           const masterMemoryContext =
             !compact &&
             !slashCommand &&
@@ -2778,11 +2779,7 @@ export const layer: Layer.Layer<
             masterMemory !== undefined &&
             turnInput.runtimePolicy.masterAssistant !== undefined
               ? yield* Effect.gen(function* () {
-                  const masterRoot = turnInput.runtimePolicy.masterAssistant!.path;
-                  const scanned = yield* masterMemory
-                    .readMemoryContext(masterRoot)
-                    .pipe(Effect.orElseSucceed(() => null));
-                  if (scanned === null) return "";
+                  if (userText.trim().length === 0) return "";
                   const selectorModel =
                     serverSettings === undefined
                       ? null
@@ -2793,26 +2790,21 @@ export const layer: Layer.Layer<
                           Effect.orElseSucceed(() => null),
                         );
                   if (selectorModel === null) {
-                    return scanned.memoryManifest.length > 0
-                      ? `<master_memory_manifest>\n${scanned.memoryManifest}\n</master_memory_manifest>`
-                      : "";
+                    return "";
                   }
-                  if (userText.trim().length > 0) {
-                    const recall = yield* masterMemory.recallForTurn({
-                      threadId: projection.thread.id,
-                      masterRoot,
-                      query: userText,
-                      modelSelection: selectorModel,
-                      headers: scanned.headers,
-                    });
-                    if (recall.status === "recalled") {
-                      return recall.text;
-                    }
-                    if (recall.status === "unavailable" && scanned.memoryManifest.length > 0) {
-                      return `<master_memory_manifest>\n${scanned.memoryManifest}\n</master_memory_manifest>`;
-                    }
-                  }
-                  return "";
+                  const masterRoot = turnInput.runtimePolicy.masterAssistant!.path;
+                  const scanned = yield* masterMemory
+                    .readMemoryContext(masterRoot)
+                    .pipe(Effect.orElseSucceed(() => null));
+                  if (scanned === null) return "";
+                  const recall = yield* masterMemory.recallForTurn({
+                    threadId: projection.thread.id,
+                    masterRoot,
+                    query: userText,
+                    modelSelection: selectorModel,
+                    headers: scanned.headers,
+                  });
+                  return recall.status === "recalled" ? recall.text : "";
                 })
               : "";
           // Record inline handoffs before startTurn so an immediate dropped terminal can restore them.

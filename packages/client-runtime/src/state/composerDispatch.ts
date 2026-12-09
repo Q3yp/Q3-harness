@@ -1,4 +1,8 @@
-import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
+import {
+  isClearComposerCommand,
+  isNewSessionComposerCommand,
+  parseSideChatCommand,
+} from "@t3tools/shared/composerTrigger";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 
 import { parseCodexFeedbackCommand } from "./threadFeedback.ts";
@@ -65,6 +69,7 @@ export function composerRunsDraftLocally(input: {
   readonly usageLimits: boolean;
   readonly codexFeedback: boolean;
   readonly freshSession: boolean;
+  readonly resetContext?: boolean;
 }): boolean {
   if (input.sideChat && parseSideChatCommand(input.text) !== null) {
     return true;
@@ -74,6 +79,7 @@ export function composerRunsDraftLocally(input: {
   return (
     (input.usageLimits && isUsageLimitsCommand(input.text)) ||
     (input.codexFeedback && parseCodexFeedbackCommand(commandText) !== null) ||
-    (input.freshSession && isClearComposerCommand(commandText))
+    (input.freshSession && isClearComposerCommand(commandText)) ||
+    (input.resetContext === true && isNewSessionComposerCommand(commandText))
   );
 }

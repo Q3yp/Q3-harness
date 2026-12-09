@@ -403,10 +403,11 @@ function MasterMemorySelectorModelRow() {
 
   return (
     <SettingsRow
+      id="master-memory-selector-model"
       serverScoped
       settingKeys={["masterMemorySelectorModelSelection"]}
       title={gt`Memory recall selector model`}
-      description={gt`Optional lightweight model that selects up to 5 relevant memory files per Master turn. When off, Master uses the MEMORY.md index and file header manifest directly.`}
+      description={gt`Optional lightweight model that selects up to 5 relevant memory files per Master turn. When off, Master reads the MEMORY.md index from AGENTS.md directly.`}
       control={
         connectedEnvironments.length === 0 ? (
           <span className="text-sm text-muted-foreground">

@@ -52,6 +52,7 @@ import {
   respondToThreadUserInput,
   dismissThreadUserInput,
   revertThreadCheckpoint,
+  resetThreadContext,
   setThreadInteractionMode,
   setThreadRuntimeMode,
   setThreadGroup,
@@ -540,6 +541,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     retryWorkspacePreparation: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:retry-workspace-preparation",
       execute: retryWorkspacePreparation,
+      scheduler,
+      concurrency,
+    }),
+    resetContext: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:reset-context",
+      execute: resetThreadContext,
       scheduler,
       concurrency,
     }),

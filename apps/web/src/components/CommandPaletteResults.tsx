@@ -3,7 +3,7 @@ import { useLegendListRef } from "~/hooks/useLegendListRef";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { type ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
-import { ChevronRightIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { type RefObject, useState } from "react";
 import { T } from "gt-react";
 import { cn } from "~/lib/utils";
@@ -298,6 +298,35 @@ function CommandPaletteResultRow(props: {
       {props.item.nested ? <span className="w-3 shrink-0" aria-hidden /> : null}
       <CommandPaletteResultContent item={props.item} />
       {props.item.titleTrailingContent}
+      {props.item.workspaceToggle ? (
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-expanded={props.item.workspaceToggle.expanded}
+          aria-label={props.item.workspaceToggle.label}
+          data-workspace-toggle=""
+          className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded px-1.5 text-muted-foreground/80 text-xs transition-colors hover:bg-accent/70 hover:text-foreground"
+          onPointerDown={(event) => event.stopPropagation()}
+          onPointerUp={(event) => event.stopPropagation()}
+          onMouseDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onMouseUp={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            props.item.workspaceToggle?.toggle();
+          }}
+        >
+          <span className="tabular-nums">{props.item.workspaceToggle.childCount}</span>
+          {props.item.workspaceToggle.expanded ? (
+            <ChevronDownIcon className="size-3.5" />
+          ) : (
+            <ChevronRightIcon className="size-3.5" />
+          )}
+        </button>
+      ) : null}
       {props.item.kind === "action" && props.item.pin ? (
         <ProjectPinButton
           name={props.item.pin.name}

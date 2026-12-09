@@ -235,6 +235,13 @@ export interface CommandPaletteItem {
   readonly matchHint?: SearchMatchHint;
   readonly icon: ReactNode;
   readonly nested?: boolean;
+  readonly nestedParentWorkspacePath?: string;
+  readonly workspaceToggle?: {
+    readonly expanded: boolean;
+    readonly childCount: number;
+    readonly label: string;
+    readonly toggle: () => void;
+  };
   readonly disabled?: boolean;
   readonly titleLeadingContent?: ReactNode;
   readonly titleTrailingContent?: ReactNode;

@@ -128,6 +128,7 @@ export const THREAD_SHELL_WIRE_POLICY = {
   attachedSubagents: "keep",
   subagentProfile: "keep",
   launchedByMaster: "keep",
+  contextResetAtOrdinal: "keep",
   deletedAt: "null",
 } as const satisfies ShellWirePolicy<ThreadShellEncoded, ThreadShellDerivedKey>;
 

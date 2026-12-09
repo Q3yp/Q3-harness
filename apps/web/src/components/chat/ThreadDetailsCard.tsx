@@ -81,7 +81,7 @@ export function ThreadDetailsCard({
     const element = contentElement;
     if (!element || density === "essential") return;
     const measure = () => {
-      const frame = element.closest<HTMLElement>("[data-thread-details-card]");
+      const frame = element.closest<HTMLElement>("[data-thread-details-card-frame]");
       const next = element.offsetHeight + (frame ? frame.offsetHeight - frame.clientHeight : 0);
       // PR and issue lists, servers, repositories, tasks, lineage, side chats and automations scroll as they grow.
       // Counting them toward density would hide the section and workspace controls when the user asks to see more.
@@ -126,7 +126,7 @@ export function ThreadDetailsCard({
       )}
       style={placement ? { maxHeight: height } : undefined}
       onContextMenu={onContextMenu}
-      data-thread-details-card
+      data-thread-details-card-frame
     >
       <ScrollArea scrollFade className="min-h-0">
         <div ref={setContentElement} className="flex flex-col gap-2">
@@ -144,6 +144,7 @@ export function ThreadDetailsCard({
       style={placement ? { maxHeight: height } : undefined}
       onContextMenu={onContextMenu}
       data-thread-details-card
+      data-thread-details-card-frame
     >
       <ScrollArea scrollFade className="min-h-0">
         <div ref={setContentElement}>{children(density)}</div>

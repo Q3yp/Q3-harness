@@ -74,8 +74,9 @@ export function buildRuntimeInstructions(runtime: {
     runtime.masterAttachments === false || runtime.runtimePolicy === undefined
       ? ""
       : buildMasterAttachmentsInstructions(runtime.runtimePolicy);
+  const isMaster = runtime.runtimePolicy?.masterAssistant !== undefined;
   const linked =
-    runtime.pullRequestLinking === false
+    runtime.pullRequestLinking === false || isMaster
       ? runtimeInfo
       : `${runtimeInfo}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`;
   return [
@@ -165,7 +166,7 @@ function workspaceDescription(value: string): string {
  * Empty when no workspaces are registered, no errors exist, and no workspace is active.
  */
 export function buildAgentWorkspacesInstructions(
-  runtimePolicy: Pick<ProviderAdapterV2RuntimePolicy, "agentWorkspaces">,
+  runtimePolicy: Pick<ProviderAdapterV2RuntimePolicy, "agentWorkspaces" | "masterAssistant">,
 ): string {
   const catalog = runtimePolicy.agentWorkspaces;
   if (
@@ -177,18 +178,23 @@ export function buildAgentWorkspacesInstructions(
   ) {
     return "";
   }
+  const isMaster = runtimePolicy.masterAssistant !== undefined;
   const head = [
     "<agent_workspaces>",
-    "Workspaces hold live AGENTS.md instructions for a body of work and coexist with skills. Threads inside a registered workspace already inherit its top-level AGENTS.md automatically. Call `workspace_activate` only when starting outside a workspace or intentionally switching this thread to a different workspace (it returns live AGENTS.md and changes the target directory in the same turn). Use `workspace_list` to refresh, `workspace_clear` to restore the thread's original root, and `create_workspace` / `workspace_register` / `workspace_unregister` only when the user authorizes managing workspaces. Read linked guidelines and nested AGENTS.md files as needed; save work-specific learning only when authorized.",
-    ...(catalog.activeWorkspace
-      ? [
-          `Active workspace: ${folderLabel(catalog.activeWorkspace.name)} (${folderPath(catalog.activeWorkspace.path)})`,
-        ]
-      : catalog.governingWorkspace
+    isMaster
+      ? "Workspaces hold live AGENTS.md instructions for a body of work and coexist with skills. Never call `workspace_activate` or `workspace_clear` on the Master thread; pass a workspace name to `t3_thread_launch` or `delegate_task` so child threads inherit its AGENTS.md. Use `workspace_list` to refresh, and `create_workspace` / `workspace_register` / `workspace_unregister` only when the user authorizes managing workspaces."
+      : "Workspaces hold live AGENTS.md instructions for a body of work and coexist with skills. Threads inside a registered workspace already inherit its top-level AGENTS.md automatically. Call `workspace_activate` only when starting outside a workspace or intentionally switching this thread to a different workspace (it returns live AGENTS.md and changes the target directory in the same turn). Use `workspace_list` to refresh, `workspace_clear` to restore the thread's original root, and `create_workspace` / `workspace_register` / `workspace_unregister` only when the user authorizes managing workspaces. Read linked guidelines and nested AGENTS.md files as needed; save work-specific learning only when authorized.",
+    ...(isMaster
+      ? []
+      : catalog.activeWorkspace
         ? [
-            `Governing workspace (auto-loaded): ${folderLabel(catalog.governingWorkspace.name)} (${folderPath(catalog.governingWorkspace.path)}). Its top-level AGENTS.md is already loaded for this thread; do not call \`workspace_activate\` unless switching to a different workspace.`,
+            `Active workspace: ${folderLabel(catalog.activeWorkspace.name)} (${folderPath(catalog.activeWorkspace.path)})`,
           ]
-        : []),
+        : catalog.governingWorkspace
+          ? [
+              `Governing workspace (auto-loaded): ${folderLabel(catalog.governingWorkspace.name)} (${folderPath(catalog.governingWorkspace.path)}). Its top-level AGENTS.md is already loaded for this thread; do not call \`workspace_activate\` unless switching to a different workspace.`,
+            ]
+          : []),
   ];
   const tail = ["</agent_workspaces>"];
   const entries = [

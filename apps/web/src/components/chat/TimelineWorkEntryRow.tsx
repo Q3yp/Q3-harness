@@ -43,6 +43,7 @@ import { workGroupImageGallery } from "./markdownImageGallery";
 import { McpSignInAction } from "./McpSignInAction";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 import { McpSignInCard } from "./McpSignInCard";
+import { FreshSessionRow } from "./V2LifecycleRow";
 import * as DateTime from "effect/DateTime";
 import {
   ChevronRightIcon,
@@ -459,6 +460,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     item?.type === "approval_request" ? ctx.pendingApprovals.get(item.requestId) : undefined;
   if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;
   const notice = workEntry.structuredPayload;
+  if (notice?.type === "system_notice" && notice.contextReset === true) {
+    return <FreshSessionRow />;
+  }
   // The sign-in that finishes a server an agent added for the user; other notices stay rows.
   if (
     notice?.type === "system_notice" &&

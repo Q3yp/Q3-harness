@@ -221,7 +221,6 @@ import {
   buildLinkedThreadActionItems,
   buildCommandPaletteRows,
   enumerateCommandPaletteItems,
-  newThreadNoProjectIndex,
   findHighlightedCommandPaletteItem,
   type CommandPaletteActionItem,
   type CommandPaletteOpenIntent,
@@ -1106,6 +1105,17 @@ function OpenCommandPaletteDialog(props: {
     true,
   );
 
+  const [expandedNewThreadWorkspaces, setExpandedNewThreadWorkspaces] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
+  const toggleNewThreadWorkspace = (workspacePath: string) => {
+    setExpandedNewThreadWorkspaces((current) => {
+      const next = new Set(current);
+      if (next.has(workspacePath)) next.delete(workspacePath);
+      else next.add(workspacePath);
+      return next;
+    });
+  };
   const openingOrderThreadItems = useOrderWhileOpen(
     (() => {
       const isScratch = (project: CommandPaletteProject) =>
@@ -1149,34 +1159,22 @@ function OpenCommandPaletteDialog(props: {
         valuePrefix: "new-thread-in",
         pin: projectPin,
         runWorkspace: startWorkspaceThread,
+        expandedWorkspacePaths: expandedNewThreadWorkspaces,
+        onToggleWorkspace: toggleNewThreadWorkspace,
       });
       if (scratchTargetEnvironmentId === null) return projectItems;
 
-      const noProjectIndex =
-        agentWorkspaces.length > 0
-          ? projectItems.length
-          : newThreadNoProjectIndex(
-              projectPickerEntries.map(({ group, targetProject, isPreferred }) => ({
-                isScratch: isScratchProject(
-                  targetProject,
-                  scratchWorkspaceRootFor(targetProject.environmentId),
-                ),
-                pinned: group.pinned,
-                isPreferred,
-              })),
-            );
       return [
-        ...projectItems.slice(0, noProjectIndex),
         {
           kind: "action" as const,
           value: NEW_THREAD_NO_PROJECT_VALUE,
-          searchTerms: ["no project", "without project", "none"],
+          searchTerms: ["no project", "without project", "none", "scratch"],
           title: gt`No project`,
           icon: <MessageSquareDashedIcon className={ITEM_ICON_CLASS} />,
           shortcutCommand: "chat.newWithoutProject" as const,
           run: () => startScratchThread(scratchTargetEnvironmentId),
         },
-        ...projectItems.slice(noProjectIndex),
+        ...projectItems,
       ];
     })(),
     rowOrderKey("new-thread-in"),
@@ -2212,9 +2210,17 @@ function OpenCommandPaletteDialog(props: {
   // Jump shortcuts number the project rows as shown, so a pin cannot move a number to another row.
   const filteredGroups = searchedGroups.map((group) => {
     if (group.value !== NEW_THREAD_IN_GROUP) return group;
+    const isSearching = deferredQuery.trim().length > 0;
+    const visibleItems = isSearching
+      ? group.items.map((item) => (item.nested ? { ...item, nested: false } : item))
+      : group.items.filter(
+          (item) =>
+            !item.nestedParentWorkspacePath ||
+            expandedNewThreadWorkspaces.has(item.nestedParentWorkspacePath),
+        );
     const jumpItems = new Map(
       enumerateCommandPaletteItems(
-        group.items.filter(
+        visibleItems.filter(
           (item): item is CommandPaletteActionItem =>
             item.kind === "action" &&
             item.value !== NEW_THREAD_NO_PROJECT_VALUE &&
@@ -2222,7 +2228,7 @@ function OpenCommandPaletteDialog(props: {
         ),
       ).map((item) => [item.value, item] as const),
     );
-    return { ...group, items: group.items.map((item) => jumpItems.get(item.value) ?? item) };
+    return { ...group, items: visibleItems.map((item) => jumpItems.get(item.value) ?? item) };
   });
 
   function captureProjectViewCurrent(): () => boolean {

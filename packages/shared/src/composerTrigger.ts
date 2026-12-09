@@ -179,6 +179,11 @@ export function isClearComposerCommand(text: string): boolean {
   return /^\/clear\s*$/i.test(text.trim());
 }
 
+/** `/new` as the whole message resets Master's server-side context immediately. */
+export function isNewSessionComposerCommand(text: string): boolean {
+  return /^\/new\s*$/i.test(text.trim());
+}
+
 export type AtMentionCategory = "all" | "preset" | "model" | "thread" | "environment" | "path";
 
 export interface ParsedAtMentionQuery {

@@ -717,6 +717,8 @@ const make = Effect.gen(function* () {
   const activeDreamSnapshots = new Map<string, ReadonlyMap<string, string>>();
   // Pre-turn file snapshots keyed by `${rootKey}\0${runId}` for ordinary Master turns.
   const activeTurnSnapshots = new Map<string, ReadonlyMap<string, string>>();
+  // Runs already finalized in this process so duplicate terminal `run.updated` events do not re-trigger fallback logging.
+  const finalizedTurnRuns = new Set<string>();
 
   const turnSnapshotKey = (masterRoot: string, runId: RunId): string =>
     `${normalizeWorkspacePathKey(masterRoot, path)}\0${runId}`;
@@ -898,6 +900,15 @@ const make = Effect.gen(function* () {
         ),
       );
       if (Option.isNone(existingOpt)) return;
+      if (
+        (entry.kind === "turn" || entry.kind === "dream") &&
+        entry.runId !== undefined &&
+        existingOpt.value.some(
+          (existing) => existing.kind === entry.kind && existing.runId === entry.runId,
+        )
+      ) {
+        return;
+      }
       const next = enforceChangeHistoryBudget([...existingOpt.value, entry]);
       const contents = `${next.map((item) => JSON.stringify(item)).join("\n")}\n`;
       yield* writeFileStringAtomically({
@@ -1384,6 +1395,7 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const snapshot = yield* snapshotDreamTrackedFiles(masterRoot);
         const key = turnSnapshotKey(masterRoot, runId);
+        finalizedTurnRuns.delete(key);
         activeTurnSnapshots.delete(key);
         activeTurnSnapshots.set(key, snapshot);
         while (activeTurnSnapshots.size > ACTIVE_TURN_SNAPSHOTS_MAX) {
@@ -1405,7 +1417,14 @@ const make = Effect.gen(function* () {
         const beforeSnapshot = activeTurnSnapshots.get(key);
         activeTurnSnapshots.delete(key);
         if (beforeSnapshot === undefined) {
-          return { hadSnapshot: false, recorded: false };
+          return { hadSnapshot: finalizedTurnRuns.has(key), recorded: false };
+        }
+        finalizedTurnRuns.delete(key);
+        finalizedTurnRuns.add(key);
+        while (finalizedTurnRuns.size > ACTIVE_TURN_SNAPSHOTS_MAX * 2) {
+          const oldest = finalizedTurnRuns.values().next().value;
+          if (oldest === undefined) break;
+          finalizedTurnRuns.delete(oldest);
         }
         if (!input.commit) {
           return { hadSnapshot: true, recorded: false };

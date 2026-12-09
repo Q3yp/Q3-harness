@@ -5,6 +5,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import {
   isClearComposerCommand,
+  isNewSessionComposerCommand,
   parseMasterDreamCommand,
   parseSideChatCommand,
 } from "@t3tools/shared/composerTrigger";
@@ -278,6 +279,8 @@ interface ComposerSendInput {
   readonly keepFullHistory: boolean;
   /** `/clear` can arm a fresh session on this thread. */
   readonly freshSessionAvailable: boolean;
+  /** Immediately resets Master's server-side context boundary (`/new`). */
+  readonly onResetContext?: (() => void) | undefined;
   readonly resumeCompactionTokens: number | null;
   readonly usageLimitsKey: string | null;
   readonly usageLimitsOffered: boolean;
@@ -379,6 +382,7 @@ export function useComposerSend(input: ComposerSendInput) {
     panelAnimationDurationMs,
     keepFullHistory,
     freshSessionAvailable,
+    onResetContext,
     resumeCompactionTokens,
     usageLimitsKey,
     usageLimitsOffered,
@@ -1161,6 +1165,19 @@ export function useComposerSend(input: ComposerSendInput) {
       composerThreadContexts.length === 0 &&
       composerEnvironmentContexts.length === 0 &&
       replyTo === null;
+    if (
+      onResetContext !== undefined &&
+      composerHoldsOnlyText &&
+      isNewSessionComposerCommand(trimmed)
+    ) {
+      onResetContext();
+      clearComposerDraftContent(composerDraftTarget);
+      if (currentRouteThreadKeyRef.current === routeThreadKey) {
+        promptRef.current = "";
+        composerRef.current?.resetCursorState();
+      }
+      return;
+    }
     if (freshSessionAvailable && composerHoldsOnlyText && isClearComposerCommand(trimmed)) {
       armFreshSession(routeThreadKey);
       clearComposerDraftContent(composerDraftTarget);

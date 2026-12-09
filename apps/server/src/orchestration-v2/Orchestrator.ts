@@ -195,6 +195,7 @@ import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as MasterAssistantService from "../workspace/MasterAssistantService.ts";
+import * as MasterMemoryService from "../workspace/MasterMemoryService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import {
   DispatchModeLimit,
@@ -754,6 +755,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.runtime-mode.set":
     case "thread.interaction-mode.set":
     case "thread.model-selection.set":
+    case "thread.context.reset":
     case "provider-session.detach":
     case "message.dispatch":
     case "notification.delivery.accept":
@@ -1839,6 +1841,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
   const masterAssistant = Option.getOrUndefined(
     yield* Effect.serviceOption(MasterAssistantService.MasterAssistantService),
+  );
+  const masterMemory = Option.getOrUndefined(
+    yield* Effect.serviceOption(MasterMemoryService.MasterMemoryService),
   );
   const nextTurnItemOrdinal = (
     projection: Pick<OrchestrationV2ThreadProjection, "thread"> &
@@ -6517,6 +6522,136 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           request: { type: "terminal.cleanup" },
         } satisfies PendingOrchestrationEffectV2,
       ]);
+    }
+  });
+
+  const dispatchContextReset = Effect.fn("orchestrationV2.dispatch.contextReset")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "thread.context.reset" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+  ) {
+    const projection = yield* projectionStore
+      .getThreadRecords(command.threadId, [
+        "runs",
+        "providerThreads",
+        "providerSessions",
+        "contextTransfers",
+        "turnItems",
+      ])
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+        ),
+      );
+    if (
+      projection.runs.some(
+        (run) =>
+          run.status === "running" || run.status === "starting" || run.status === "preparing",
+      )
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Wait for the current turn to finish before starting a new session.",
+      });
+    }
+    const activeProviderThread = projection.providerThreads.find(
+      (candidate) => candidate.id === projection.thread.activeProviderThreadId,
+    );
+    const releasableSessions = sessionsReleasedByFreshContext(projection, activeProviderThread);
+    for (const detaching of releasableSessions) {
+      if (yield* sessionHasBackgroundWork(detaching, projection.providerThreads)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause:
+            "The current session is still running background agents or commands, and a new session would end them. Wait for them to finish, or press Stop, then run /new again.",
+        });
+      }
+    }
+    const nextBoundary = nextRunOrdinal(projection);
+    if (
+      projection.thread.activeProviderThreadId === null &&
+      (projection.thread.contextResetAtOrdinal ?? 0) >= nextBoundary
+    ) {
+      if (masterMemory !== undefined) {
+        yield* masterMemory.clearSurfaced(command.threadId).pipe(Effect.ignore);
+      }
+      return;
+    }
+    const now = yield* DateTime.now;
+    const emitEvent = emit(events, command);
+    const updatedThread: OrchestrationV2AppThread = {
+      ...projection.thread,
+      activeProviderThreadId: null,
+      contextResetAtOrdinal: nextBoundary,
+      updatedAt: now,
+    };
+    yield* emitEvent({
+      type: "thread.context-reset",
+      threadId: command.threadId,
+      providerInstanceId: updatedThread.providerInstanceId,
+      occurredAt: now,
+      payload: updatedThread,
+    });
+    const anchorRun =
+      [...projection.runs]
+        .toSorted((left, right) => right.ordinal - left.ordinal)
+        .find((run) => run.status !== "rolled_back") ?? null;
+    yield* emitEvent({
+      type: "turn-item.updated",
+      threadId: command.threadId,
+      providerInstanceId: updatedThread.providerInstanceId,
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make(`context-reset:${command.commandId}`),
+        threadId: command.threadId,
+        runId: anchorRun?.id ?? null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: yield* nextTurnItemOrdinal(projection),
+        type: "system_notice",
+        status: "completed",
+        title: "New session",
+        message: "New session",
+        contextReset: true,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      },
+    });
+    for (const session of releasableSessions) {
+      yield* emitEvent({
+        type: "provider-session.detached",
+        threadId: command.threadId,
+        driver: session.driver,
+        providerInstanceId: session.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          providerSessionId: session.id,
+          detachedAt: now,
+          reason: FRESH_CONTEXT_DETACH_REASON,
+        },
+      });
+      yield* Ref.update(effects, (existing) => [
+        ...existing,
+        {
+          id: `effect:${command.commandId}:provider-session.detach:${session.id}`,
+          commandId: command.commandId,
+          threadId: command.threadId,
+          request: {
+            type: "provider-session.detach",
+            providerSessionId: session.id,
+            detail: FRESH_CONTEXT_DETACH_REASON,
+          },
+        } satisfies PendingOrchestrationEffectV2,
+      ]);
+    }
+    if (masterMemory !== undefined) {
+      yield* masterMemory.clearSurfaced(command.threadId).pipe(Effect.ignore);
     }
   });
 
@@ -17934,6 +18069,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "provider-session.detach":
         yield* dispatchProviderSessionDetach(command, events, effects);
+        break;
+      case "thread.context.reset":
+        yield* dispatchContextReset(command, events, effects);
         break;
       case "thread.project.adopt-folder":
         yield* dispatchThreadProjectAdoptFolder(command, events);

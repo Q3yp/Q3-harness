@@ -607,6 +607,9 @@ export default function ChatView(props: ChatViewProps) {
   const setThreadInteractionMode = useOrchestrationCommand(threadEnvironment.setInteractionMode, {
     reportFailure: false,
   });
+  const resetThreadContext = useOrchestrationCommand(threadEnvironment.resetContext, {
+    reportFailure: false,
+  });
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
   });
@@ -2945,6 +2948,13 @@ export default function ChatView(props: ChatViewProps) {
     activePendingApproval === null &&
     pendingUserInputs.length === 0 &&
     !queuedRunEdit.isEditing;
+  const resetContextCommandAvailable =
+    isMasterThread &&
+    !embedded &&
+    activeMessageCount > 0 &&
+    activePendingApproval === null &&
+    pendingUserInputs.length === 0 &&
+    !queuedRunEdit.isEditing;
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
   const composerSendHeld = useComposerSendHeld(composerDraftTargetKey);
   const cancelHeldSendStable = useStableCallback(() => {
@@ -2957,6 +2967,24 @@ export default function ChatView(props: ChatViewProps) {
   };
   const toggleKeepFullHistoryStable = useStableCallback(toggleKeepFullHistory);
   const armFreshSessionStable = useStableCallback(() => armFreshSession(routeThreadKey));
+  const resetMasterContextStable = useStableCallback(() => {
+    if (!activeThread || isLocalDraftThread) return;
+    disarmFreshSession(routeThreadKey);
+    void resetThreadContext({
+      environmentId,
+      input: { threadId: activeThread.id },
+    }).then((result) => {
+      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        toastManager.add({
+          type: "error",
+          title: gt`Could not start a new session`,
+          description:
+            thrownErrorMessage(error, m) ?? gt`Failed to reset the Master session context.`,
+        });
+      }
+    });
+  });
   const handleRestoreThreadBranch = () => {
     if (!canWriteSourceControl) return;
     if (gitStatusQuery.data?.hasWorkingTreeChanges) {
@@ -3480,6 +3508,7 @@ export default function ChatView(props: ChatViewProps) {
     panelAnimationDurationMs,
     keepFullHistory,
     freshSessionAvailable: freshSessionCommandAvailable,
+    onResetContext: resetContextCommandAvailable ? resetMasterContextStable : undefined,
     resumeCompactionTokens,
     usageLimitsKey,
     usageLimitsOffered,
@@ -4358,6 +4387,11 @@ export default function ChatView(props: ChatViewProps) {
                                 isMasterThread={isMasterThread}
                                 onFreshSession={
                                   freshSessionCommandAvailable ? armFreshSessionStable : undefined
+                                }
+                                onResetContext={
+                                  resetContextCommandAvailable
+                                    ? resetMasterContextStable
+                                    : undefined
                                 }
                                 onUsageLimitsCommand={
                                   usageLimitsOffered &&

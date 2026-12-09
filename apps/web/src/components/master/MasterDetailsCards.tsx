@@ -1,10 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type {
-  EnvironmentId,
-  MasterChangeFileDiff,
-  MasterChangeHistoryEntry,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
@@ -25,7 +20,6 @@ import { useRightPanelStore, type MasterBrainTarget } from "~/rightPanelStore";
 import { useThreadRelationshipShells } from "~/state/entities";
 import { useEnvironmentMasterCatalog, useEnvironmentMasterChangeHistory } from "~/state/master";
 import { formatDayAwareTimestamp } from "~/timestampFormat";
-import { DiffStatLabel } from "../chat/DiffStatLabel";
 import { ThreadDetailsControl } from "../chat/ThreadDetailsControl";
 import { ThreadDetailsSection } from "../chat/ThreadDetailsSection";
 import { ThreadRelationshipsPanel } from "../chat/ThreadRelationshipsControl";
@@ -34,15 +28,21 @@ import {
   THREAD_DETAILS_PANEL_LABEL_CLASS,
 } from "../chat/threadDetailsPanelStyles";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import {
+  resolveBucketUnreadState,
+  selectBucketSeenAtMs,
+  useMasterChangeBadgeStore,
+  type MasterChangeBadgeBucket,
+} from "./masterChangeBadgeStore";
 
-const MAX_CHANGE_PILLS = 5;
 const MAX_CATALOG_ROWS = 4;
+const MAX_DREAM_SESSIONS_VISIBLE = 5;
 
-interface RecentChangePill {
-  readonly changeId: string;
-  readonly entry: MasterChangeHistoryEntry;
-  readonly file: MasterChangeFileDiff;
-  readonly shortLabel: string;
+interface DreamSessionListItem {
+  readonly threadId: ThreadId;
+  readonly title: string;
+  readonly updatedAt: DateTime.Utc | string;
+  readonly running: boolean;
 }
 
 interface CatalogCardItem {
@@ -50,11 +50,6 @@ interface CatalogCardItem {
   readonly relativePath: string;
   readonly name: string;
   readonly badge?: ReactNode;
-}
-
-function shortChangePathLabel(relativePath: string): string {
-  const normalized = relativePath.replaceAll("\\", "/");
-  return normalized.startsWith("memory/") ? normalized.slice("memory/".length) : normalized;
 }
 
 function MasterCatalogCardSection(props: {
@@ -171,6 +166,27 @@ export const MasterDetailsCards = memo(function MasterDetailsCards(props: {
   const { entries: changeHistory } = useEnvironmentMasterChangeHistory(props.environmentId);
   const { subagents, workflows } = useEnvironmentMasterCatalog(props.environmentId);
 
+  const constitutionSeenAt = useMasterChangeBadgeStore((state) =>
+    selectBucketSeenAtMs(state, props.environmentId, "constitution"),
+  );
+  const principlesSeenAt = useMasterChangeBadgeStore((state) =>
+    selectBucketSeenAtMs(state, props.environmentId, "principles"),
+  );
+  const memorySeenAt = useMasterChangeBadgeStore((state) =>
+    selectBucketSeenAtMs(state, props.environmentId, "memory"),
+  );
+  const dreamSeenAt = useMasterChangeBadgeStore((state) =>
+    selectBucketSeenAtMs(state, props.environmentId, "dream"),
+  );
+  const markBucketSeen = useMasterChangeBadgeStore((state) => state.markSeen);
+
+  const unreadByBucket = {
+    constitution: resolveBucketUnreadState(changeHistory, "constitution", constitutionSeenAt),
+    principles: resolveBucketUnreadState(changeHistory, "principles", principlesSeenAt),
+    memory: resolveBucketUnreadState(changeHistory, "memory", memorySeenAt),
+    dream: resolveBucketUnreadState(changeHistory, "dream", dreamSeenAt),
+  } as const;
+
   const dreamThreads = relationshipShells
     .filter(
       (shell) =>
@@ -180,144 +196,199 @@ export const MasterDetailsCards = memo(function MasterDetailsCards(props: {
       (left, right) =>
         DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
     );
-  const latestDreamThread = dreamThreads[0] ?? null;
 
-  const recentPills: Array<RecentChangePill> = [];
-  const seenPaths = new Set<string>();
+  const dreamSessions: Array<DreamSessionListItem> = dreamThreads.map((shell) => ({
+    threadId: shell.id,
+    title: shell.title,
+    updatedAt: shell.updatedAt,
+    running:
+      shell.status === "running" || shell.status === "starting" || shell.status === "preparing",
+  }));
+  const seenDreamThreadIds = new Set<ThreadId>(dreamSessions.map((session) => session.threadId));
   for (const entry of changeHistory) {
-    for (const file of entry.files) {
-      if (recentPills.length >= MAX_CHANGE_PILLS) break;
-      const dedupeKey = `${entry.id}:${file.path}`;
-      if (seenPaths.has(dedupeKey)) continue;
-      seenPaths.add(dedupeKey);
-      recentPills.push({
-        changeId: entry.id,
-        entry,
-        file,
-        shortLabel: shortChangePathLabel(file.path),
-      });
+    if (entry.kind !== "dream" || !entry.threadId || seenDreamThreadIds.has(entry.threadId)) {
+      continue;
     }
-    if (recentPills.length >= MAX_CHANGE_PILLS) break;
+    seenDreamThreadIds.add(entry.threadId);
+    dreamSessions.push({
+      threadId: entry.threadId,
+      title: entry.summary ?? gt`Dream consolidation`,
+      updatedAt: entry.createdAt,
+      running: false,
+    });
   }
-
-  const latestDreamEntry = changeHistory.find((entry) => entry.kind === "dream") ?? null;
+  const visibleDreamSessions = dreamSessions.slice(0, MAX_DREAM_SESSIONS_VISIBLE);
+  const hiddenDreamSessionCount = Math.max(0, dreamSessions.length - visibleDreamSessions.length);
 
   const openDreamThread = (dreamThreadId: ThreadId) => {
     useRightPanelStore.getState().openThread(masterThreadRef, dreamThreadId);
   };
 
+  const openFooterBucket = (bucket: MasterChangeBadgeBucket) => {
+    const unread = unreadByBucket[bucket];
+    if (unread.hasUnread && unread.latestEntry !== null) {
+      markBucketSeen(props.environmentId, bucket, unread.latestAtMs);
+      props.onOpenMasterInspector({
+        section: bucket,
+        showChanges: true,
+        changeId: unread.latestEntry.id,
+        ...(unread.latestEntry.files[0]?.path !== undefined
+          ? { filePath: unread.latestEntry.files[0].path }
+          : {}),
+      });
+      return;
+    }
+    props.onOpenMasterInspector({ section: bucket });
+  };
+
   const quickActions: ReadonlyArray<{
-    readonly id: string;
+    readonly id: MasterChangeBadgeBucket;
     readonly icon: LucideIcon;
     readonly ariaLabel: string;
     readonly tooltip: ReactNode;
+    readonly hasUnread: boolean;
     readonly onClick: () => void;
   }> = [
     {
       id: "constitution",
       icon: ShieldIcon,
-      ariaLabel: gt`Constitution`,
-      tooltip: <T>Constitution</T>,
-      onClick: () => props.onOpenMasterInspector({ section: "constitution" }),
+      ariaLabel: unreadByBucket.constitution.hasUnread
+        ? gt`Constitution (recent updates)`
+        : gt`Constitution`,
+      tooltip: unreadByBucket.constitution.hasUnread ? (
+        <T>Constitution · Recent changes</T>
+      ) : (
+        <T>Constitution</T>
+      ),
+      hasUnread: unreadByBucket.constitution.hasUnread,
+      onClick: () => openFooterBucket("constitution"),
     },
     {
       id: "principles",
       icon: FileTextIcon,
-      ariaLabel: gt`Rules & principles`,
-      tooltip: <T>Rules & principles</T>,
-      onClick: () => props.onOpenMasterInspector({ section: "principles" }),
+      ariaLabel: unreadByBucket.principles.hasUnread
+        ? gt`Rules & principles (recent updates)`
+        : gt`Rules & principles`,
+      tooltip: unreadByBucket.principles.hasUnread ? (
+        <T>Rules & principles · Recent changes</T>
+      ) : (
+        <T>Rules & principles</T>
+      ),
+      hasUnread: unreadByBucket.principles.hasUnread,
+      onClick: () => openFooterBucket("principles"),
     },
     {
       id: "memory",
       icon: BrainIcon,
-      ariaLabel: gt`Master memory`,
-      tooltip: <T context="Master assistant memory">Memory</T>,
-      onClick: () => props.onOpenMasterInspector({ section: "memory" }),
+      ariaLabel: unreadByBucket.memory.hasUnread
+        ? gt`Master memory (recent updates)`
+        : gt`Master memory`,
+      tooltip: unreadByBucket.memory.hasUnread ? (
+        <T>Memory · Recent changes</T>
+      ) : (
+        <T context="Master assistant memory">Memory</T>
+      ),
+      hasUnread: unreadByBucket.memory.hasUnread,
+      onClick: () => openFooterBucket("memory"),
     },
     {
       id: "dream",
       icon: MoonIcon,
-      ariaLabel: gt`Run Dream consolidation`,
-      tooltip: <T>Run Dream consolidation</T>,
-      onClick: props.onTriggerMasterDream,
+      ariaLabel: unreadByBucket.dream.hasUnread ? gt`Dream (recent updates)` : gt`Dream`,
+      tooltip: unreadByBucket.dream.hasUnread ? <T>Dream · Recent changes</T> : <T>Dream</T>,
+      hasUnread: unreadByBucket.dream.hasUnread,
+      onClick: () => openFooterBucket("dream"),
     },
   ];
 
   return (
     <>
-      <div className="dropdown-glass isolate contain-paint overflow-hidden rounded-2xl">
+      <div
+        className="dropdown-glass isolate contain-paint overflow-hidden rounded-2xl"
+        data-thread-details-card
+      >
         <ThreadDetailsSection
           headingId="master-details-dream"
-          title={gt`Memory & Dream`}
+          title={gt`Dream`}
           separated={false}
           actions={
-            latestDreamEntry ? (
-              <span className="font-mono text-3xs tabular-nums text-muted-foreground">
-                {formatDayAwareTimestamp(
-                  latestDreamEntry.createdAt,
-                  timestampFormat,
-                  undefined,
-                  undefined,
-                  messages,
-                )}
+            <>
+              <span className="font-mono text-2xs tabular-nums text-muted-foreground">
+                {dreamSessions.length}
               </span>
-            ) : null
+              <SharedTooltipTrigger
+                side="left"
+                label={<T>Run Dream consolidation</T>}
+                render={
+                  <ThreadDetailsControl
+                    part="icon"
+                    tone="muted"
+                    aria-label={gt`Run Dream consolidation`}
+                    onClick={props.onTriggerMasterDream}
+                  >
+                    <PlusIcon className="size-3.5" aria-hidden />
+                  </ThreadDetailsControl>
+                }
+              />
+            </>
           }
         >
-          <div className="flex flex-col gap-1">
-            {latestDreamThread ? (
-              <ThreadDetailsControl onClick={() => openDreamThread(latestDreamThread.id)}>
-                <MoonIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
-                <span className={cn("min-w-0 flex-1 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
-                  {latestDreamThread.title}
-                </span>
-                {latestDreamThread.status === "running" ||
-                latestDreamThread.status === "starting" ||
-                latestDreamThread.status === "preparing" ? (
-                  <span className="size-1.5 shrink-0 rounded-full bg-primary" />
-                ) : null}
-              </ThreadDetailsControl>
-            ) : latestDreamEntry?.threadId ? (
-              <ThreadDetailsControl onClick={() => openDreamThread(latestDreamEntry.threadId!)}>
-                <MoonIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
-                <span className={cn("min-w-0 flex-1 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
-                  <T>Dream consolidation</T>
-                </span>
-              </ThreadDetailsControl>
-            ) : null}
-
-            {recentPills.length > 0 ? (
-              <div className="flex flex-wrap gap-1 px-1.5 pt-0.5 pb-1">
-                {recentPills.map((pill) => (
-                  <button
-                    key={`${pill.changeId}:${pill.file.path}`}
-                    type="button"
-                    onClick={() =>
-                      props.onOpenMasterInspector({
-                        section: "diff",
-                        changeId: pill.changeId,
-                        filePath: pill.file.path,
-                      })
-                    }
-                    className="inline-flex max-w-full cursor-pointer items-center gap-1 rounded-md border border-border/70 bg-muted/45 px-2 py-0.5 text-2xs font-medium text-foreground/85 transition-colors hover:bg-muted/85"
-                    aria-label={pill.file.path}
+          <div className="flex flex-col" data-master-dream-sessions>
+            {visibleDreamSessions.length > 0 ? (
+              <>
+                {visibleDreamSessions.map((session) => (
+                  <ThreadDetailsControl
+                    key={session.threadId}
+                    onClick={() => openDreamThread(session.threadId)}
                   >
-                    <span className="min-w-0 truncate font-mono">{pill.shortLabel}</span>
-                    <DiffStatLabel
-                      additions={pill.file.additions}
-                      deletions={pill.file.deletions}
-                      layout="inline"
-                      hideZero
-                      className="shrink-0"
-                    />
-                  </button>
+                    <MoonIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+                    <span
+                      className={cn("min-w-0 flex-1 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}
+                    >
+                      {session.title}
+                    </span>
+                    {session.running ? (
+                      <span className="size-1.5 shrink-0 rounded-full bg-primary" />
+                    ) : (
+                      <span className="shrink-0 font-mono text-3xs tabular-nums text-muted-foreground">
+                        {formatDayAwareTimestamp(
+                          typeof session.updatedAt === "string"
+                            ? session.updatedAt
+                            : DateTime.formatIso(session.updatedAt),
+                          timestampFormat,
+                          undefined,
+                          undefined,
+                          messages,
+                        )}
+                      </span>
+                    )}
+                  </ThreadDetailsControl>
                 ))}
-              </div>
-            ) : !latestDreamThread && !latestDreamEntry?.threadId ? (
-              <div className="px-2.5 py-1 text-xs text-muted-foreground">
-                <T>No recent memory changes</T>
-              </div>
-            ) : null}
+                {hiddenDreamSessionCount > 0 ? (
+                  <ThreadDetailsControl
+                    onClick={() => props.onOpenMasterInspector({ section: "dream" })}
+                  >
+                    <span className="text-xs text-muted-foreground">
+                      <T>
+                        +<Var>{hiddenDreamSessionCount}</Var> more
+                      </T>
+                    </span>
+                  </ThreadDetailsControl>
+                ) : null}
+              </>
+            ) : (
+              <ThreadDetailsControl onClick={props.onTriggerMasterDream}>
+                <MoonIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+                <span
+                  className={cn(
+                    "min-w-0 flex-1 truncate text-muted-foreground",
+                    THREAD_DETAILS_PANEL_LABEL_CLASS,
+                  )}
+                >
+                  <T>No Dream sessions yet</T>
+                </span>
+              </ThreadDetailsControl>
+            )}
           </div>
         </ThreadDetailsSection>
 
@@ -328,7 +399,7 @@ export const MasterDetailsCards = memo(function MasterDetailsCards(props: {
           showSideChats={false}
         />
 
-        <div className="border-t border-border/65 px-2 py-1.5">
+        <div className="border-t border-border/65 px-2 py-1.5" data-master-footer-actions>
           <div className="grid grid-cols-4 gap-1">
             {quickActions.map((action) => {
               const Icon = action.icon;
@@ -344,7 +415,16 @@ export const MasterDetailsCards = memo(function MasterDetailsCards(props: {
                       onClick={action.onClick}
                       className="flex h-7 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-white/[0.08]"
                     >
-                      <Icon className="size-3.5" aria-hidden />
+                      <span className="relative inline-flex">
+                        <Icon className="size-3.5" aria-hidden />
+                        {action.hasUnread ? (
+                          <span
+                            aria-hidden
+                            data-master-change-badge={action.id}
+                            className="pointer-events-none absolute -top-0.5 -right-1.5 size-1.5 rounded-full bg-foreground/45 ring-2 ring-popover"
+                          />
+                        ) : null}
+                      </span>
                     </button>
                   }
                 />
@@ -354,7 +434,10 @@ export const MasterDetailsCards = memo(function MasterDetailsCards(props: {
         </div>
       </div>
 
-      <div className="dropdown-glass isolate contain-paint overflow-hidden rounded-2xl">
+      <div
+        className="dropdown-glass isolate contain-paint overflow-hidden rounded-2xl"
+        data-thread-details-card
+      >
         <MasterCatalogCardSection
           headingId="master-details-subagents"
           title={gt`Custom agents`}

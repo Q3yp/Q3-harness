@@ -59,10 +59,12 @@ import {
   ChevronRight,
   FileDiff,
   Files,
+  FileTextIcon,
   Globe2,
   MessagesSquare,
   MoonIcon,
   Plus,
+  ShieldIcon,
   TerminalSquare,
   Volume2Icon,
   VolumeOffIcon,
@@ -715,9 +717,24 @@ function surfaceTitle(
     case "workflow-run":
       return surface.title;
     case "master-brain":
-      return surface.section === "diff"
-        ? resolve(msg("Changes"))
-        : resolve(msg("Master Inspector"));
+      switch (surface.section) {
+        case "constitution":
+          return resolve(msg("Constitution"));
+        case "principles":
+          return resolve(msg("Rules"));
+        case "memory":
+          return resolve(msg({ context: "Master assistant memory" })`Memory`);
+        case "dream":
+          return resolve(msg("Dream"));
+        case "subagents":
+          return resolve(msg("Custom agents"));
+        case "workflows":
+          return resolve(msg("Workflows"));
+        case "diff":
+          return resolve(msg("Changes"));
+        default:
+          return resolve(msg("Master Inspector"));
+      }
     case "linked-thread":
       return linkedThreadTitle(surface, resolve(msg`Thread on ${{ label: surface.label }}`));
     case "preview": {
@@ -817,11 +834,22 @@ function SurfaceIcon({
     case "workflow-run":
       return <WorkflowIcon className="size-3 shrink-0" />;
     case "master-brain":
-      return surface.section === "diff" ? (
-        <FileDiff className="size-3 shrink-0" />
-      ) : (
-        <Brain className="size-3 shrink-0" />
-      );
+      switch (surface.section) {
+        case "constitution":
+          return <ShieldIcon className="size-3 shrink-0" />;
+        case "principles":
+          return <FileTextIcon className="size-3 shrink-0" />;
+        case "dream":
+          return <MoonIcon className="size-3 shrink-0" />;
+        case "subagents":
+          return <Bot className="size-3 shrink-0" />;
+        case "workflows":
+          return <WorkflowIcon className="size-3 shrink-0" />;
+        case "diff":
+          return <FileDiff className="size-3 shrink-0" />;
+        default:
+          return <Brain className="size-3 shrink-0" />;
+      }
     case "device":
       return surface.target?.platform === "ios" ? (
         <AppleIcon className="size-3 shrink-0" />

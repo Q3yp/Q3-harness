@@ -78,6 +78,7 @@ export function useComposerMenuItems({
   sideChatAvailable,
   sideChatDisabledReason,
   offersMasterDream,
+  resetContextAvailable,
   freshSessionAvailable,
   compactSlashCommandAvailable,
   selectedProvider,
@@ -102,6 +103,7 @@ export function useComposerMenuItems({
   readonly sideChatAvailable: boolean;
   readonly sideChatDisabledReason: string | null;
   readonly offersMasterDream: boolean;
+  readonly resetContextAvailable: boolean;
   readonly freshSessionAvailable: boolean;
   readonly compactSlashCommandAvailable: boolean;
   readonly selectedProvider: ProviderDriverKind;
@@ -379,6 +381,17 @@ export function useComposerMenuItems({
               },
             ] as const)
           : []),
+        ...(resetContextAvailable
+          ? ([
+              {
+                id: "slash:new",
+                type: "slash-command",
+                command: "new",
+                label: "/new",
+                description: gt`Start a fresh Master session now; earlier messages stay visible`,
+              },
+            ] as const)
+          : []),
         ...(freshSessionAvailable
           ? ([
               {
@@ -423,6 +436,7 @@ export function useComposerMenuItems({
         (item) =>
           (item.command.name !== "compact" || compactSlashCommandAvailable) &&
           (item.command.name !== "clear" || !freshSessionAvailable) &&
+          (item.command.name !== "new" || !resetContextAvailable) &&
           (item.command.name !== "init" || !offersMasterDream),
       );
       const slashCommandItems = slashCommandItemsForPromptPosition(

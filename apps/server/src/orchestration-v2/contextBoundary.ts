@@ -33,11 +33,13 @@ export function scheduledRunTaskId(
   return prompt?.type === "user_message" ? prompt.scheduledTaskId : undefined;
 }
 
-/** Ordinal of the latest started fresh-context run. Runs before it never reach a provider again. */
+/** Ordinal of the latest started fresh-context run or explicit context reset. Runs before it never reach a provider again. */
 export function contextBoundaryOrdinal(
-  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems"> & {
+    readonly thread?: Pick<OrchestrationV2ThreadProjection["thread"], "contextResetAtOrdinal">;
+  },
 ): number {
-  let boundary = 0;
+  let boundary = projection.thread?.contextResetAtOrdinal ?? 0;
   for (const run of projection.runs) {
     if (
       run.freshContext === true &&
