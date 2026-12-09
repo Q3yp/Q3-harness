@@ -1038,10 +1038,6 @@ describe("filterSidebarV2VisibleThreads", () => {
       null,
       new Set(),
     );
-    expect(visible.map((entry) => entry.id)).toEqual([
-      "user-thread",
-      "master-launched",
-      "legacy-user-fork",
-    ]);
+    expect(visible.map((entry) => entry.id)).toEqual(["user-thread", "legacy-user-fork"]);
   });
 });

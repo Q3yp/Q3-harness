@@ -12,6 +12,7 @@ import { create } from "zustand";
 
 import {
   readEnvironmentThreadGroupsEnabled,
+  readProjects,
   readThreadShells,
   useThreadShells,
   useDelegatedUnderParent,
@@ -64,7 +65,17 @@ export function ungrouped(threads: readonly Thread[]): GroupChange[] {
 export function joinableGroups(threads: readonly Thread[]): ThreadGroup[] | null {
   if (!threads.every((thread) => readEnvironmentThreadGroupsEnabled(thread.environmentId)))
     return null;
-  return [...threadGroups(filterVisibleThreadListThreads(readThreadShells())).values()]
+  const masterProjectKeys = new Set(
+    readProjects()
+      .filter((project) => project.isMaster === true)
+      .map((project) => `${project.environmentId}:${project.id}`),
+  );
+  const regularThreads = filterVisibleThreadListThreads(readThreadShells()).filter(
+    (thread) =>
+      !masterProjectKeys.has(`${thread.environmentId}:${thread.projectId}`) &&
+      !(thread.launchedByMaster === true && thread.createdBy !== "user"),
+  );
+  return [...threadGroups(regularThreads).values()]
     .map((members) => members[0]!.group!)
     .filter((group) => threads.some((thread) => thread.group?.id !== group.id))
     .toSorted((a, b) => a.name.localeCompare(b.name));

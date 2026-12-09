@@ -149,7 +149,7 @@ export function useThreadActionMenu(input: {
       titleRegeneration: configLoaded,
     };
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
-    const groups = joinableGroups([thread]);
+    const groups = isMasterThreadProject ? null : joinableGroups([thread]);
     const items = buildThreadActionMenuItems({
       canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
       canTriage: threadTriagePermitted(threadRef.environmentId),

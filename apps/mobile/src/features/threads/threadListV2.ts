@@ -357,7 +357,7 @@ export function getThreadListV2OrderedSection(input: {
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
   const visible = filterVisibleThreadListThreads(input.threads, {
     delegatedUnderParent: input.delegatedUnderParent,
-  });
+  }).filter((thread) => !(thread.launchedByMaster === true && thread.createdBy !== "user"));
   const threads = visible.filter((thread) => {
     const snoozed =
       (input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true) &&
@@ -743,7 +743,9 @@ export function buildThreadListV2Items(input: {
   const projectFolders = input.projectFolders ?? null;
   const workingShelfEnabled = input.workingShelfEnabled === true && projectFolders === null;
   const partition = partitionThreadList({
-    threads: input.threads,
+    threads: input.threads.filter(
+      (thread) => !(thread.launchedByMaster === true && thread.createdBy !== "user"),
+    ),
     now,
     environmentId: input.environmentId,
     scopedProjectKeys,

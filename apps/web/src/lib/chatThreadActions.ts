@@ -35,8 +35,9 @@ function isThreadSettledLike(
 }
 
 /**
- * Lists all active (non-deleted, non-archived) listed Master session instances in a Master project,
- * preferring unsettled instances first and ordering by most recent activity.
+ * Lists all active (non-settled, non-archived, non-deleted) listed Master session instances
+ * in stable creation order (primary/earliest first) so pinned Master stacking and numbering
+ * stay stable across turns.
  */
 export function selectMasterThreads<
   T extends Pick<
@@ -67,25 +68,21 @@ export function selectMasterThreads<
         thread.projectId === masterProject.id &&
         thread.deletedAt === null &&
         thread.archivedAt === null &&
+        !isThreadSettledLike(thread) &&
         isListedThreadLineage(thread.lineage),
     )
     .toSorted((left, right) => {
-      const leftSettled = isThreadSettledLike(left) ? 1 : 0;
-      const rightSettled = isThreadSettledLike(right) ? 1 : 0;
-      if (leftSettled !== rightSettled) return leftSettled - rightSettled;
       const leftMcp = left.id.startsWith("thread:mcp:") ? 1 : 0;
       const rightMcp = right.id.startsWith("thread:mcp:") ? 1 : 0;
       if (leftMcp !== rightMcp) return leftMcp - rightMcp;
-      const activityDiff = threadActivityMs(right) - threadActivityMs(left);
-      if (activityDiff !== 0) return activityDiff;
-      const createdDiff = threadCreatedMs(right) - threadCreatedMs(left);
+      const createdDiff = threadCreatedMs(left) - threadCreatedMs(right);
       if (createdDiff !== 0) return createdDiff;
       return left.id.localeCompare(right.id);
     });
 }
 
 /**
- * Picks the most recent active Master session instance for quick entry from the sidebar or palette.
+ * Picks the most recently active unsettled Master session instance for quick entry.
  */
 export function selectRecentMasterThread<
   T extends Pick<
@@ -108,7 +105,17 @@ export function selectRecentMasterThread<
   threads: ReadonlyArray<T>,
   masterProject: Pick<EnvironmentProject, "environmentId" | "id"> | null,
 ): T | null {
-  return selectMasterThreads(threads, masterProject)[0] ?? null;
+  const active = selectMasterThreads(threads, masterProject);
+  if (active.length === 0) return null;
+  return (
+    active.toSorted((left, right) => {
+      const activityDiff = threadActivityMs(right) - threadActivityMs(left);
+      if (activityDiff !== 0) return activityDiff;
+      const createdDiff = threadCreatedMs(right) - threadCreatedMs(left);
+      if (createdDiff !== 0) return createdDiff;
+      return left.id.localeCompare(right.id);
+    })[0] ?? null
+  );
 }
 
 /**
@@ -229,8 +236,9 @@ export function selectMasterDerivedThreads<
       const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
       if (key === options.masterThreadKey) return false;
       return (
-        (thread.launchedByMaster === true && thread.createdBy !== "user") ||
-        options.masterProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)
+        thread.launchedByMaster === true &&
+        thread.createdBy !== "user" &&
+        !options.masterProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)
       );
     })
     .toSorted((left, right) => {
@@ -244,6 +252,60 @@ export function selectMasterDerivedThreads<
       if (timeDiff !== 0) return timeDiff;
       return left.id.localeCompare(right.id);
     });
+}
+
+/**
+ * Groups active Master-derived child threads under their owning active Master instance
+ * (matching `launchedByMasterThreadId`, shared ThreadGroup, or falling back to the primary
+ * earliest Master instance for legacy `launchedByMaster` threads without an explicit owner).
+ */
+export function groupMasterDerivedThreads<
+  TMaster extends Pick<EnvironmentThreadShell, "environmentId" | "id" | "group">,
+  TChild extends Pick<
+    EnvironmentThreadShell,
+    "environmentId" | "id" | "group" | "launchedByMasterThreadId"
+  >,
+>(
+  masterThreads: ReadonlyArray<TMaster>,
+  derivedThreads: ReadonlyArray<TChild>,
+): {
+  readonly byMasterKey: ReadonlyMap<string, ReadonlyArray<TChild>>;
+  readonly orphaned: ReadonlyArray<TChild>;
+} {
+  const buckets = new Map<string, Array<TChild>>();
+  const masterKeyById = new Map<string, string>();
+  const masterKeyByGroupId = new Map<string, string>();
+  for (const master of masterThreads) {
+    const key = scopedThreadKey(scopeThreadRef(master.environmentId, master.id));
+    buckets.set(key, []);
+    masterKeyById.set(`${master.environmentId}:${master.id}`, key);
+    if (master.group?.id) {
+      masterKeyByGroupId.set(`${master.environmentId}:${master.group.id}`, key);
+    }
+  }
+  const primaryMasterKey =
+    masterThreads[0] === undefined
+      ? null
+      : scopedThreadKey(scopeThreadRef(masterThreads[0].environmentId, masterThreads[0].id));
+  const orphaned: Array<TChild> = [];
+
+  for (const child of derivedThreads) {
+    const ownerKey =
+      (child.launchedByMasterThreadId
+        ? masterKeyById.get(`${child.environmentId}:${child.launchedByMasterThreadId}`)
+        : undefined) ??
+      (child.group?.id
+        ? masterKeyByGroupId.get(`${child.environmentId}:${child.group.id}`)
+        : undefined) ??
+      primaryMasterKey;
+    if (ownerKey !== null) {
+      buckets.get(ownerKey)?.push(child);
+    } else {
+      orphaned.push(child);
+    }
+  }
+
+  return { byMasterKey: buckets, orphaned };
 }
 
 type ComposerModelSelectionState = Pick<

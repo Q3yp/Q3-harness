@@ -18,7 +18,12 @@ import { useContext, useState } from "react";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { m } from "~/i18n/messages";
-import { selectMasterThreads, selectRecentMasterThread } from "~/lib/chatThreadActions";
+import {
+  groupMasterDerivedThreads,
+  selectMasterDerivedThreads,
+  selectMasterThreads,
+  selectRecentMasterThread,
+} from "~/lib/chatThreadActions";
 import { readThreadShells, useProjects, useQuietThreadShells } from "~/state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { projectEnvironment } from "~/state/projects";
@@ -154,7 +159,16 @@ export function useMasterAssistant() {
     threads,
     base.masterProject,
   );
-  const masterThread: EnvironmentThreadShell | null = masterThreads[0] ?? null;
+  const masterThread: EnvironmentThreadShell | null = selectRecentMasterThread(
+    threads,
+    base.masterProject,
+  );
+  const masterDerivedThreads = selectMasterDerivedThreads(threads, {
+    masterProjectKeys: base.masterProjectKeys,
+    masterThreadKey: null,
+  });
+  const { byMasterKey: masterDerivedThreadsByMasterKey, orphaned: orphanMasterDerivedThreads } =
+    groupMasterDerivedThreads(masterThreads, masterDerivedThreads);
 
   const openMaster = async (preferredThread?: EnvironmentThreadShell | null): Promise<void> => {
     await base.openMasterThread(preferredThread ?? masterThread);
@@ -167,6 +181,8 @@ export function useMasterAssistant() {
     masterProjectKeys: base.masterProjectKeys,
     masterThreads,
     masterThread,
+    masterDerivedThreadsByMasterKey,
+    orphanMasterDerivedThreads,
     isOpening: base.isOpening,
     openMaster,
     createNewMaster: base.createNewMaster,
