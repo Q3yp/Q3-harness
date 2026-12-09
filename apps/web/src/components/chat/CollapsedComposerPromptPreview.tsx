@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { isKnownModelPresetToken } from "@t3tools/client-runtime/composer-model-presets";
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
 import type { EnvironmentId, ServerProviderSkill } from "@t3tools/contracts";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
@@ -89,7 +90,7 @@ export function CollapsedComposerPromptPreview(props: {
       case "model":
         return segment.source;
       case "subagent-preset":
-        return presetNames.has(segment.presetName.toLowerCase()) ? (
+        return isKnownModelPresetToken(segment.presetName, presetNames) ? (
           <InertModelPresetChip
             key={key}
             environmentId={props.environmentId ?? null}
@@ -110,7 +111,7 @@ export function CollapsedComposerPromptPreview(props: {
           </ContextChip>
         );
       case "mention":
-        if (segment.source.startsWith("@") && presetNames.has(segment.path.toLowerCase())) {
+        if (segment.source.startsWith("@") && isKnownModelPresetToken(segment.path, presetNames)) {
           return (
             <InertModelPresetChip
               key={key}

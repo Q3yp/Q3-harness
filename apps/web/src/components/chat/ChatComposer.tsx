@@ -2462,8 +2462,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (trigger.kind !== expectedTriggerKind) return;
       const token =
         item.mode === "subagent"
-          ? formatSubagentPresetToken(item.presetName)
-          : formatModelSwitchPresetToken(item.presetName);
+          ? formatSubagentPresetToken(item.presetName, item.modifier)
+          : formatModelSwitchPresetToken(item.presetName, item.modifier);
       const replacement = `${token} `;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,

@@ -139,6 +139,7 @@ import { FileTagChipContent } from "./chat/FileTagChip";
 import { SkillChipPopover, skillPopoverDescription } from "./chat/SkillInlineText";
 import { AssistantCitationChip } from "./chat/AssistantCitationChip";
 import { ModelMentionChip, modelMentionKey, modelMentionKeysAtom } from "./chat/ModelMentionChip";
+import { isKnownModelPresetToken } from "@t3tools/client-runtime/composer-model-presets";
 import { ModelPresetChip, modelPresetNamesAtom } from "./chat/ModelPresetChip";
 import { getTimelinePageScrollKey } from "./chat/pageScrollController";
 import { ContextChip } from "./ContextChip";
@@ -1220,7 +1221,7 @@ function ComposerPromptEditorTiptapInner(
     modelKeys.has(modelMentionKey(instanceId, model)),
   );
   const isKnownModelPreset = useStableCallback((name: string) =>
-    presetNames.has(name.toLowerCase()),
+    isKnownModelPresetToken(name, presetNames),
   );
 
   const initialExpandedCursor = Math.max(0, Math.min(value.length, props.initialExpandedCursor));

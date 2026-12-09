@@ -8,6 +8,7 @@ import {
 
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import {
+  resolveAdjustedPresetModelSelection,
   resolveComposerPresetForSend,
   resolvePresetSwitchTurnConfig,
   validateSubagentPresetSend,
@@ -81,9 +82,67 @@ describe("composerPresetSend", () => {
     expect(resolved).toEqual({
       kind: "subagent",
       preset: opusPreset,
+      modifier: "",
+      effortDelta: 0,
       taskText: "review this diff",
       source: "^opus",
     });
+  });
+
+  it("applies + and - effort modifiers to preset switch and subagent sends with strict clamping", () => {
+    const providerEntry = makeProviderEntry();
+    const resolvedSubagent = resolveComposerPresetForSend({
+      promptAtSend: "^opus-- check edge cases",
+      promptForSend: "^opus-- check edge cases",
+      multipleModelSelections: null,
+      presets: [opusPreset],
+    });
+    expect(resolvedSubagent).toEqual({
+      kind: "subagent",
+      preset: opusPreset,
+      modifier: "--",
+      effortDelta: -2,
+      taskText: "check edge cases",
+      source: "^opus--",
+    });
+
+    const steppedDown = resolvePresetSwitchTurnConfig({
+      preset: opusPreset,
+      effortDelta: -1,
+      cleanedPrompt: "explain this",
+      providerInstanceEntries: [providerEntry],
+    });
+    expect(steppedDown.ok).toBe(true);
+    if (!steppedDown.ok) return;
+    expect(steppedDown.config.effectiveModelSelection.options).toEqual([
+      { id: "effort", value: "high" },
+    ]);
+    expect(steppedDown.config.effectivePromptEffort).toBe("high");
+    expect(steppedDown.config.switchedPresetName).toBe("opus- (High)");
+
+    const clampedHigh = resolvePresetSwitchTurnConfig({
+      preset: opusPreset,
+      effortDelta: 3,
+      cleanedPrompt: "go deeper",
+      providerInstanceEntries: [providerEntry],
+    });
+    expect(clampedHigh.ok).toBe(true);
+    if (!clampedHigh.ok) return;
+    expect(clampedHigh.config.effectiveModelSelection.options).toEqual([
+      { id: "effort", value: "max" },
+    ]);
+    expect(clampedHigh.config.switchedPresetName).toBe("opus+++ (Max)");
+    // Original preset definition remains untouched.
+    expect(opusPreset.modelSelection.options).toEqual([{ id: "effort", value: "max" }]);
+
+    // Subagent preset send uses the same clamped effort adjustment.
+    const subagentAdjusted = resolveAdjustedPresetModelSelection({
+      preset: opusPreset,
+      effortDelta: -2,
+      providerEntry,
+    });
+    expect(subagentAdjusted.modelSelection.options).toEqual([{ id: "effort", value: "low" }]);
+    expect(subagentAdjusted.clamped).toBe(false);
   });
 
   it("preserves the preset's effective prompt effort when switching models", () => {

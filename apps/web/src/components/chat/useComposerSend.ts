@@ -963,7 +963,7 @@ export function useComposerSend(input: ComposerSendInput) {
           directAnnotation !== undefined,
         taskText: resolvedPreset.taskText,
         preset: resolvedPreset.preset,
-        modelSelection: resolvedPreset.preset.modelSelection,
+        effortDelta: resolvedPreset.effortDelta,
         providerInstanceEntries,
         environmentId,
         threadId: activeThread.id,
@@ -989,6 +989,7 @@ export function useComposerSend(input: ComposerSendInput) {
     if (resolvedPreset.kind === "model-switch") {
       const switchConfig = resolvePresetSwitchTurnConfig({
         preset: resolvedPreset.preset,
+        effortDelta: resolvedPreset.effortDelta,
         cleanedPrompt: resolvedPreset.cleanedPrompt,
         providerInstanceEntries,
       });

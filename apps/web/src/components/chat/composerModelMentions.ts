@@ -59,28 +59,37 @@ export function matchComposerModelPresetItems(input: {
   readonly limit?: number;
 }): ComposerModelPresetItem[] {
   if (input.presets.length === 0) return [];
-  const described = input.presets.map((preset) =>
+  const baseDescribed = input.presets.map((preset) =>
     describeModelPreset(preset, input.instanceEntries),
   );
   return rankComposerModelPresets(
-    described,
+    baseDescribed,
     input.query,
     (display) => ({
       name: display.preset.name,
       searchText: `${display.summaryLabel} ${display.providerLabel} ${display.preset.modelSelection.model}`,
     }),
     input.limit,
-  ).map((display) => ({
-    id: `model-preset:${input.mode}:${display.preset.name.toLowerCase()}`,
-    type: "model-preset",
-    mode: input.mode,
-    presetName: display.preset.name,
-    modelSelection: display.preset.modelSelection,
-    driverKind: display.driverKind,
-    providerDisplayName: display.providerDisplayName,
-    acpRegistryAgentId: display.acpRegistryAgentId,
-    acpRegistryIconUrl: display.acpRegistryIconUrl,
-    label: display.preset.name,
-    description: `${display.summaryLabel} · ${display.providerLabel}`,
-  }));
+  ).map(({ item: baseDisplay, modifier, effortDelta }) => {
+    const display =
+      effortDelta === 0
+        ? baseDisplay
+        : describeModelPreset(baseDisplay.preset, input.instanceEntries, effortDelta);
+    const label = modifier ? `${display.preset.name}${modifier}` : display.preset.name;
+    return {
+      id: `model-preset:${input.mode}:${display.preset.name.toLowerCase()}:${modifier}`,
+      type: "model-preset",
+      mode: input.mode,
+      presetName: display.preset.name,
+      modifier,
+      effortClampedBound: display.effortAdjustment.clampedBound,
+      modelSelection: display.modelSelection,
+      driverKind: display.driverKind,
+      providerDisplayName: display.providerDisplayName,
+      acpRegistryAgentId: display.acpRegistryAgentId,
+      acpRegistryIconUrl: display.acpRegistryIconUrl,
+      label,
+      description: `${display.summaryLabel} · ${display.providerLabel}`,
+    };
+  });
 }

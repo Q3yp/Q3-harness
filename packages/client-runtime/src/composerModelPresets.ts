@@ -1,24 +1,128 @@
 import { MODEL_PRESET_NAME_CHAR_CLASS, type ModelPreset } from "@t3tools/contracts/settings";
 
-export function formatModelSwitchPresetToken(name: string): string {
-  return `@${name}`;
+export {
+  applyModelPresetEffortDelta,
+  type ModelPresetEffortAdjustment,
+} from "./modelPresetEffort.ts";
+
+const TRAILING_EFFORT_MODIFIER_SPLIT_PATTERN = /^(.+?)([+-]+)$/u;
+const HOMOGENEOUS_EFFORT_MODIFIER_PATTERN = /^(?:\++|-+)$/u;
+const TRAILING_MODIFIER_CHAR_PATTERN = /[+-]$/u;
+
+export function hasTrailingModelPresetEffortModifier(name: string): boolean {
+  return TRAILING_MODIFIER_CHAR_PATTERN.test(name.trim());
 }
 
-export function formatSubagentPresetToken(name: string): string {
-  return `^${name}`;
+export function formatModelSwitchPresetToken(name: string, modifier = ""): string {
+  return `@${name}${modifier}`;
 }
 
-export function findModelPresetByName(
-  presets: ReadonlyArray<ModelPreset>,
-  name: string,
-): ModelPreset | undefined {
-  const needle = name.trim().toLowerCase();
-  if (needle.length === 0) return undefined;
-  return presets.find((preset) => preset.name.toLowerCase() === needle);
+export function formatSubagentPresetToken(name: string, modifier = ""): string {
+  return `^${name}${modifier}`;
+}
+
+interface ParsedModelPresetToken {
+  readonly baseNameLower: string;
+  readonly modifier: string;
+  readonly effortDelta: number;
+}
+
+interface ResolvedModelPresetReference {
+  readonly preset: ModelPreset;
+  readonly modifier: string;
+  readonly effortDelta: number;
+}
+
+/**
+ * Matches a preset token against known lowercase preset names.
+ * Exact matches win first (preserving hyphenated and legacy names ending in `+`/`-`);
+ * otherwise a trailing homogeneous `+` or `-` suffix is parsed as an effort delta.
+ * Mixed `+`/`-` suffixes (e.g. `neon+-`) are rejected to avoid ambiguity.
+ */
+function parseModelPresetTokenWithKnownNames(
+  rawToken: string,
+  knownPresetNamesLower: ReadonlySet<string>,
+): ParsedModelPresetToken | null {
+  const normalized = rawToken.trim().toLowerCase();
+  if (normalized.length === 0 || knownPresetNamesLower.size === 0) return null;
+
+  if (knownPresetNamesLower.has(normalized)) {
+    return { baseNameLower: normalized, modifier: "", effortDelta: 0 };
+  }
+
+  const split = TRAILING_EFFORT_MODIFIER_SPLIT_PATTERN.exec(normalized);
+  if (!split) return null;
+  const rawModifier = split[2] ?? "";
+  if (!HOMOGENEOUS_EFFORT_MODIFIER_PATTERN.test(rawModifier)) return null;
+
+  const sign = rawModifier[0] === "+" ? 1 : -1;
+  // Try the shortest suffix first so legacy presets ending in `+`/`-` still compose cleanly.
+  for (let count = 1; count <= rawModifier.length; count += 1) {
+    const baseCandidate = normalized.slice(0, normalized.length - count);
+    if (baseCandidate.length === 0) break;
+    if (knownPresetNamesLower.has(baseCandidate)) {
+      const modifier = rawModifier.slice(rawModifier.length - count);
+      return {
+        baseNameLower: baseCandidate,
+        modifier,
+        effortDelta: sign * count,
+      };
+    }
+  }
+  return null;
+}
+
+export function isKnownModelPresetToken(
+  rawToken: string,
+  knownPresetNamesLower: ReadonlySet<string>,
+): boolean {
+  return parseModelPresetTokenWithKnownNames(rawToken, knownPresetNamesLower) !== null;
 }
 
 function buildKnownModelPresetNameSet(presets: ReadonlyArray<ModelPreset>): ReadonlySet<string> {
   return new Set(presets.map((preset) => preset.name.toLowerCase()));
+}
+
+export function resolveModelPresetReference(
+  rawToken: string,
+  presets: ReadonlyArray<ModelPreset>,
+): ResolvedModelPresetReference | null {
+  if (presets.length === 0) return null;
+  const parsed = parseModelPresetTokenWithKnownNames(
+    rawToken,
+    buildKnownModelPresetNameSet(presets),
+  );
+  if (!parsed) return null;
+  const preset = presets.find((candidate) => candidate.name.toLowerCase() === parsed.baseNameLower);
+  if (!preset) return null;
+  return {
+    preset,
+    modifier: parsed.modifier,
+    effortDelta: parsed.effortDelta,
+  };
+}
+
+interface RankedComposerModelPreset<T> {
+  readonly item: T;
+  readonly modifier: string;
+  readonly effortDelta: number;
+}
+
+function scorePresetQueryMatch(
+  info: { readonly name: string; readonly searchText: string },
+  queryLower: string,
+): number | null {
+  const tokens = queryLower.split(/[\s:/-]+/u).filter((token) => token.length > 0);
+  if (tokens.length === 0) return null;
+  const nameLower = info.name.toLowerCase();
+  const haystack = `${nameLower} ${info.searchText.toLowerCase()}`;
+  if (!tokens.every((token) => haystack.includes(token))) return null;
+
+  if (nameLower === queryLower) return 100;
+  if (nameLower.startsWith(queryLower)) return 80;
+  if (nameLower.includes(queryLower)) return 60;
+  if (tokens.every((token) => nameLower.includes(token))) return 40;
+  return 10;
 }
 
 export function rankComposerModelPresets<T>(
@@ -26,36 +130,98 @@ export function rankComposerModelPresets<T>(
   query: string,
   describe: (preset: T) => { readonly name: string; readonly searchText: string },
   limit = 8,
-): T[] {
+): RankedComposerModelPreset<T>[] {
   const trimmed = query.trim().toLowerCase();
   if (trimmed.length === 0) {
-    return presets.slice(0, limit);
-  }
-  const tokens = trimmed.split(/[\s:/-]+/u).filter((token) => token.length > 0);
-  if (tokens.length === 0) {
-    return presets.slice(0, limit);
+    return presets.slice(0, limit).map((item) => ({ item, modifier: "", effortDelta: 0 }));
   }
 
-  const scored: Array<{ readonly item: T; readonly score: number; readonly index: number }> = [];
-  for (let index = 0; index < presets.length; index += 1) {
-    const item = presets[index]!;
+  const described = presets.map((item, index) => {
     const info = describe(item);
-    const nameLower = info.name.toLowerCase();
-    const haystack = `${nameLower} ${info.searchText.toLowerCase()}`;
-    if (!tokens.every((token) => haystack.includes(token))) continue;
+    return { item, index, info, nameLower: info.name.toLowerCase() };
+  });
 
-    let score = 10;
-    if (nameLower === trimmed) score = 100;
-    else if (nameLower.startsWith(trimmed)) score = 80;
-    else if (nameLower.includes(trimmed)) score = 60;
-    else if (tokens.every((token) => nameLower.includes(token))) score = 40;
-    scored.push({ item, score, index });
+  const split = TRAILING_EFFORT_MODIFIER_SPLIT_PATTERN.exec(trimmed);
+  if (!split) {
+    const scored: Array<{ readonly item: T; readonly score: number; readonly index: number }> = [];
+    for (const entry of described) {
+      const score = scorePresetQueryMatch(entry.info, trimmed);
+      if (score !== null) scored.push({ item: entry.item, score, index: entry.index });
+    }
+    return scored
+      .sort((left, right) => right.score - left.score || left.index - right.index)
+      .slice(0, limit)
+      .map((entry) => ({ item: entry.item, modifier: "", effortDelta: 0 }));
   }
 
-  return scored
+  const rawPrefix = split[1] ?? "";
+  const rawModifier = split[2] ?? "";
+  const bestByIndex = new Map<
+    number,
+    {
+      readonly item: T;
+      readonly modifier: string;
+      readonly effortDelta: number;
+      readonly score: number;
+      readonly index: number;
+    }
+  >();
+
+  const recordCandidate = (
+    entry: (typeof described)[number],
+    modifier: string,
+    effortDelta: number,
+    score: number,
+  ) => {
+    const current = bestByIndex.get(entry.index);
+    if (!current || score > current.score) {
+      bestByIndex.set(entry.index, {
+        item: entry.item,
+        modifier,
+        effortDelta,
+        score,
+        index: entry.index,
+      });
+    }
+  };
+
+  // Literal prefix/exact matches keep no modifier so typing `@claude-` still completes `claude-opus`.
+  for (const entry of described) {
+    if (entry.nameLower === trimmed) {
+      recordCandidate(entry, "", 0, 110);
+    } else if (entry.nameLower.startsWith(trimmed)) {
+      recordCandidate(entry, "", 0, 90);
+    }
+  }
+
+  if (HOMOGENEOUS_EFFORT_MODIFIER_PATTERN.test(rawModifier)) {
+    const sign = rawModifier[0] === "+" ? 1 : -1;
+    // Handle legacy presets whose name ends with `+` or `-` (e.g. `c++` queried as `c+++`).
+    for (let count = 1; count < rawModifier.length; count += 1) {
+      const legacyBase = trimmed.slice(0, trimmed.length - count);
+      const modifier = rawModifier.slice(rawModifier.length - count);
+      for (const entry of described) {
+        if (bestByIndex.has(entry.index)) continue;
+        if (entry.nameLower === legacyBase) {
+          recordCandidate(entry, modifier, sign * count, 105);
+        }
+      }
+    }
+
+    const delta = sign * rawModifier.length;
+    for (const entry of described) {
+      if (bestByIndex.has(entry.index)) continue;
+      const score = scorePresetQueryMatch(entry.info, rawPrefix);
+      if (score !== null) {
+        recordCandidate(entry, rawModifier, delta, score);
+      }
+    }
+  }
+
+  return [...bestByIndex.values()]
     .sort((left, right) => right.score - left.score || left.index - right.index)
     .slice(0, limit)
-    .map((entry) => entry.item);
+    .map(({ item, modifier, effortDelta }) => ({ item, modifier, effortDelta }));
 }
 
 export interface LeadingSubagentPresetMatch {
@@ -100,7 +266,8 @@ export function matchLeadingSubagentPresetToken(
 }
 
 interface InlineModelSwitchPresetMatch {
-  readonly presetName: string;
+  readonly rawToken: string;
+  readonly parsed: ParsedModelPresetToken;
   readonly source: string;
   readonly start: number;
   readonly end: number;
@@ -124,9 +291,11 @@ function collectInlineModelSwitchPresets(
     const boundaryOk =
       nextChar === undefined ? options.allowEndOfText === true : /\s/u.test(nextChar);
     if (!boundaryOk) continue;
-    if (!knownPresetNamesLower.has(rawName.toLowerCase())) continue;
+    const parsed = parseModelPresetTokenWithKnownNames(rawName, knownPresetNamesLower);
+    if (!parsed) continue;
     matches.push({
-      presetName: rawName,
+      rawToken: rawName,
+      parsed,
       source: text.slice(start, end),
       start,
       end,
@@ -140,12 +309,16 @@ export type ResolvedComposerPromptModelPresets =
   | {
       readonly kind: "subagent";
       readonly preset: ModelPreset;
+      readonly modifier: string;
+      readonly effortDelta: number;
       readonly taskText: string;
       readonly source: string;
     }
   | {
       readonly kind: "model-switch";
       readonly preset: ModelPreset;
+      readonly modifier: string;
+      readonly effortDelta: number;
       readonly cleanedPrompt: string;
       readonly sources: ReadonlyArray<string>;
     };
@@ -173,7 +346,7 @@ function stripInlineRanges(
 }
 
 /**
- * Resolves send-time `@preset` model switches and leading `^preset message` subagent commands.
+ * Resolves send-time `@preset[+/-]` model switches and leading `^preset[+/-] message` subagent commands.
  */
 export function resolveComposerPromptModelPresets(
   prompt: string,
@@ -183,12 +356,14 @@ export function resolveComposerPromptModelPresets(
   const known = buildKnownModelPresetNameSet(presets);
 
   const subagent = matchLeadingSubagentPresetToken(prompt, { allowEndOfText: true });
-  if (subagent !== null && known.has(subagent.presetName.toLowerCase())) {
-    const preset = findModelPresetByName(presets, subagent.presetName);
-    if (preset !== undefined) {
+  if (subagent !== null) {
+    const resolved = resolveModelPresetReference(subagent.presetName, presets);
+    if (resolved !== null) {
       return {
         kind: "subagent",
-        preset,
+        preset: resolved.preset,
+        modifier: resolved.modifier,
+        effortDelta: resolved.effortDelta,
         taskText: subagent.remainder.trim(),
         source: subagent.source,
       };
@@ -198,11 +373,15 @@ export function resolveComposerPromptModelPresets(
   const inlineSwitches = collectInlineModelSwitchPresets(prompt, known, { allowEndOfText: true });
   if (inlineSwitches.length > 0) {
     const last = inlineSwitches[inlineSwitches.length - 1]!;
-    const preset = findModelPresetByName(presets, last.presetName);
+    const preset = presets.find(
+      (candidate) => candidate.name.toLowerCase() === last.parsed.baseNameLower,
+    );
     if (preset !== undefined) {
       return {
         kind: "model-switch",
         preset,
+        modifier: last.parsed.modifier,
+        effortDelta: last.parsed.effortDelta,
         cleanedPrompt: stripInlineRanges(prompt, inlineSwitches),
         sources: inlineSwitches.map((item) => item.source),
       };

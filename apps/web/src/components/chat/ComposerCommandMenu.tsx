@@ -113,6 +113,8 @@ export type ComposerCommandItem =
       type: "model-preset";
       mode: "switch" | "subagent";
       presetName: string;
+      modifier: string;
+      effortClampedBound?: "min" | "max" | null;
       modelSelection: ModelSelection;
       driverKind: ProviderDriverKind | null;
       providerDisplayName: string;
@@ -419,6 +421,12 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
     props.triggerKind === "slash-command" && props.item.type === "skill" ? props.item.skill : null;
   const pullRequestPresentation =
     props.item.type === "pull-request" ? resolvePullRequestState(props.item.pullRequest, m) : null;
+  const renderedDescription =
+    props.item.type === "model-preset" && props.item.effortClampedBound === "max"
+      ? m(msg`${{ description: props.item.description }} (highest)`)
+      : props.item.type === "model-preset" && props.item.effortClampedBound === "min"
+        ? m(msg`${{ description: props.item.description }} (lowest)`)
+        : props.item.description;
   const descriptionRef = useRef<HTMLSpanElement>(null);
   const [descriptionTruncated, setDescriptionTruncated] = useState(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the rendered description so only cut-off text gets a tooltip
@@ -510,6 +518,11 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
               <span className="text-secondary-label">/skill:</span>
               {formatProviderSkillDisplayName(isSlashSkill)}
             </>
+          ) : props.item.type === "model-preset" && props.item.modifier ? (
+            <>
+              {props.item.presetName}
+              <span className="font-mono text-foreground/75">{props.item.modifier}</span>
+            </>
           ) : (
             props.item.label
           )}
@@ -524,9 +537,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
               />
             }
           >
-            {props.item.description}
+            {renderedDescription}
           </TooltipTrigger>
-          <TooltipPopup>{props.item.description}</TooltipPopup>
+          <TooltipPopup>{renderedDescription}</TooltipPopup>
         </Tooltip>
         {skillSourceKind ? (
           <SkillSourceBadge

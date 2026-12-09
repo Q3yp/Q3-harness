@@ -2,7 +2,7 @@ import type { CSSProperties } from "react";
 import { useGT } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ProviderDriverKind } from "@t3tools/contracts";
-import { findModelPresetByName } from "@t3tools/client-runtime/composer-model-presets";
+import { resolveModelPresetReference } from "@t3tools/client-runtime/composer-model-presets";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { GitBranchIcon } from "lucide-react";
@@ -17,49 +17,71 @@ import { ProviderInstanceIcon, providerLogoColor } from "./ProviderInstanceIcon"
 
 interface ModelPresetChipPresentation {
   readonly name: string;
+  readonly modifier: string;
+  readonly displayName: string;
   readonly summaryLabel: string;
   readonly providerLabel: string;
   readonly driverKind: ProviderDriverKind | null;
   readonly providerDisplayName: string;
   readonly acpRegistryAgentId: string | undefined;
   readonly acpRegistryIconUrl: string | undefined;
+  readonly effortDelta: number;
+  readonly effortSupported: boolean;
+  readonly effortClampedBound: "min" | "max" | null;
+  readonly baseEffortLabel: string | null;
+  readonly effectiveEffortLabel: string | null;
 }
 
 function presentationsEqual(left: ModelPresetChipPresentation, right: ModelPresetChipPresentation) {
   return (
     left.name === right.name &&
+    left.modifier === right.modifier &&
+    left.displayName === right.displayName &&
     left.summaryLabel === right.summaryLabel &&
     left.providerLabel === right.providerLabel &&
     left.driverKind === right.driverKind &&
     left.providerDisplayName === right.providerDisplayName &&
     left.acpRegistryAgentId === right.acpRegistryAgentId &&
-    left.acpRegistryIconUrl === right.acpRegistryIconUrl
+    left.acpRegistryIconUrl === right.acpRegistryIconUrl &&
+    left.effortDelta === right.effortDelta &&
+    left.effortSupported === right.effortSupported &&
+    left.effortClampedBound === right.effortClampedBound &&
+    left.baseEffortLabel === right.baseEffortLabel &&
+    left.effectiveEffortLabel === right.effectiveEffortLabel
   );
 }
 
 const modelPresetChipPresentationAtom = Atom.family((key: string) =>
   Atom.make((get): ModelPresetChipPresentation | null => {
-    const [environmentId, presetName] = key.split("\u0000") as [string, string];
-    if (!environmentId || !presetName) return null;
+    const [environmentId, presetToken] = key.split("\u0000") as [string, string];
+    if (!environmentId || !presetToken) return null;
     const config = get(serverEnvironment.configValueAtom(environmentId as EnvironmentId));
     if (!config) return null;
-    const preset = findModelPresetByName(config.settings.modelPresets, presetName);
-    if (!preset) return null;
+    const resolved = resolveModelPresetReference(presetToken, config.settings.modelPresets);
+    if (!resolved) return null;
+    const { preset, modifier, effortDelta } = resolved;
     const provider = config.providers.find(
       (candidate) => candidate.instanceId === preset.modelSelection.instanceId,
     );
     const entries = provider
       ? brandProviderInstanceEntries(deriveProviderInstanceEntries([provider]), config.settings)
       : [];
-    const display = describeModelPreset(preset, entries);
+    const display = describeModelPreset(preset, entries, effortDelta);
     const next: ModelPresetChipPresentation = {
       name: preset.name,
+      modifier,
+      displayName: `${preset.name}${modifier}`,
       summaryLabel: display.summaryLabel,
       providerLabel: display.providerLabel,
       driverKind: display.driverKind,
       providerDisplayName: display.providerDisplayName,
       acpRegistryAgentId: display.acpRegistryAgentId,
       acpRegistryIconUrl: display.acpRegistryIconUrl,
+      effortDelta,
+      effortSupported: display.effortAdjustment.supported,
+      effortClampedBound: display.effortAdjustment.clampedBound,
+      baseEffortLabel: display.effortAdjustment.baseLabel,
+      effectiveEffortLabel: display.effortAdjustment.effectiveLabel,
     };
     const previous = Option.getOrNull(get.self<ModelPresetChipPresentation | null>());
     return previous && presentationsEqual(previous, next) ? previous : next;
@@ -128,7 +150,7 @@ export function InertModelPresetChip(props: {
       style={accent ? ({ "--context-chip-accent": accent } as CSSProperties) : undefined}
     >
       <ModelPresetChipIcons presentation={presentation} mode={props.mode} />
-      <ContextChipLabel>{presentation.name}</ContextChipLabel>
+      <ContextChipLabel>{presentation.displayName}</ContextChipLabel>
     </ContextChip>
   );
 }
@@ -147,22 +169,42 @@ export function ModelPresetChip(props: {
   );
   if (!presentation) return props.source;
   const accent = logoAccent(presentation.driverKind);
+  const effortDetail = (() => {
+    if (presentation.effortDelta === 0) return null;
+    if (!presentation.effortSupported || !presentation.effectiveEffortLabel) {
+      return gt`This model has no reasoning effort control; preset defaults apply.`;
+    }
+    if (presentation.effortClampedBound === "max") {
+      return gt`Reasoning effort: ${{ level: presentation.effectiveEffortLabel }} (at highest)`;
+    }
+    if (presentation.effortClampedBound === "min") {
+      return gt`Reasoning effort: ${{ level: presentation.effectiveEffortLabel }} (at lowest)`;
+    }
+    if (
+      presentation.baseEffortLabel &&
+      presentation.baseEffortLabel !== presentation.effectiveEffortLabel
+    ) {
+      return gt`Reasoning effort: ${{ from: presentation.baseEffortLabel }} → ${{ to: presentation.effectiveEffortLabel }}`;
+    }
+    return gt`Reasoning effort: ${{ level: presentation.effectiveEffortLabel }}`;
+  })();
   return (
     <ContextChipPopover
       kind="neutral"
       accent={accent}
       icon={<ModelPresetChipIcons presentation={presentation} mode={props.mode} />}
-      label={presentation.name}
+      label={presentation.displayName}
       accessibleLabel={
         props.mode === "subagent"
-          ? gt`Subagent preset ${{ label: presentation.name }}`
-          : gt`Switch model preset ${{ label: presentation.name }}`
+          ? gt`Subagent preset ${{ label: presentation.displayName }}`
+          : gt`Switch model preset ${{ label: presentation.displayName }}`
       }
       copyMarkdown={props.source}
     >
       <div className="space-y-1 p-2 text-sm">
-        <p className="font-medium">{presentation.name}</p>
+        <p className="font-medium">{presentation.displayName}</p>
         <p className="text-muted-foreground">{presentation.summaryLabel}</p>
+        {effortDetail ? <p className="text-xs text-foreground/85">{effortDetail}</p> : null}
         <p className="text-xs text-muted-foreground">
           {props.mode === "subagent"
             ? gt`Starts a subagent in this thread and reports back to the main agent.`

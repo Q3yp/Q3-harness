@@ -1,3 +1,8 @@
+import {
+  applyModelPresetEffortDelta,
+  type ModelPresetEffortAdjustment,
+} from "@t3tools/client-runtime/composer-model-presets";
+import { isReasoningControl } from "@t3tools/client-runtime/model-traits";
 import type {
   ModelPreset,
   ModelSelection,
@@ -12,6 +17,10 @@ import { getDisplayModelName } from "./components/chat/providerIconUtils";
 
 export interface ModelPresetDisplay {
   readonly preset: ModelPreset;
+  readonly modelSelection: ModelSelection;
+  readonly modifier: string;
+  readonly effortDelta: number;
+  readonly effortAdjustment: ModelPresetEffortAdjustment;
   readonly modelLabel: string;
   readonly optionsLabel: string | null;
   readonly summaryLabel: string;
@@ -20,6 +29,17 @@ export interface ModelPresetDisplay {
   readonly providerDisplayName: string;
   readonly acpRegistryAgentId: string | undefined;
   readonly acpRegistryIconUrl: string | undefined;
+}
+
+export function formatModelPresetSwitchLabel(
+  presetName: string,
+  adjustment: ModelPresetEffortAdjustment,
+): string {
+  if (adjustment.modifier.length === 0) return presetName;
+  if (adjustment.supported && adjustment.effectiveLabel) {
+    return `${presetName}${adjustment.modifier} (${adjustment.effectiveLabel})`;
+  }
+  return `${presetName}${adjustment.modifier}`;
 }
 
 function formatModelSelectionOptionsSummary(
@@ -41,7 +61,11 @@ function formatModelSelectionOptionsSummary(
     const descriptor = descriptors.find((candidate) => candidate.id === selected.id);
     if (descriptor) {
       if (descriptor.type === "boolean") {
-        if (selected.value === true) labels.push(descriptor.label);
+        if (isReasoningControl(descriptor)) {
+          labels.push(`${descriptor.label} ${selected.value === true ? "On" : "Off"}`);
+        } else if (selected.value === true) {
+          labels.push(descriptor.label);
+        }
       } else {
         const currentLabel = getProviderOptionCurrentLabel(descriptor);
         if (currentLabel) labels.push(currentLabel);
@@ -60,6 +84,7 @@ function formatModelSelectionOptionsSummary(
 export function describeModelPreset(
   preset: ModelPreset,
   entries: ReadonlyArray<ProviderInstanceEntry>,
+  effortDelta = 0,
 ): ModelPresetDisplay {
   const entry = entries.find(
     (candidate) => candidate.instanceId === preset.modelSelection.instanceId,
@@ -68,15 +93,28 @@ export function describeModelPreset(
   const option = models.find((candidate) => candidate.slug === preset.modelSelection.model);
   const modelLabel = option ? getDisplayModelName(option) : preset.modelSelection.model;
   const driverKind = entry?.driverKind ?? null;
+  const capabilities =
+    driverKind === null
+      ? null
+      : getProviderModelCapabilities(models, preset.modelSelection.model, driverKind);
+  const effortAdjustment = applyModelPresetEffortDelta({
+    modelSelection: preset.modelSelection,
+    capabilities,
+    effortDelta,
+  });
   const optionsLabel = formatModelSelectionOptionsSummary(
     driverKind,
     models,
-    preset.modelSelection,
+    effortAdjustment.modelSelection,
   );
   const summaryLabel = optionsLabel ? `${modelLabel} · ${optionsLabel}` : modelLabel;
   const providerDisplayName = entry?.displayName ?? String(preset.modelSelection.instanceId);
   return {
     preset,
+    modelSelection: effortAdjustment.modelSelection,
+    modifier: effortAdjustment.modifier,
+    effortDelta: effortAdjustment.effortDelta,
+    effortAdjustment,
     modelLabel,
     optionsLabel,
     summaryLabel,

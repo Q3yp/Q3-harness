@@ -1,3 +1,4 @@
+import { hasTrailingModelPresetEffortModifier } from "@t3tools/client-runtime/composer-model-presets";
 import {
   type EnvironmentId,
   MAX_MODEL_PRESETS,
@@ -105,6 +106,12 @@ export function ModelPresetsSettings({
       return gt`Use a single token without spaces or @ # ^ / $ : punctuation.`;
     }
     const lower = editingTrimmedName.toLowerCase();
+    if (
+      hasTrailingModelPresetEffortModifier(editingTrimmedName) &&
+      lower !== editing.originalNameLower
+    ) {
+      return gt`Name cannot end with + or - (reserved for reasoning effort modifiers).`;
+    }
     const duplicate = presets.some(
       (preset) => preset.name.toLowerCase() === lower && lower !== editing.originalNameLower,
     );
@@ -238,7 +245,8 @@ export function ModelPresetsSettings({
             <DialogDescription>
               <T>
                 Use @name in the composer to switch models when sending, or start a message with
-                ^name to run a subagent that reports back to the main agent.
+                ^name to run a subagent that reports back to the main agent. Append + or - to step
+                reasoning effort up or down.
               </T>
             </DialogDescription>
           </DialogHeader>

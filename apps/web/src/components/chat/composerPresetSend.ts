@@ -1,5 +1,6 @@
 import { msg } from "gt-react";
 import {
+  applyModelPresetEffortDelta,
   resolveComposerPromptModelPresets,
   type ResolvedComposerPromptModelPresets,
 } from "@t3tools/client-runtime/composer-model-presets";
@@ -21,7 +22,9 @@ import type {
 } from "@t3tools/contracts";
 
 import { m } from "~/i18n/messages";
+import { formatModelPresetSwitchLabel } from "../../modelPresets";
 import { isProviderInstancePickerReady, type ProviderInstanceEntry } from "../../providerInstances";
+import { getProviderModelCapabilities } from "../../providerModels";
 import { DEFAULT_INTERACTION_MODE } from "../../types";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { getComposerPromptInjectionState, getComposerProviderState } from "./composerProviderState";
@@ -115,8 +118,26 @@ export interface PresetModelSwitchTurnConfig {
   readonly switchedPresetName: string;
 }
 
+export function resolveAdjustedPresetModelSelection(input: {
+  readonly preset: ModelPreset;
+  readonly effortDelta?: number;
+  readonly providerEntry: ProviderInstanceEntry;
+}) {
+  const capabilities = getProviderModelCapabilities(
+    input.providerEntry.models,
+    input.preset.modelSelection.model,
+    input.providerEntry.driverKind,
+  );
+  return applyModelPresetEffortDelta({
+    modelSelection: input.preset.modelSelection,
+    capabilities,
+    effortDelta: input.effortDelta ?? 0,
+  });
+}
+
 export function resolvePresetSwitchTurnConfig(input: {
   readonly preset: ModelPreset;
+  readonly effortDelta?: number;
   readonly cleanedPrompt: string;
   readonly providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
 }):
@@ -127,23 +148,29 @@ export function resolvePresetSwitchTurnConfig(input: {
     return providerCheck;
   }
   const { providerEntry } = providerCheck;
+  const effortAdjustment = resolveAdjustedPresetModelSelection({
+    preset: input.preset,
+    ...(input.effortDelta !== undefined ? { effortDelta: input.effortDelta } : {}),
+    providerEntry,
+  });
+  const effectiveModelSelection = effortAdjustment.modelSelection;
   const providerState = getComposerProviderState({
     provider: providerEntry.driverKind,
-    model: input.preset.modelSelection.model,
+    model: effectiveModelSelection.model,
     models: providerEntry.models,
-    modelOptions: input.preset.modelSelection.options,
+    modelOptions: effectiveModelSelection.options,
     promptInjectionState: getComposerPromptInjectionState(input.cleanedPrompt),
   });
   return {
     ok: true,
     config: {
       effectivePromptForSend: input.cleanedPrompt,
-      effectiveModelSelection: input.preset.modelSelection,
+      effectiveModelSelection,
       effectiveProvider: providerEntry.driverKind,
-      effectiveModel: input.preset.modelSelection.model,
+      effectiveModel: effectiveModelSelection.model,
       effectiveProviderModels: providerEntry.models,
       effectivePromptEffort: providerState.promptEffort,
-      switchedPresetName: input.preset.name,
+      switchedPresetName: formatModelPresetSwitchLabel(input.preset.name, effortAdjustment),
     },
   };
 }
@@ -173,7 +200,7 @@ export async function executeSubagentPresetSend(input: {
   readonly hasNonTextContent: boolean;
   readonly taskText: string;
   readonly preset: ModelPreset;
-  readonly modelSelection: ModelSelection;
+  readonly effortDelta?: number;
   readonly providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -206,6 +233,16 @@ export async function executeSubagentPresetSend(input: {
     toastManager.add(stackedThreadToast({ type: "warning", ...warning }));
     return;
   }
+  const providerCheck = resolveReadyPresetProvider(input.providerInstanceEntries, input.preset);
+  if (!providerCheck.ok) {
+    toastManager.add(stackedThreadToast({ type: "warning", ...providerCheck.warning }));
+    return;
+  }
+  const effectiveModelSelection = resolveAdjustedPresetModelSelection({
+    preset: input.preset,
+    ...(input.effortDelta !== undefined ? { effortDelta: input.effortDelta } : {}),
+    providerEntry: providerCheck.providerEntry,
+  }).modelSelection;
   input.setInFlight(true);
   const subagentResult = await input.startDelegatedSubagent({
     environmentId: input.environmentId,
@@ -213,7 +250,7 @@ export async function executeSubagentPresetSend(input: {
       threadId: input.threadId,
       task: input.taskText,
       title: input.preset.name,
-      modelSelection: input.modelSelection,
+      modelSelection: effectiveModelSelection,
       runtimeMode: input.runtimeMode,
       interactionMode: DEFAULT_INTERACTION_MODE,
       creationSource: "web",
