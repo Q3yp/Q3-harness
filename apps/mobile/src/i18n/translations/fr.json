@@ -2396,7 +2396,6 @@
   "2f268cdafba84d0a": "Moi",
   "2f27f3ecb9bf8c15": ["L’environnement n’a pas pu émettre de code d’association : ", ["cause"]],
   "2f3938b87c64406c": "Sans prix",
-  "2f50aa20dc2b1bf0": "Groupes de fils",
   "2f5a7fc2b59e90be": "Chargement de l’exécution…",
   "2f6451d740159f3f": "Ajoutez un remote « origin » avant de pousser.",
   "2f6c81d757321d23": "maintenant",
@@ -9614,7 +9613,6 @@
     " exécute une version de T3 Code qui ne peut pas ouvrir ses pages localhost sur cet appareil. Mettez-la à jour là-bas, puis réessayez."
   ],
   "af67486ef9577b7b": "Cette tâche s’exécutait auparavant plus d’une fois par minute. L’enregistrement nécessite un intervalle d’au moins 1 minute.",
-  "af6b4f3907152a1f": "Garde ensemble dans la liste des fils les fils liés d'une machine, avec des fils d'autres projets et machines. Ses agents peuvent lire et modifier les groupes. Activez-le pour chaque machine. Créez et modifiez les groupes sur le Web ou sur ordinateur.",
   "af6e26f55b8534f4": ["Vérifiez que T3 Code est lancé sur ", ["host"], "."],
   "af6e57d78920b33c": "Chat messages, headings, and prose scale with this size and typeface.",
   "af8f2a96e9672196": [["error"], " Enregistrez le ZIP pour l’ouvrir dans une autre app."],

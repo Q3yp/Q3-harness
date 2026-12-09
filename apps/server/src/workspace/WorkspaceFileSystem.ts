@@ -14,7 +14,9 @@ import type {
   ProjectWriteFileResult,
 } from "@t3tools/contracts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { isMasterManagedRelativePath } from "@t3tools/shared/masterPaths";
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
@@ -34,6 +36,7 @@ import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
+import { normalizeWorkspacePathKey } from "./workspacePathUtils.ts";
 
 const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
 
@@ -197,6 +200,16 @@ export const make = Effect.gen(function* () {
   const masterMemory = Option.getOrUndefined(
     yield* Effect.serviceOption(MasterMemoryService.MasterMemoryService),
   );
+  // Serializes UI/RPC writes and deletes to shared Master brain files so concurrent edits and reads stay consistent.
+  const masterWriteLocks = yield* KeyedLock.make<string>();
+  const withMasterWriteLock = <A, E, R>(
+    trackMasterChange: boolean,
+    cwd: string,
+    effect: Effect.Effect<A, E, R>,
+  ) =>
+    trackMasterChange
+      ? masterWriteLocks.withLock(normalizeWorkspacePathKey(cwd, path), effect)
+      : effect;
 
   const isMasterManagedWrite = Effect.fnUntraced(function* (cwd: string, relativePath: string) {
     if (masterAssistant === undefined || masterMemory === undefined) return false;
@@ -638,74 +651,101 @@ export const make = Effect.gen(function* () {
     yield* knownWorkspaces.assertContains(input.cwd);
     const target = yield* resolveWriteTarget(input);
     const realTargetPath = target.realTargetPath;
-    const replacesFile = yield* fileSystem
-      .exists(realTargetPath)
-      .pipe(Effect.orElseSucceed(() => false));
     const trackMasterChange = yield* isMasterManagedWrite(input.cwd, target.relativePath);
-    const previousMasterContents =
-      trackMasterChange && replacesFile
-        ? yield* fileSystem
-            .readFileString(realTargetPath)
-            .pipe(Effect.orElseSucceed(() => null as string | null))
-        : null;
-    // readFile decodes the BOM away, so an editor save would otherwise drop it from the file.
-    const keepsBom =
-      replacesFile &&
-      !input.contents.startsWith(UTF8_BOM) &&
-      (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath)));
-    const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
+    return yield* withMasterWriteLock(
+      trackMasterChange,
+      input.cwd,
+      Effect.gen(function* () {
+        const replacesFile = yield* fileSystem
+          .exists(realTargetPath)
+          .pipe(Effect.orElseSucceed(() => false));
+        const previousMasterContents =
+          trackMasterChange && replacesFile
+            ? yield* fileSystem
+                .readFileString(realTargetPath)
+                .pipe(Effect.orElseSucceed(() => null as string | null))
+            : null;
+        // readFile decodes the BOM away, so an editor save would otherwise drop it from the file.
+        const keepsBom =
+          replacesFile &&
+          !input.contents.startsWith(UTF8_BOM) &&
+          (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath)));
+        const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
 
-    yield* fileSystem.makeDirectory(path.dirname(realTargetPath), { recursive: true }).pipe(
-      Effect.mapError(
-        (cause) =>
-          new WorkspaceFileSystemOperationError({
-            workspaceRoot: input.cwd,
-            relativePath: input.relativePath,
-            resolvedPath: realTargetPath,
-            operationPath: path.dirname(realTargetPath),
-            operation: "make-directory",
-            cause,
-          }),
-      ),
+        yield* fileSystem.makeDirectory(path.dirname(realTargetPath), { recursive: true }).pipe(
+          Effect.mapError(
+            (cause) =>
+              new WorkspaceFileSystemOperationError({
+                workspaceRoot: input.cwd,
+                relativePath: input.relativePath,
+                resolvedPath: realTargetPath,
+                operationPath: path.dirname(realTargetPath),
+                operation: "make-directory",
+                cause,
+              }),
+          ),
+        );
+        if (trackMasterChange) {
+          yield* writeFileStringAtomically({
+            filePath: realTargetPath,
+            contents,
+          }).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+            Effect.mapError(
+              (cause) =>
+                new WorkspaceFileSystemOperationError({
+                  workspaceRoot: input.cwd,
+                  relativePath: input.relativePath,
+                  resolvedPath: realTargetPath,
+                  operationPath: realTargetPath,
+                  operation: "write-file",
+                  cause,
+                }),
+            ),
+          );
+        } else {
+          yield* Effect.tryPromise({
+            // A symlink swapped in after the check is not followed. Windows lacks O_NOFOLLOW.
+            try: () =>
+              NodeFSP.writeFile(realTargetPath, contents, {
+                flag:
+                  NodeFS.constants.O_WRONLY |
+                  NodeFS.constants.O_CREAT |
+                  NodeFS.constants.O_TRUNC |
+                  (NodeFS.constants.O_NOFOLLOW ?? 0),
+              }),
+            catch: (cause) =>
+              new WorkspaceFileSystemOperationError({
+                workspaceRoot: input.cwd,
+                relativePath: input.relativePath,
+                resolvedPath: realTargetPath,
+                operationPath: realTargetPath,
+                operation: "write-file",
+                cause,
+              }),
+          });
+        }
+        // Editor autosave overwrites existing files, which leaves the indexed paths unchanged, and
+        // fff's watcher applies the new contents on its own. A forced rescan re-walks the whole
+        // workspace, and the save would wait for it.
+        if (!replacesFile) {
+          yield* workspaceEntries.refresh(input.cwd);
+        }
+        if (trackMasterChange && masterMemory !== undefined) {
+          yield* masterMemory
+            .recordManagedFileChange({
+              masterRoot: input.cwd,
+              kind: "edit",
+              relativePath: target.relativePath,
+              before: previousMasterContents,
+              after: input.contents,
+            })
+            .pipe(Effect.ignore);
+        }
+        return { relativePath: target.relativePath };
+      }),
     );
-    yield* Effect.tryPromise({
-      // A symlink swapped in after the check is not followed. Windows lacks O_NOFOLLOW.
-      try: () =>
-        NodeFSP.writeFile(realTargetPath, contents, {
-          flag:
-            NodeFS.constants.O_WRONLY |
-            NodeFS.constants.O_CREAT |
-            NodeFS.constants.O_TRUNC |
-            (NodeFS.constants.O_NOFOLLOW ?? 0),
-        }),
-      catch: (cause) =>
-        new WorkspaceFileSystemOperationError({
-          workspaceRoot: input.cwd,
-          relativePath: input.relativePath,
-          resolvedPath: realTargetPath,
-          operationPath: realTargetPath,
-          operation: "write-file",
-          cause,
-        }),
-    });
-    // Editor autosave overwrites existing files, which leaves the indexed paths unchanged, and
-    // fff's watcher applies the new contents on its own. A forced rescan re-walks the whole
-    // workspace, and the save would wait for it.
-    if (!replacesFile) {
-      yield* workspaceEntries.refresh(input.cwd);
-    }
-    if (trackMasterChange && masterMemory !== undefined) {
-      yield* masterMemory
-        .recordManagedFileChange({
-          masterRoot: input.cwd,
-          kind: "edit",
-          relativePath: target.relativePath,
-          before: previousMasterContents,
-          after: input.contents,
-        })
-        .pipe(Effect.ignore);
-    }
-    return { relativePath: target.relativePath };
   });
 
   // Resolve only parent directories so deleting a symlink inspects the link itself via lstat
@@ -831,36 +871,42 @@ export const make = Effect.gen(function* () {
       });
     }
     const trackMasterChange = yield* isMasterManagedWrite(input.cwd, target.relativePath);
-    const previousMasterContents = trackMasterChange
-      ? yield* fileSystem
-          .readFileString(directTargetPath)
-          .pipe(Effect.orElseSucceed(() => null as string | null))
-      : null;
-    yield* Effect.tryPromise({
-      try: () => NodeFSP.unlink(directTargetPath),
-      catch: (cause) =>
-        new WorkspaceFileSystemOperationError({
-          workspaceRoot: input.cwd,
-          relativePath: input.relativePath,
-          resolvedPath: directTargetPath,
-          operationPath: directTargetPath,
-          operation: "unlink",
-          cause,
-        }),
-    });
-    yield* workspaceEntries.refresh(input.cwd);
-    if (trackMasterChange && masterMemory !== undefined) {
-      yield* masterMemory
-        .recordManagedFileChange({
-          masterRoot: input.cwd,
-          kind: "edit",
-          relativePath: target.relativePath,
-          before: previousMasterContents,
-          after: null,
-        })
-        .pipe(Effect.ignore);
-    }
-    return { relativePath: target.relativePath, deleted: true };
+    return yield* withMasterWriteLock(
+      trackMasterChange,
+      input.cwd,
+      Effect.gen(function* () {
+        const previousMasterContents = trackMasterChange
+          ? yield* fileSystem
+              .readFileString(directTargetPath)
+              .pipe(Effect.orElseSucceed(() => null as string | null))
+          : null;
+        yield* Effect.tryPromise({
+          try: () => NodeFSP.unlink(directTargetPath),
+          catch: (cause) =>
+            new WorkspaceFileSystemOperationError({
+              workspaceRoot: input.cwd,
+              relativePath: input.relativePath,
+              resolvedPath: directTargetPath,
+              operationPath: directTargetPath,
+              operation: "unlink",
+              cause,
+            }),
+        });
+        yield* workspaceEntries.refresh(input.cwd);
+        if (trackMasterChange && masterMemory !== undefined) {
+          yield* masterMemory
+            .recordManagedFileChange({
+              masterRoot: input.cwd,
+              kind: "edit",
+              relativePath: target.relativePath,
+              before: previousMasterContents,
+              after: null,
+            })
+            .pipe(Effect.ignore);
+        }
+        return { relativePath: target.relativePath, deleted: true };
+      }),
+    );
   });
 
   return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile, deleteFile });

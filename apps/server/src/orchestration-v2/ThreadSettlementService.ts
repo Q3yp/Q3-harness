@@ -9,7 +9,6 @@ import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import {
   CommandId,
   isDelegatedAppThread,
-  isListedThreadLineage,
   isOrchestrationV2WorkActive,
   type ThreadId,
   type OrchestrationV2DomainEvent,
@@ -39,7 +38,6 @@ import * as ServerSettings from "../serverSettings.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import * as MasterAssistantService from "../workspace/MasterAssistantService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import {
@@ -342,9 +340,6 @@ export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const masterAssistant = Option.getOrUndefined(
-    yield* Effect.serviceOption(MasterAssistantService.MasterAssistantService),
-  );
   // A shell merge or close sends no event, and the branch lookup caches an open pull request for
   // a minute, so these threads' next lookup reads the host fresh.
   const shellClosedThreads = new Set<ThreadId>();
@@ -381,14 +376,6 @@ export const make = Effect.gen(function* () {
     const threads = yield* projections.getSettlementCandidates(threadId);
     if (threads.length === 0) return;
     const projectShells = yield* projectStore.listShells();
-    const masterProjectId =
-      masterAssistant === undefined
-        ? null
-        : Option.getOrNull(
-            yield* masterAssistant.getMasterProjectId.pipe(
-              Effect.orElseSucceed(() => Option.none()),
-            ),
-          );
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const projects = new Map(projectShells.map((project) => [project.id, project]));
     for (const [key, readAtMs] of quietOpenReadAt) {
@@ -397,11 +384,6 @@ export const make = Effect.gen(function* () {
     // Merge events resweep all candidates because unlinked threads settle through branch lookup.
     const candidates = threads.filter(
       (thread) =>
-        !(
-          masterProjectId !== null &&
-          thread.projectId === masterProjectId &&
-          isListedThreadLineage(thread.lineage)
-        ) &&
         (automaticSettlementEnabled || isDelegatedAppThread(thread)) &&
         isAutoSettlementCandidate(thread, nowMs),
     );

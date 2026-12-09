@@ -1,4 +1,9 @@
-import type { MasterChangeFileDiff, MasterChangeHistoryEntry } from "@t3tools/contracts";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type {
+  EnvironmentId,
+  MasterChangeFileDiff,
+  MasterChangeHistoryEntry,
+} from "@t3tools/contracts";
 import { T, useMessages } from "gt-react";
 import { ArrowUpRightIcon, FileDiffIcon } from "lucide-react";
 
@@ -7,6 +12,7 @@ import { useRenderedAppearance } from "~/hooks/useTheme";
 import { buildFileDiffEntries, getRenderablePatch, useDiffThemeName } from "~/lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import type { MasterInlineDiffPayload } from "~/rightPanelStore";
+import { useQuietThreadShell } from "~/state/entities";
 import { formatDateTimeTimestamp, formatDayAwareTimestamp } from "~/timestampFormat";
 import { DiffStatLabel } from "../chat/DiffStatLabel";
 import { StyledDiffCodeView } from "../diffs/StyledDiffCodeView";
@@ -24,6 +30,7 @@ function changeKindLabel(kind: MasterChangeHistoryEntry["kind"]) {
 }
 
 export function MasterDiffSection(props: {
+  readonly environmentId: EnvironmentId;
   readonly changeHistory: ReadonlyArray<MasterChangeHistoryEntry>;
   readonly selectedChangeId: string | null;
   readonly selectedDiffFilePath: string | null;
@@ -45,6 +52,12 @@ export function MasterDiffSection(props: {
       : props.activeInlineDiff !== null
         ? null
         : (props.changeHistory[0] ?? null);
+
+  const sourceThreadShell = useQuietThreadShell(
+    activeHistoryEntry?.threadId
+      ? scopeThreadRef(props.environmentId, activeHistoryEntry.threadId)
+      : null,
+  );
 
   const activeDiffFiles: ReadonlyArray<MasterChangeFileDiff> =
     activeHistoryEntry?.files ??
@@ -131,6 +144,9 @@ export function MasterDiffSection(props: {
             </div>
             <div className="flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
               <span className="font-mono">{activeDiffFile.path}</span>
+              {sourceThreadShell ? (
+                <span className="max-w-44 truncate">{sourceThreadShell.title}</span>
+              ) : null}
               {activeHistoryEntry ? (
                 <span>
                   {formatDateTimeTimestamp(activeHistoryEntry.createdAt, timestampFormat)}

@@ -1,9 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import {
-  scopeProjectRef,
-  scopeThreadRef,
-  scopedThreadKey,
-} from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { availableMasterWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
 import {
@@ -22,7 +18,7 @@ import { useContext, useState } from "react";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { m } from "~/i18n/messages";
-import { selectCanonicalMasterThread, selectMasterDerivedThreads } from "~/lib/chatThreadActions";
+import { selectMasterThreads, selectRecentMasterThread } from "~/lib/chatThreadActions";
 import { readThreadShells, useProjects, useQuietThreadShells } from "~/state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { projectEnvironment } from "~/state/projects";
@@ -67,6 +63,48 @@ function useMasterAssistantBase() {
     }
   }
 
+  const ensureMasterProject = async (): Promise<EnvironmentProject | null> => {
+    if (masterProject !== null) return masterProject;
+    if (masterEnvironmentId === null) return null;
+    const command = projectEnvironment.openMaster;
+    const result = await runAtomCommand(
+      registry,
+      command,
+      { environmentId: masterEnvironmentId, input: {} },
+      { label: command.label, reportFailure: false, reportDefect: true },
+    );
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: m(msg("Could not open Master")),
+            description:
+              thrownErrorMessage(squashAtomCommandFailure(result), m) ??
+              m(msg("An error occurred.")),
+          }),
+        );
+      }
+      return null;
+    }
+    return result.value;
+  };
+
+  const createNewMaster = async (): Promise<void> => {
+    if (masterEnvironmentId === null || isOpening) return;
+    setIsOpening(true);
+    const targetProject = await ensureMasterProject();
+    if (targetProject === null) {
+      setIsOpening(false);
+      return;
+    }
+    await handleNewThread(scopeProjectRef(targetProject.environmentId, targetProject.id), {
+      activeWorkspace: null,
+      envMode: "local",
+    });
+    setIsOpening(false);
+  };
+
   const openMasterThread = async (existingMasterThread: EnvironmentThreadShell | null) => {
     if (masterEnvironmentId === null || isOpening) return;
     if (existingMasterThread !== null) {
@@ -78,39 +116,7 @@ function useMasterAssistantBase() {
       });
       return;
     }
-    setIsOpening(true);
-    let targetProject = masterProject;
-    if (targetProject === null) {
-      const command = projectEnvironment.openMaster;
-      const result = await runAtomCommand(
-        registry,
-        command,
-        { environmentId: masterEnvironmentId, input: {} },
-        { label: command.label, reportFailure: false, reportDefect: true },
-      );
-      if (result._tag === "Failure") {
-        if (!isAtomCommandInterrupted(result)) {
-          toastManager.add(
-            stackedThreadToast({
-              type: "error",
-              title: m(msg("Could not open Master")),
-              description:
-                thrownErrorMessage(squashAtomCommandFailure(result), m) ??
-                m(msg("An error occurred.")),
-            }),
-          );
-        }
-        setIsOpening(false);
-        return;
-      }
-      targetProject = result.value;
-    }
-    await handleNewThread(scopeProjectRef(targetProject.environmentId, targetProject.id), {
-      activeWorkspace: null,
-      envMode: "local",
-    }).finally(() => {
-      setIsOpening(false);
-    });
+    await createNewMaster();
   };
 
   return {
@@ -120,21 +126,23 @@ function useMasterAssistantBase() {
     masterProjectKeys,
     isOpening,
     openMasterThread,
+    createNewMaster,
   };
 }
 
 /** Lightweight hook for action-only callers (e.g. CommandPalette) that reads thread shells lazily on click. */
 export function useMasterAssistantAction() {
-  const { masterEnvironmentId, masterProject, isOpening, openMasterThread } =
+  const { masterEnvironmentId, masterProject, isOpening, openMasterThread, createNewMaster } =
     useMasterAssistantBase();
   const openMaster = async (): Promise<void> => {
-    const masterThread = selectCanonicalMasterThread(readThreadShells(), masterProject);
+    const masterThread = selectRecentMasterThread(readThreadShells(), masterProject);
     await openMasterThread(masterThread);
   };
   return {
     masterEnvironmentId,
     isOpening,
     openMaster,
+    createNewMaster,
   };
 }
 
@@ -142,21 +150,14 @@ export function useMasterAssistant() {
   const base = useMasterAssistantBase();
   const threads = useQuietThreadShells();
 
-  const masterThread: EnvironmentThreadShell | null = selectCanonicalMasterThread(
+  const masterThreads: ReadonlyArray<EnvironmentThreadShell> = selectMasterThreads(
     threads,
     base.masterProject,
   );
-  const masterThreadKey: string | null =
-    masterThread === null
-      ? null
-      : scopedThreadKey(scopeThreadRef(masterThread.environmentId, masterThread.id));
-  const masterDerivedThreads = selectMasterDerivedThreads(threads, {
-    masterProjectKeys: base.masterProjectKeys,
-    masterThreadKey,
-  });
+  const masterThread: EnvironmentThreadShell | null = masterThreads[0] ?? null;
 
-  const openMaster = async (): Promise<void> => {
-    await base.openMasterThread(masterThread);
+  const openMaster = async (preferredThread?: EnvironmentThreadShell | null): Promise<void> => {
+    await base.openMasterThread(preferredThread ?? masterThread);
   };
 
   return {
@@ -164,10 +165,10 @@ export function useMasterAssistant() {
     masterWorkspaceRoot: base.masterWorkspaceRoot,
     masterProject: base.masterProject,
     masterProjectKeys: base.masterProjectKeys,
+    masterThreads,
     masterThread,
-    masterThreadKey,
-    masterDerivedThreads,
     isOpening: base.isOpening,
     openMaster,
+    createNewMaster: base.createNewMaster,
   };
 }

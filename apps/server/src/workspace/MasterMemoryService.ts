@@ -84,8 +84,14 @@ export class MasterMemoryService extends Context.Service<
       masterRoot: string,
       completedThreadId?: string,
     ) => Effect.Effect<MasterDreamState>;
-    readonly tryAcquireDreamLock: (masterRoot: string) => Effect.Effect<boolean>;
-    readonly beginDreamPass: (masterRoot: string) => Effect.Effect<{
+    readonly tryAcquireDreamLock: (
+      masterRoot: string,
+      ownerThreadId?: ThreadId,
+    ) => Effect.Effect<boolean>;
+    readonly beginDreamPass: (
+      masterRoot: string,
+      ownerThreadId?: ThreadId,
+    ) => Effect.Effect<{
       readonly lastDreamAt: string | null;
       readonly lastDreamDiff: string | null;
     }>;
@@ -97,7 +103,10 @@ export class MasterMemoryService extends Context.Service<
         readonly summary?: string | undefined;
       },
     ) => Effect.Effect<void>;
-    readonly releaseDreamLock: (masterRoot: string) => Effect.Effect<void>;
+    readonly releaseDreamLock: (
+      masterRoot: string,
+      ownerThreadId?: ThreadId,
+    ) => Effect.Effect<void>;
     readonly beginTurnSnapshot: (masterRoot: string, runId: RunId) => Effect.Effect<void>;
     readonly completeTurnSnapshot: (
       masterRoot: string,
@@ -105,6 +114,7 @@ export class MasterMemoryService extends Context.Service<
         readonly threadId: ThreadId;
         readonly runId: RunId;
         readonly commit: boolean;
+        readonly turnFileChanges?: ReadonlyArray<MasterChangeFileDiff>;
       },
     ) => Effect.Effect<{ readonly hadSnapshot: boolean; readonly recorded: boolean }>;
     readonly recordManagedFileChange: (input: {
@@ -150,6 +160,7 @@ const make = Effect.gen(function* () {
     path,
     withMasterRootLock,
     appendChangeHistoryUnlocked: history.appendChangeHistoryUnlocked,
+    advanceInFlightSnapshotsUnlocked: history.advanceInFlightSnapshotsUnlocked,
   });
 
   return MasterMemoryService.of({

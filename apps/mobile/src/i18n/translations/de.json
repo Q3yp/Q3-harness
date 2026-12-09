@@ -2386,7 +2386,6 @@
   "2f268cdafba84d0a": "Ich",
   "2f27f3ecb9bf8c15": ["Die Umgebung konnte keinen Kopplungscode ausstellen: ", ["cause"]],
   "2f3938b87c64406c": "Ohne Preis",
-  "2f50aa20dc2b1bf0": "Thread-Gruppen",
   "2f5a7fc2b59e90be": "Ausführung wird geladen…",
   "2f6451d740159f3f": "Füge vor dem Pushen ein „origin“-Remote hinzu.",
   "2f6c81d757321d23": "jetzt",
@@ -9607,7 +9606,6 @@
     " läuft eine T3-Code-Version, die ihre localhost-Seiten nicht auf diesem Gerät öffnen kann. Aktualisiere sie dort und versuche es dann erneut."
   ],
   "af67486ef9577b7b": "Diese Aufgabe lief bisher mehr als einmal pro Minute. Zum Speichern ist ein Intervall von mindestens 1 Minute nötig.",
-  "af6b4f3907152a1f": "Hält zusammengehörige Threads eines Rechners in der Thread-Liste zusammen, auch mit Threads aus anderen Projekten und von anderen Rechnern. Seine Agenten können Gruppen lesen und ändern. Schalte es für jeden Rechner ein. Gruppen erstellst und bearbeitest du im Web oder auf dem Desktop.",
   "af6e26f55b8534f4": ["Stelle sicher, dass T3 Code auf ", ["host"], " läuft."],
   "af6e57d78920b33c": "Chat messages, headings, and prose scale with this size and typeface.",
   "af8f2a96e9672196": [

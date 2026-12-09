@@ -25,10 +25,95 @@ function threadCreatedMs(thread: Pick<EnvironmentThreadShell, "createdAt" | "upd
   return Number.isFinite(updated) ? updated : Number.POSITIVE_INFINITY;
 }
 
+function isThreadSettledLike(
+  thread: Pick<EnvironmentThreadShell, "settledOverride" | "settledAt">,
+): boolean {
+  return (
+    thread.settledOverride === "settled" ||
+    (thread.settledOverride === null && thread.settledAt !== null)
+  );
+}
+
+/**
+ * Lists all active (non-deleted, non-archived) listed Master session instances in a Master project,
+ * preferring unsettled instances first and ordering by most recent activity.
+ */
+export function selectMasterThreads<
+  T extends Pick<
+    EnvironmentThreadShell,
+    | "environmentId"
+    | "id"
+    | "projectId"
+    | "createdAt"
+    | "updatedAt"
+    | "deletedAt"
+    | "archivedAt"
+    | "lineage"
+    | "settledOverride"
+    | "settledAt"
+  > & {
+    readonly latestUserMessageAt?: string | null;
+    readonly latestRun?: EnvironmentThreadShell["latestRun"];
+  },
+>(
+  threads: ReadonlyArray<T>,
+  masterProject: Pick<EnvironmentProject, "environmentId" | "id"> | null,
+): ReadonlyArray<T> {
+  if (masterProject === null) return [];
+  return threads
+    .filter(
+      (thread) =>
+        thread.environmentId === masterProject.environmentId &&
+        thread.projectId === masterProject.id &&
+        thread.deletedAt === null &&
+        thread.archivedAt === null &&
+        isListedThreadLineage(thread.lineage),
+    )
+    .toSorted((left, right) => {
+      const leftSettled = isThreadSettledLike(left) ? 1 : 0;
+      const rightSettled = isThreadSettledLike(right) ? 1 : 0;
+      if (leftSettled !== rightSettled) return leftSettled - rightSettled;
+      const leftMcp = left.id.startsWith("thread:mcp:") ? 1 : 0;
+      const rightMcp = right.id.startsWith("thread:mcp:") ? 1 : 0;
+      if (leftMcp !== rightMcp) return leftMcp - rightMcp;
+      const activityDiff = threadActivityMs(right) - threadActivityMs(left);
+      if (activityDiff !== 0) return activityDiff;
+      const createdDiff = threadCreatedMs(right) - threadCreatedMs(left);
+      if (createdDiff !== 0) return createdDiff;
+      return left.id.localeCompare(right.id);
+    });
+}
+
+/**
+ * Picks the most recent active Master session instance for quick entry from the sidebar or palette.
+ */
+export function selectRecentMasterThread<
+  T extends Pick<
+    EnvironmentThreadShell,
+    | "environmentId"
+    | "id"
+    | "projectId"
+    | "createdAt"
+    | "updatedAt"
+    | "deletedAt"
+    | "archivedAt"
+    | "lineage"
+    | "settledOverride"
+    | "settledAt"
+  > & {
+    readonly latestUserMessageAt?: string | null;
+    readonly latestRun?: EnvironmentThreadShell["latestRun"];
+  },
+>(
+  threads: ReadonlyArray<T>,
+  masterProject: Pick<EnvironmentProject, "environmentId" | "id"> | null,
+): T | null {
+  return selectMasterThreads(threads, masterProject)[0] ?? null;
+}
+
 /**
  * Picks the single canonical Master thread for a Master project: prefers user-created
- * threads over MCP-spawned threads and selects the oldest created thread so an accidental
- * newer thread in the Master project can never hijack the Master slot.
+ * threads over MCP-spawned threads and selects the oldest created thread.
  */
 export function selectCanonicalMasterThread<
   T extends Pick<
@@ -188,7 +273,7 @@ interface NewThreadHandler {
 export interface ChatThreadActionContext {
   readonly activeDraftThread: ThreadContextLike | null;
   readonly activeThread: ThreadContextLike | undefined;
-  /** Master is a singleton assistant thread; new-thread shortcuts fall back to a normal project. */
+  /** True when the active context is a Master session, which always launches locally without a workspace override. */
   readonly activeProjectIsMaster?: boolean | undefined;
   readonly defaultProjectRef: ScopedProjectRef | null;
   readonly handleNewThread: NewThreadHandler;
@@ -246,16 +331,14 @@ export function draftModelSelectionApplies(
 export function resolveThreadActionProjectRef(
   context: ChatThreadActionContext,
 ): ScopedProjectRef | null {
-  if (!context.activeProjectIsMaster) {
-    if (context.activeThread) {
-      return scopeProjectRef(context.activeThread.environmentId, context.activeThread.projectId);
-    }
-    if (context.activeDraftThread) {
-      return scopeProjectRef(
-        context.activeDraftThread.environmentId,
-        context.activeDraftThread.projectId,
-      );
-    }
+  if (context.activeThread) {
+    return scopeProjectRef(context.activeThread.environmentId, context.activeThread.projectId);
+  }
+  if (context.activeDraftThread) {
+    return scopeProjectRef(
+      context.activeDraftThread.environmentId,
+      context.activeDraftThread.projectId,
+    );
   }
   return context.defaultProjectRef;
 }
@@ -268,13 +351,19 @@ export async function startNewThreadFromContext(
     return false;
   }
 
-  const activeWorkspace = context.activeProjectIsMaster
-    ? null
-    : context.activeThread
-      ? (context.activeThread.activeWorkspace ?? null)
-      : context.activeDraftThread
-        ? (context.activeDraftThread.activeWorkspace ?? null)
-        : null;
+  if (context.activeProjectIsMaster) {
+    await context.handleNewThread(projectRef, {
+      activeWorkspace: null,
+      envMode: "local",
+    });
+    return true;
+  }
+
+  const activeWorkspace = context.activeThread
+    ? (context.activeThread.activeWorkspace ?? null)
+    : context.activeDraftThread
+      ? (context.activeDraftThread.activeWorkspace ?? null)
+      : null;
   await (activeWorkspace
     ? context.handleNewThread(projectRef, { activeWorkspace })
     : context.handleNewThread(projectRef));

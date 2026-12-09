@@ -2392,7 +2392,6 @@
   "2f268cdafba84d0a": "Eu",
   "2f27f3ecb9bf8c15": ["O ambiente não conseguiu emitir um código de pareamento: ", ["cause"]],
   "2f3938b87c64406c": "Sem preço",
-  "2f50aa20dc2b1bf0": "Grupos de threads",
   "2f5a7fc2b59e90be": "Carregando a execução…",
   "2f6451d740159f3f": "Adicione um remote \"origin\" antes de fazer push.",
   "2f6c81d757321d23": "agora",
@@ -9586,7 +9585,6 @@
     " executa uma versão do T3 Code que não consegue abrir as páginas de localhost dele neste dispositivo. Atualize-o lá e tente novamente."
   ],
   "af67486ef9577b7b": "Esta tarefa já foi executada mais de uma vez por minuto. Para salvar, é necessário um intervalo de pelo menos 1 minuto.",
-  "af6b4f3907152a1f": "Mantém threads relacionadas de uma máquina juntas na lista de threads, com threads de outros projetos e máquinas. Os agentes dela podem ler e alterar grupos. Ative em cada máquina. Crie e edite grupos na web ou no desktop.",
   "af6e26f55b8534f4": ["Verifique se o T3 Code está em execução em ", ["host"], "."],
   "af6e57d78920b33c": "Chat messages, headings, and prose scale with this size and typeface.",
   "af8f2a96e9672196": [["error"], " Salve o ZIP para abri-lo em outro app."],

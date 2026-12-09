@@ -6735,9 +6735,11 @@
   "5fc39e81d8249875": "Environnements",
   "a20baba0c6f9c47f": "Connecter un environnement",
   "5480cdeb9795f7a1": "Aucun environnement connecté ne peut ajouter de projet",
+  "3c77ca5908fcd398": "Master",
   "abd95723403df0ca": ["Nouveau fil dans ", ["project"]],
   "7ad1ff3a368cfe88": "Nouveau fil dans...",
   "296d5eae43601e0b": "Open Master assistant",
+  "03806665e637ef85": "Nouvelle session Master",
   "571ffaa4bc0b1432": "Nouveau fil sans projet",
   "9a9813c9ac981d18": "Trier un ticket",
   "e11e974339bb75ad": "Un agent examine un problème de T3 Code et vous aide à ouvrir un ticket",
@@ -17873,8 +17875,6 @@
   "9d32746c0e493ffb": "Bêta",
   "305873990baf4738": "Regroupe les fils de la barre latérale dans des dossiers de projet. Les fils épinglés restent en haut, les fils reportés et clos restent sous les dossiers.",
   "ccc1e5c173b087a2": "Barre latérale classique (regrouper par projet)",
-  "450a2adc716f74ab": "Garde ensemble dans la barre latérale les fils liés de cette machine, avec des fils d'autres projets et machines. Ses agents peuvent lire et modifier les groupes. Activez-le pour chaque machine. Tant qu'il est désactivé, ses fils gardent leurs groupes, mais rien ne les affiche.",
-  "2f50aa20dc2b1bf0": "Groupes de fils",
   "d15c3375b72fa1de": "Afficher les fils des dossiers sur deux lignes : le titre, puis les éléments que vous placez sur la carte de fil de la barre latérale dans Apparence.",
   "6601877529f4e924": "Lignes de dossier sur deux lignes",
   "3c308ae0ad70a2b1": "Faites un clic droit sur un fil pour l’ouvrir dans sa propre fenêtre.",
@@ -20165,7 +20165,6 @@
   "97159b8f9c3349a4": "utilisation quota limite de débit réinitialisation récupérer continuer",
   "cac7d70a0cd22347": "masquer regrouper en cours surveillance fils boîte de réception barre latérale étagère",
   "743dda5e37bdd614": "bêta dossiers arborescence de projets barre latérale classique",
-  "cb6e8342b756a092": "bêta groupe fils liés barre latérale machines",
   "43eeee8c6cc810b8": "bêta barre latérale classique lignes de dossier multiligne branche détails pull request",
   "0419a86dcbff1088": "beta popout détacher flottante indépendante fil fenêtre",
   "87826b0c9c56666e": "masquer appels d’outils commandes modifications recherches journal de travail activité discussion silencieuse zen réponses finales uniquement",
@@ -21927,21 +21926,10 @@
   "4845d80ee1fe19a3": "Jusqu’à résolution",
   "8ecce321b138f497": "Pendant 1 heure",
   "ade891d044b9530c": "Jusqu’à demain",
-  "3c77ca5908fcd398": "Master",
   "33db9717f03232b4": "Unread",
-  "eea200a1bede92b3": [["count"], " en attente"],
-  "7a3fbaac3170fbda": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " session"],
-        "other": [["count"], " sessions"]
-      }
-    ]
-  ],
   "ff1728d6a7065373": "Working",
   "6b6ff265765a19b9": "Assistant Master",
+  "07c30d0a558e89ef": "Nouvelle session Master",
   "7737f15cc36390b8": ", a besoin de vous",
   "47b0ec14afc8d78e": ", en échec",
   "d65c42826207b5ea": ", terminé",
@@ -22891,6 +22879,7 @@
     ]
   ],
   "6e273cbecdaed47a": [["count"], " en attente de votre réponse"],
+  "eea200a1bede92b3": [["count"], " en attente"],
   "417e75621733422e": [["count"], " répondues"],
   "63b544ca065ab8d5": "Masquer les éléments ignorés",
   "8ee0c7ef7b01eb58": ["Afficher ", ["count"], " ignorés"],

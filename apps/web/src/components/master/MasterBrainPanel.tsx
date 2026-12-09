@@ -8,7 +8,7 @@ import {
   type MasterBrainSection,
   type MasterInlineDiffPayload,
 } from "~/rightPanelStore";
-import { useThreadRelationshipShells } from "~/state/entities";
+import { useMasterProjectDreamShells, useProjects } from "~/state/entities";
 import { useEnvironmentMasterCatalog, useEnvironmentMasterChangeHistory } from "~/state/master";
 import { ScrollArea } from "../ui/scroll-area";
 import { MasterBrainToolbar } from "./MasterBrainToolbar";
@@ -69,7 +69,12 @@ export function MasterBrainPanel(props: {
     workflows,
     refresh: refreshCatalog,
   } = useEnvironmentMasterCatalog(props.environmentId);
-  const relationshipShells = useThreadRelationshipShells(props.masterThreadRef);
+  const projects = useProjects();
+  const masterProjectId =
+    projects.find(
+      (project) => project.environmentId === props.environmentId && project.isMaster === true,
+    )?.id ?? null;
+  const dreamShells = useMasterProjectDreamShells(props.environmentId, masterProjectId);
   const markBucketSeen = useMasterChangeBadgeStore((state) => state.markSeen);
 
   const [activeSection, setActiveSection] = useState<MasterBrainSection>(
@@ -182,8 +187,7 @@ export function MasterBrainPanel(props: {
     : changeHistory;
 
   const dreamSessions = deriveMasterDreamSessions({
-    relationshipShells,
-    masterThreadId: props.masterThreadRef.threadId,
+    dreamShells,
     changeHistory,
     fallbackTitle: gt`Dream consolidation`,
   });
@@ -277,6 +281,7 @@ export function MasterBrainPanel(props: {
 
       {renderDiffView ? (
         <MasterDiffSection
+          environmentId={props.environmentId}
           changeHistory={scopedChangeHistory}
           selectedChangeId={selectedChangeId}
           selectedDiffFilePath={selectedDiffFilePath}

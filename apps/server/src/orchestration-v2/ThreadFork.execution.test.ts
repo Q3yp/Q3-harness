@@ -138,6 +138,8 @@ it.effect("a persisted fork leaves PR watching with its parent until explicitly 
     });
     const fork = yield* orchestrator.getThreadShell(targetThreadId);
     assert.isNotNull(fork);
+    assert.isNotNull(parentBefore);
+    const parentAfterFork = { ...parentBefore, group: fork.group };
     assert.deepEqual(fork.pullRequests, [
       {
         ...key,
@@ -148,7 +150,7 @@ it.effect("a persisted fork leaves PR watching with its parent until explicitly 
       },
     ]);
     assert.deepEqual(fork.pendingBackgroundTasks, []);
-    assert.deepEqual(yield* orchestrator.getThreadShell(sourceThreadId), parentBefore);
+    assert.deepEqual(yield* orchestrator.getThreadShell(sourceThreadId), parentAfterFork);
 
     const stale = yield* orchestrator
       .dispatch({
@@ -185,7 +187,7 @@ it.effect("a persisted fork leaves PR watching with its parent until explicitly 
     assert.isDefined(watchingFork?.pullRequests?.[0]?.watch);
     assert.notEqual(watchingFork.pullRequests[0].watch.startedAt, parentWatch.startedAt);
     assert.lengthOf(watchingFork.pendingBackgroundTasks ?? [], 1);
-    assert.deepEqual(yield* orchestrator.getThreadShell(sourceThreadId), parentBefore);
+    assert.deepEqual(yield* orchestrator.getThreadShell(sourceThreadId), parentAfterFork);
 
     yield* orchestrator.dispatch({
       type: "thread.pull-request.watch",
@@ -201,7 +203,7 @@ it.effect("a persisted fork leaves PR watching with its parent until explicitly 
       { ...forkLink, endedWatch: watchingFork.pullRequests[0].watch },
     ]);
     assert.deepEqual(stoppedFork?.pendingBackgroundTasks, []);
-    assert.deepEqual(yield* orchestrator.getThreadShell(sourceThreadId), parentBefore);
+    assert.deepEqual(yield* orchestrator.getThreadShell(sourceThreadId), parentAfterFork);
   }).pipe(Effect.provide(forkCases[0]!.layer)),
 );
 

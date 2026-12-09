@@ -30,6 +30,7 @@ export interface MasterDreamLock {
   readonly pid: number;
   readonly startedAt: string;
   readonly claimedThreadIds: ReadonlyArray<string>;
+  readonly ownerThreadId?: string | undefined;
 }
 
 export interface MasterDreamState {
@@ -52,6 +53,7 @@ const MasterDreamLockJsonSchema = Schema.Struct({
   pid: Schema.Finite,
   startedAt: Schema.String,
   claimedThreadIds: Schema.optional(Schema.Array(Schema.String)),
+  ownerThreadId: Schema.optional(Schema.String),
 });
 
 const MasterDreamStateJsonSchema = Schema.Struct({
@@ -92,6 +94,9 @@ function parseDreamState(raw: string): MasterDreamState {
           pid: parsed.lock.pid,
           startedAt: parsed.lock.startedAt,
           claimedThreadIds: dedupeTrimmedStrings(parsed.lock.claimedThreadIds),
+          ...(parsed.lock.ownerThreadId !== undefined
+            ? { ownerThreadId: parsed.lock.ownerThreadId }
+            : {}),
         }
       : null;
   const lastDreamDiff =
@@ -138,8 +143,19 @@ export function makeMasterMemoryDream(deps: {
     masterRoot: string,
     entry: MasterChangeHistoryEntry,
   ) => Effect.Effect<void>;
+  readonly advanceInFlightSnapshotsUnlocked?: (
+    masterRoot: string,
+    excludeRunKey: string | null,
+    updates: ReadonlyArray<readonly [string, string | null]>,
+  ) => void;
 }) {
-  const { fileSystem, path, withMasterRootLock, appendChangeHistoryUnlocked } = deps;
+  const {
+    fileSystem,
+    path,
+    withMasterRootLock,
+    appendChangeHistoryUnlocked,
+    advanceInFlightSnapshotsUnlocked,
+  } = deps;
   // Pre-dream file snapshots keyed by normalized masterRoot for computing previous-dream diffs.
   const activeDreamSnapshots = new Map<string, ReadonlyMap<string, string>>();
 
@@ -239,8 +255,22 @@ export function makeMasterMemoryDream(deps: {
     );
   });
 
+  const lockHeldByOther = (
+    lock: MasterDreamLock | null,
+    ownerThreadId: ThreadId | undefined,
+    nowMs: number,
+  ): boolean => {
+    if (lock === null || ownerThreadId === undefined || lock.ownerThreadId === undefined) {
+      return false;
+    }
+    if (lock.ownerThreadId === ownerThreadId) return false;
+    const lockMs = Date.parse(lock.startedAt);
+    return Number.isFinite(lockMs) && nowMs - lockMs < DREAM_LOCK_STALE_MS;
+  };
+
   const tryAcquireDreamLock = Effect.fn("MasterMemoryService.tryAcquireDreamLock")(function* (
     masterRoot: string,
+    ownerThreadId?: ThreadId,
   ) {
     return yield* withMasterRootLock(
       masterRoot,
@@ -255,6 +285,7 @@ export function makeMasterMemoryDream(deps: {
             pid: process.pid,
             startedAt: DateTime.formatIso(now),
             claimedThreadIds: [...current.completedThreadIds],
+            ...(ownerThreadId !== undefined ? { ownerThreadId } : {}),
           },
         };
         return yield* writeDreamStateUnlocked(masterRoot, next);
@@ -264,12 +295,20 @@ export function makeMasterMemoryDream(deps: {
 
   const beginDreamPass = Effect.fn("MasterMemoryService.beginDreamPass")(function* (
     masterRoot: string,
+    ownerThreadId?: ThreadId,
   ) {
     return yield* withMasterRootLock(
       masterRoot,
       Effect.gen(function* () {
         const now = yield* DateTime.now;
+        const nowMs = DateTime.toEpochMillis(now);
         const current = yield* readDreamStateUnlocked(masterRoot);
+        if (lockHeldByOther(current.lock, ownerThreadId, nowMs)) {
+          return {
+            lastDreamAt: current.lastDreamAt,
+            lastDreamDiff: current.lastDreamDiff,
+          };
+        }
         const snapshot = yield* snapshotMasterTrackedFiles({ fileSystem, path, masterRoot });
         activeDreamSnapshots.set(normalizeWorkspacePathKey(masterRoot, path), snapshot);
         const next: MasterDreamState = {
@@ -278,6 +317,11 @@ export function makeMasterMemoryDream(deps: {
             pid: current.lock?.pid ?? process.pid,
             startedAt: current.lock?.startedAt ?? DateTime.formatIso(now),
             claimedThreadIds: [...current.completedThreadIds],
+            ...(ownerThreadId !== undefined
+              ? { ownerThreadId }
+              : current.lock?.ownerThreadId !== undefined
+                ? { ownerThreadId: current.lock.ownerThreadId }
+                : {}),
           },
         };
         yield* writeDreamStateUnlocked(masterRoot, next);
@@ -301,8 +345,10 @@ export function makeMasterMemoryDream(deps: {
       masterRoot,
       Effect.gen(function* () {
         const now = yield* DateTime.now;
+        const nowMs = DateTime.toEpochMillis(now);
         const nowIso = DateTime.formatIso(now);
         const current = yield* readDreamStateUnlocked(masterRoot);
+        if (lockHeldByOther(current.lock, meta?.threadId, nowMs)) return;
         const rootKey = normalizeWorkspacePathKey(masterRoot, path);
         const beforeSnapshot = activeDreamSnapshots.get(rootKey);
         activeDreamSnapshots.delete(rootKey);
@@ -328,6 +374,11 @@ export function makeMasterMemoryDream(deps: {
               ...(meta?.summary !== undefined ? { summary: meta.summary } : {}),
               files,
             });
+            advanceInFlightSnapshotsUnlocked?.(
+              masterRoot,
+              null,
+              files.map((file) => [file.path, afterSnapshot.get(file.path) ?? null] as const),
+            );
           }
         }
         const claimed = new Set(current.lock?.claimedThreadIds ?? []);
@@ -349,13 +400,16 @@ export function makeMasterMemoryDream(deps: {
 
   const releaseDreamLock = Effect.fn("MasterMemoryService.releaseDreamLock")(function* (
     masterRoot: string,
+    ownerThreadId?: ThreadId,
   ) {
     yield* withMasterRootLock(
       masterRoot,
       Effect.gen(function* () {
-        activeDreamSnapshots.delete(normalizeWorkspacePathKey(masterRoot, path));
         const current = yield* readDreamStateUnlocked(masterRoot);
         if (current.lock === null) return;
+        const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+        if (lockHeldByOther(current.lock, ownerThreadId, nowMs)) return;
+        activeDreamSnapshots.delete(normalizeWorkspacePathKey(masterRoot, path));
         yield* writeDreamStateUnlocked(masterRoot, { ...current, lock: null });
       }),
     );

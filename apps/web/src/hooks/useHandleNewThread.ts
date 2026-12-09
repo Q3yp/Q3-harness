@@ -42,7 +42,6 @@ import {
   hasExplicitComposerModelSelection,
   resolveNewDraftStartFromOrigin,
   resolveNewThreadModelSelectionOverride,
-  selectCanonicalMasterThread,
   threadHasStarted,
 } from "../lib/chatThreadActions";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -51,7 +50,7 @@ import { peekT3ProjectFile, readT3ProjectFile } from "../lib/t3ProjectFileDefaul
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSummaries } from "../state/presentation";
 import { environmentServerConfigsAtom } from "../state/server";
-import { buildThreadRouteParams, resolveThreadRouteTarget } from "../threadRoutes";
+import { resolveThreadRouteTarget } from "../threadRoutes";
 import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore";
 import { getClientSettings, useClientSettings } from "./useSettings";
 import { getLocalStorageItem, useLocalStorage } from "./useLocalStorage";
@@ -181,20 +180,6 @@ export function createNewThreadHandler(router: AnyRouter) {
         candidate.id === projectRef.projectId &&
         candidate.environmentId === projectRef.environmentId,
     );
-    if (project?.isMaster === true) {
-      const existingMasterThread = selectCanonicalMasterThread(readThreadShells(), project);
-      if (existingMasterThread !== null) {
-        return router
-          .navigate({
-            to: "/$environmentId/$threadId",
-            params: buildThreadRouteParams(
-              scopeThreadRef(existingMasterThread.environmentId, existingMasterThread.id),
-            ),
-            replace: options?.replace ?? false,
-          })
-          .then(() => null);
-      }
-    }
     const projectSettings = resolveProjectSettings(
       targetServerSettings,
       project?.id ?? null,

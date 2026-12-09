@@ -2470,7 +2470,6 @@
   "2f268cdafba84d0a": "Ja",
   "2f27f3ecb9bf8c15": ["Środowisko nie mogło wydać kodu parowania: ", ["cause"]],
   "2f3938b87c64406c": "Niewycenione",
-  "2f50aa20dc2b1bf0": "Grupy wątków",
   "2f5a7fc2b59e90be": "Ładowanie uruchomienia…",
   "2f6451d740159f3f": "Dodaj zdalne „origin” przed pushem.",
   "2f6c81d757321d23": "teraz",
@@ -10311,7 +10310,6 @@
     " uruchamia wersję T3 Code, która nie może otwierać swoich stron localhost na tym urządzeniu. Zaktualizuj ją tam, a następnie spróbuj ponownie."
   ],
   "af67486ef9577b7b": "To zadanie wcześniej uruchamiało się częściej niż raz na minutę. Zapisanie wymaga interwału co najmniej 1 minuty.",
-  "af6b4f3907152a1f": "Trzymaj powiązane wątki komputera razem na liście wątków, z wątkami z innych projektów i komputerów. Jego agenci mogą odczytywać i zmieniać grupy. Włącz to dla każdego komputera. Grupy twórz i edytuj w wersji internetowej lub na komputerze.",
   "af6e26f55b8534f4": ["Upewnij się, że T3 Code działa na ", ["host"], "."],
   "af6e57d78920b33c": "Chat messages, headings, and prose scale with this size and typeface.",
   "af8f2a96e9672196": [["error"], " Zapisz ZIP, aby otworzyć go w innej aplikacji."],

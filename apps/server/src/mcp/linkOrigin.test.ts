@@ -484,26 +484,6 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
           Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
         );
 
-      // Off: no offered tool names groups, a direct call finds no tool, and a launch groups nothing.
-      const whileOff = yield* offered(agent(false));
-      assert.isTrue(whileOff.some((tool) => tool.name === "t3_thread_organize"));
-      assert.deepEqual(
-        whileOff
-          .filter((tool) =>
-            /group/i.test(JSON.stringify([tool.name, tool.description, tool.inputSchema])),
-          )
-          .map((tool) => tool.name),
-        [],
-      );
-      const direct = yield* call(agent(false), "t3_thread_group", {
-        action: "group",
-        group: { id: "sneaky", name: "Sneaky" },
-      }).pipe(Effect.flip);
-      assert.include(String(direct), "not found");
-      const offRetry = { clientRequestId: "launched-while-off" };
-      const ungrouped = yield* launch(agent(false), "Launched while off", offRetry);
-      assert.equal(yield* groupOf(ungrouped), null);
-      assert.equal(yield* groupOf(parent), null);
       let commands = 0;
       const setGroup = (
         threadId: ThreadId,
@@ -516,7 +496,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
           group,
         });
 
-      // On: a launch puts the parent and the new thread in one group named after the parent.
+      // Thread groups are enabled by default: a launch puts the parent and the new thread in one group named after the parent.
       assert.isTrue((yield* offered(agent(true))).some((tool) => tool.name === "t3_thread_group"));
       const retry = { clientRequestId: "first-worker" };
       const first = yield* launch(agent(true), "First worker", retry);
@@ -526,9 +506,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       assert.deepEqual(yield* groupOf(yield* launch(agent(true), "Second worker")), group);
       assert.deepEqual((yield* listed(agent(true))).group, group);
 
-      // A retry groups nothing: not a thread launched while off, nor one the user took out.
-      assert.equal(yield* launch(agent(true), "Launched while off", offRetry), ungrouped);
-      assert.equal(yield* groupOf(ungrouped), null);
+      // A retry groups nothing, including a thread the user took out of its group.
       yield* setGroup(first, null);
       assert.equal(yield* launch(agent(true), "First worker", retry), first);
       assert.equal(yield* groupOf(first), null);

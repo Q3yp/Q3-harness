@@ -6631,9 +6631,11 @@
   "5fc39e81d8249875": "Miljöer",
   "a20baba0c6f9c47f": "Anslut en miljö",
   "5480cdeb9795f7a1": "Ingen ansluten miljö kan lägga till ett projekt",
+  "3c77ca5908fcd398": "Master",
   "abd95723403df0ca": ["Ny tråd i ", ["project"]],
   "7ad1ff3a368cfe88": "Ny tråd i...",
   "296d5eae43601e0b": "Open Master assistant",
+  "03806665e637ef85": "Ny Master-session",
   "571ffaa4bc0b1432": "Ny tråd utan projekt",
   "9a9813c9ac981d18": "Triagera ett ärende",
   "e11e974339bb75ad": "En agent undersöker ett problem i T3 Code och hjälper till att skapa ett ärende",
@@ -17697,8 +17699,6 @@
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Gruppera trådar i sidofältet i projektmappar. Fästa trådar ligger överst, och Snoozade och Klara ligger under mapparna.",
   "ccc1e5c173b087a2": "Enkelt sidofält (gruppera per projekt)",
-  "450a2adc716f74ab": "Håll den här datorns relaterade trådar samlade i sidofältet, med trådar från andra projekt och datorer. Dess agenter kan läsa och ändra grupper. Slå på det för varje dator. När det är av behåller trådarna sina grupper, men inget visar dem.",
-  "2f50aa20dc2b1bf0": "Trådgrupper",
   "d15c3375b72fa1de": "Visa trådar i mappar på två rader: rubriken och därunder de objekt du placerar på sidofältets trådkort under Utseende.",
   "6601877529f4e924": "Mapprader på två rader",
   "3c308ae0ad70a2b1": "Högerklicka på en tråd för att öppna den i ett eget fönster.",
@@ -19952,7 +19952,6 @@
   "97159b8f9c3349a4": "användning kvot hastighetsbegränsning återställning återhämta fortsätt",
   "cac7d70a0cd22347": "dölj fäll ihop pågående bevakning trådar inkorg sidofält hylla",
   "743dda5e37bdd614": "beta mappar projektträd klassiskt sidofält",
-  "cb6e8342b756a092": "beta grupp relaterade trådar sidofält datorer",
   "43eeee8c6cc810b8": "beta enkelt sidofält mapprader flera rader gren pull request detaljer",
   "0419a86dcbff1088": "beta popout lossa flytande fristående tråd fönster",
   "87826b0c9c56666e": "dölj verktygsanrop kommandon redigeringar sökningar arbetslogg aktivitet tyst chatt zen bara slutliga svar",
@@ -21703,21 +21702,10 @@
   "4845d80ee1fe19a3": "Tills det släpper",
   "8ecce321b138f497": "I 1 timme",
   "ade891d044b9530c": "Till i morgon",
-  "3c77ca5908fcd398": "Master",
   "33db9717f03232b4": "Unread",
-  "eea200a1bede92b3": [["count"], " väntar"],
-  "7a3fbaac3170fbda": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " session"],
-        "other": [["count"], " sessions"]
-      }
-    ]
-  ],
   "ff1728d6a7065373": "Working",
   "6b6ff265765a19b9": "Master-assistent",
+  "07c30d0a558e89ef": "Ny Master-session",
   "7737f15cc36390b8": ", behöver dig",
   "47b0ec14afc8d78e": ", misslyckades",
   "d65c42826207b5ea": ", klar",
@@ -22631,6 +22619,7 @@
     ]
   ],
   "6e273cbecdaed47a": [["count"], " väntar på dig"],
+  "eea200a1bede92b3": [["count"], " väntar"],
   "417e75621733422e": [["count"], " besvarade"],
   "63b544ca065ab8d5": "Dölj överhoppade",
   "8ee0c7ef7b01eb58": ["Visa överhoppade (", ["count"], ")"],

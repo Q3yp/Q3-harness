@@ -6558,9 +6558,11 @@
   "5fc39e81d8249875": "Environments",
   "a20baba0c6f9c47f": "Connect an environment",
   "5480cdeb9795f7a1": "No connected environment can add a project",
+  "3c77ca5908fcd398": "Master",
   "abd95723403df0ca": ["New thread in ", ["project"]],
   "7ad1ff3a368cfe88": "New thread in...",
   "296d5eae43601e0b": "Open Master assistant",
+  "03806665e637ef85": "New Master session",
   "571ffaa4bc0b1432": "New thread without a project",
   "9a9813c9ac981d18": "Triage an issue",
   "e11e974339bb75ad": "An agent investigates a T3 Code problem and helps file an issue",
@@ -17581,8 +17583,6 @@
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
   "ccc1e5c173b087a2": "Boring sidebar (group by project)",
-  "450a2adc716f74ab": "Keep this machine's related threads together in the sidebar, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. While off, its threads keep their groups but nothing shows them.",
-  "2f50aa20dc2b1bf0": "Thread groups",
   "d15c3375b72fa1de": "Show folder threads on two lines: the title, then the items you place on the sidebar thread card in Appearance.",
   "6601877529f4e924": "Two-line folder rows",
   "3c308ae0ad70a2b1": "Right-click a thread to open it in its own window.",
@@ -19837,7 +19837,6 @@
   "97159b8f9c3349a4": "usage quota rate limit reset recover continue",
   "cac7d70a0cd22347": "hide fold running monitoring threads inbox sidebar shelf",
   "743dda5e37bdd614": "beta folders project tree classic sidebar",
-  "cb6e8342b756a092": "beta group related threads sidebar machines",
   "43eeee8c6cc810b8": "beta boring sidebar folder rows multiline branch pull request details",
   "0419a86dcbff1088": "beta popout pop out detach floating standalone thread window",
   "87826b0c9c56666e": "hide tool calls commands edits searches work log activity quiet chat zen final answers only",
@@ -21552,21 +21551,10 @@
   "4845d80ee1fe19a3": "Until it clears",
   "8ecce321b138f497": "For 1 hour",
   "ade891d044b9530c": "Until tomorrow",
-  "3c77ca5908fcd398": "Master",
   "33db9717f03232b4": "Unread",
-  "eea200a1bede92b3": [["count"], " waiting"],
-  "7a3fbaac3170fbda": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " session"],
-        "other": [["count"], " sessions"]
-      }
-    ]
-  ],
   "ff1728d6a7065373": "Working",
   "6b6ff265765a19b9": "Master Assistant",
+  "07c30d0a558e89ef": "New Master session",
   "7737f15cc36390b8": ", needs you",
   "47b0ec14afc8d78e": ", failed",
   "d65c42826207b5ea": ", done",
@@ -22500,6 +22488,7 @@
     ]
   ],
   "6e273cbecdaed47a": [["count"], " waiting on you"],
+  "eea200a1bede92b3": [["count"], " waiting"],
   "417e75621733422e": [["count"], " answered"],
   "63b544ca065ab8d5": "Hide skipped",
   "8ee0c7ef7b01eb58": ["Show ", ["count"], " skipped"],

@@ -87,9 +87,10 @@ describe("chatThreadActions", () => {
     ).toBe(canonical.id);
   });
 
-  it("falls back to defaultProjectRef instead of creating a new thread in Master", async () => {
+  it("creates a new local Master session when starting a new thread from an active Master thread", async () => {
     const environmentId = EnvironmentId.make("env-local");
     const masterProjectId = ProjectId.make("project-master");
+    const masterProjectRef = scopeProjectRef(environmentId, masterProjectId);
     const defaultProjectRef = scopeProjectRef(environmentId, ProjectId.make("project-app"));
     const handleNewThread = vi.fn(async () => null);
     const context = {
@@ -103,9 +104,12 @@ describe("chatThreadActions", () => {
       handleNewThread,
     };
 
-    expect(resolveThreadActionProjectRef(context)).toEqual(defaultProjectRef);
+    expect(resolveThreadActionProjectRef(context)).toEqual(masterProjectRef);
     expect(await startNewThreadFromContext(context)).toBe(true);
-    expect(handleNewThread).toHaveBeenCalledExactlyOnceWith(defaultProjectRef);
+    expect(handleNewThread).toHaveBeenCalledExactlyOnceWith(masterProjectRef, {
+      activeWorkspace: null,
+      envMode: "local",
+    });
   });
 
   it("selects active Master-derived threads sorted by working, waiting, then recency", () => {

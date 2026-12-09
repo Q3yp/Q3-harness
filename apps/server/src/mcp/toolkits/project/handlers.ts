@@ -318,7 +318,7 @@ const launchesThread = McpToolAccess.startsThreads(
             : yield* resolveProjectId(context, input.projectId);
       yield* assertNotMasterProject(
         projectId,
-        "Master is a singleton assistant thread and cannot host additional threads. Pass a target projectId (from t3_project_list or t3_project_create), an Agent Workspace name via workspace, or scratch: true.",
+        "Master cannot host delegated task threads via t3_thread_launch. Pass a target projectId (from t3_project_list or t3_project_create), an Agent Workspace name via workspace, or scratch: true.",
       );
       // A retry of an accepted launch replays it: it keeps the model it started
       // with and skips the checks only a new launch needs, which the project
@@ -560,7 +560,9 @@ const launchesThread = McpToolAccess.startsThreads(
         ...(input.workflows === undefined ? {} : { attachedWorkflows: input.workflows }),
         ...(input.subagents === undefined ? {} : { attachedSubagents: input.subagents }),
         ...(subagentProfile === undefined ? {} : { subagentProfile: subagentProfile.slug }),
-        ...(launchedByMaster ? { launchedByMaster: true } : {}),
+        ...(launchedByMaster
+          ? { launchedByMaster: true, launchedByMasterThreadId: caller.id }
+          : {}),
         // A blank message is no message: clients that fill every optional field send "".
         ...(!input.message?.trim() && attachments.length === 0
           ? {}
@@ -737,12 +739,11 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 subagentBranches: input.subagentBranches,
                 uploadOwner: McpInvocationContext.pendingUploadOwner(scope),
               });
-        // A moved thread keeps its group only where Thread groups is on.
         const { group, ...moved } = input;
         return yield* imports
           .importThread({
             ...moved,
-            ...(scope.threadGroups === true && group !== undefined ? { group } : {}),
+            ...(group !== undefined ? { group } : {}),
             ...(worktreePath === undefined ? {} : { worktreePath }),
             runtimeMode: offeredMode,
             interactionMode,

@@ -111,7 +111,8 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         workflowRun: _workflowRun,
         handoff: _handoff,
         launchedByMaster: _launchedByMaster,
-        // A side chat or a hidden fork joins no group, and no fork does while Thread groups is off.
+        launchedByMasterThreadId: _launchedByMasterThreadId,
+        // A side chat or a hidden fork joins no group.
         group: _group,
         ...inherited
       } = input.sourceProjection.thread;

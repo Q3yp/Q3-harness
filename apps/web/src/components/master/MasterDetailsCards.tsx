@@ -16,7 +16,7 @@ import { memo, type ReactNode } from "react";
 import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore, type MasterBrainTarget } from "~/rightPanelStore";
-import { useThreadRelationshipShells } from "~/state/entities";
+import { useMasterProjectDreamShells, useProjects } from "~/state/entities";
 import { useEnvironmentMasterCatalog, useEnvironmentMasterChangeHistory } from "~/state/master";
 import {
   formatDateTimeTimestamp,
@@ -159,7 +159,12 @@ export const MasterDetailsCards = memo(function MasterDetailsCards(props: {
   const messages = useMessages();
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
   const masterThreadRef = scopeThreadRef(props.environmentId, props.threadId);
-  const relationshipShells = useThreadRelationshipShells(masterThreadRef);
+  const projects = useProjects();
+  const masterProjectId =
+    projects.find(
+      (project) => project.environmentId === props.environmentId && project.isMaster === true,
+    )?.id ?? null;
+  const dreamShells = useMasterProjectDreamShells(props.environmentId, masterProjectId);
   const { entries: changeHistory } = useEnvironmentMasterChangeHistory(props.environmentId);
   const { subagents, workflows } = useEnvironmentMasterCatalog(props.environmentId);
 
@@ -185,8 +190,7 @@ export const MasterDetailsCards = memo(function MasterDetailsCards(props: {
   } as const;
 
   const dreamSessions = deriveMasterDreamSessions({
-    relationshipShells,
-    masterThreadId: props.threadId,
+    dreamShells,
     changeHistory,
     fallbackTitle: gt`Dream consolidation`,
   });

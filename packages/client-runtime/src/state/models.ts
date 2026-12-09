@@ -205,6 +205,7 @@ export interface EnvironmentThreadShell {
   readonly subagentProfile: import("@t3tools/contracts").MasterCatalogSlug | null;
   readonly createdBy?: OrchestrationV2ThreadShell["createdBy"] | undefined;
   readonly launchedByMaster?: true;
+  readonly launchedByMasterThreadId?: ThreadId;
   readonly lineage: OrchestrationV2ThreadShell["lineage"];
   readonly forkedFrom: OrchestrationV2ThreadShell["forkedFrom"];
   readonly linkOrigin: OrchestrationV2ThreadShell["linkOrigin"] | null;
@@ -388,7 +389,12 @@ export function presentThreadShell(
     subagentProfile: thread.subagentProfile ?? null,
     createdBy: thread.createdBy,
     ...(thread.launchedByMaster === true && thread.createdBy !== "user"
-      ? { launchedByMaster: true as const }
+      ? {
+          launchedByMaster: true as const,
+          ...(thread.launchedByMasterThreadId === undefined
+            ? {}
+            : { launchedByMasterThreadId: thread.launchedByMasterThreadId }),
+        }
       : {}),
     pullRequests,
     linkedPullRequest: thread.linkedPullRequest ?? null,

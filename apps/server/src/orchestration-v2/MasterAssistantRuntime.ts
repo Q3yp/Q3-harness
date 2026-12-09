@@ -20,7 +20,6 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -114,9 +113,6 @@ export const make = Effect.gen(function* () {
   const serverSettings = Option.getOrUndefined(
     yield* Effect.serviceOption(ServerSettings.ServerSettingsService),
   );
-  const managedFolders = Option.getOrUndefined(
-    yield* Effect.serviceOption(ManagedProjectFolders.ManagedProjectFolders),
-  );
   const environment = Option.getOrUndefined(
     yield* Effect.serviceOption(ServerEnvironment.ServerEnvironmentIdentity),
   );
@@ -137,13 +133,12 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  const { findCanonicalMasterThreadId, reconcile } = makeMasterThreadReconciler({
-    orchestrator,
-    projections,
-    masterAssistant,
-    managedFolders,
-    resolveMasterProjectId,
-  });
+  const { isListedMasterThread, resolveFeedbackMasterThread, reconcile } =
+    makeMasterThreadReconciler({
+      projections,
+      masterAssistant,
+      resolveMasterProjectId,
+    });
 
   const { handleMasterProjectRunTerminal } = makeMasterAutoDreamCoordinator({
     orchestrator,
@@ -166,6 +161,7 @@ export const make = Effect.gen(function* () {
   const deliverFeedbackToMaster = Effect.fn("MasterAssistantRuntime.deliverFeedbackToMaster")(
     function* (input: {
       readonly sourceThreadId: ThreadId;
+      readonly preferredMasterThreadId?: ThreadId | null;
       readonly eventKey: string;
       readonly outcome: "completed" | "failed" | "updated";
       readonly summary: string;
@@ -174,7 +170,10 @@ export const make = Effect.gen(function* () {
     }) {
       const masterProjectId = yield* resolveMasterProjectId();
       if (masterProjectId === null) return;
-      const masterThread = yield* findCanonicalMasterThreadId(masterProjectId);
+      const masterThread = yield* resolveFeedbackMasterThread(
+        masterProjectId,
+        input.preferredMasterThreadId,
+      );
       if (masterThread === null || masterThread.id === input.sourceThreadId) return;
 
       const summary = truncateText(input.summary, MAX_SUMMARY_CHARS).text || "Master thread update";
@@ -275,18 +274,22 @@ export const make = Effect.gen(function* () {
               Effect.orElseSucceed(() => null),
             );
 
-    let isMasterTracked = thread.launchedByMaster === true;
-    if (!isMasterTracked && userMessage?.senderThreadId !== undefined) {
-      const canonicalMaster = yield* findCanonicalMasterThreadId(masterProjectId);
-      if (canonicalMaster !== null && userMessage.senderThreadId === canonicalMaster.id) {
-        isMasterTracked = true;
-      }
+    let targetMasterThreadId: ThreadId | null = thread.launchedByMasterThreadId ?? null;
+    let isMasterTracked =
+      thread.launchedByMaster === true || thread.launchedByMasterThreadId !== undefined;
+    if (
+      userMessage?.senderThreadId !== undefined &&
+      (yield* isListedMasterThread(masterProjectId, userMessage.senderThreadId))
+    ) {
+      isMasterTracked = true;
+      targetMasterThreadId = userMessage.senderThreadId;
     }
     if (!isMasterTracked) return null;
 
     return {
       ...projection.value,
       userMessage,
+      targetMasterThreadId,
     };
   });
 
@@ -429,6 +432,7 @@ export const make = Effect.gen(function* () {
     const body = lines.join("\n");
     yield* deliverFeedbackToMaster({
       sourceThreadId: thread.id,
+      preferredMasterThreadId: projection.targetMasterThreadId,
       eventKey: `run:${status}:${thread.id}:${event.payload.id}`,
       outcome: status === "completed" ? "completed" : "failed",
       summary: `${thread.title} ${status === "completed" ? "completed" : "failed"}`,
@@ -466,6 +470,7 @@ export const make = Effect.gen(function* () {
     const body = lines.join("\n");
     yield* deliverFeedbackToMaster({
       sourceThreadId: thread.id,
+      preferredMasterThreadId: projection.targetMasterThreadId,
       eventKey: `request:${thread.id}:${event.payload.id}`,
       outcome: "updated",
       summary: `${thread.title} ${requestInfo.label}`,

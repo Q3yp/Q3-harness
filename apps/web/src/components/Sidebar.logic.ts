@@ -831,10 +831,8 @@ export function filterSidebarV2VisibleThreads<
   delegatedUnderParent: ReadonlySet<string>,
   scopedWorkspaces: ReadonlyArray<SidebarWorkspaceScope> = [],
 ): T[] {
-  const candidates = threads.filter(
-    (thread) =>
-      !(thread.launchedByMaster === true && thread.createdBy !== "user") &&
-      matchesSidebarScope(thread, scopedProjectKeys, scopedWorkspaces),
+  const candidates = threads.filter((thread) =>
+    matchesSidebarScope(thread, scopedProjectKeys, scopedWorkspaces),
   );
   return filterVisibleThreadListThreads(candidates, { delegatedUnderParent });
 }

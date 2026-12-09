@@ -103,11 +103,7 @@ export const ChatHeader = memo(function ChatHeader({
       : resolveProjectDisplayTitle(activeProject, projects, projectGroupingSettings)
     : undefined;
   const breadcrumbRootLabel = activeWorkspace ? activeWorkspace.name : activeProjectName;
-  const isMasterProject = activeProject?.isMaster === true && !activeWorkspace;
-  const isCanonicalMasterHeader = isMasterProject && parentThreadLink === null;
-  const displayThreadTitle = isCanonicalMasterHeader
-    ? (breadcrumbRootLabel ?? activeThreadTitle)
-    : activeThreadTitle;
+  const displayThreadTitle = activeThreadTitle;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
@@ -229,7 +225,7 @@ export const ChatHeader = memo(function ChatHeader({
   const { openMenu, closeMenu } = useThreadActionMenu({
     threadRef: isServerThread ? activeThreadRef : null,
     projectCwd: activeProjectCwd,
-    onStartRename: isCanonicalMasterHeader ? undefined : startRename,
+    onStartRename: startRename,
     onFind: onFindInThread,
     canShareWithGuest: activeProject?.isMaster ? false : canShareWithGuest,
   });
@@ -291,7 +287,7 @@ export const ChatHeader = memo(function ChatHeader({
         ariaLabel={gt`Thread breadcrumb`}
         className="flex-1 overflow-clip [overflow-clip-margin:2px]"
       >
-        {(activeWorkspace || activeProject) && !isMasterProject ? (
+        {activeWorkspace || activeProject ? (
           <>
             <WorkspaceBreadcrumbItem className="shrink">
               <SharedTooltipTrigger
@@ -337,30 +333,19 @@ export const ChatHeader = memo(function ChatHeader({
                   <button
                     type="button"
                     aria-label={gt`Open parent thread: ${{
-                      title: isMasterProject
-                        ? (breadcrumbRootLabel ?? parentThreadLink.title)
-                        : parentThreadLink.title,
+                      title: parentThreadLink.title,
                     }}`}
                     onClick={() => onOpenThread(parentThreadLink.threadId)}
                     className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   />
                 }
-                label={
-                  isMasterProject
-                    ? (breadcrumbRootLabel ?? parentThreadLink.title)
-                    : parentThreadLink.title
-                }
+                label={parentThreadLink.title}
               >
-                {isMasterProject && activeProject ? (
-                  <ProjectFavicon project={activeProject} className="size-3.5 shrink-0" />
-                ) : null}
                 <WorkspaceBreadcrumbText
                   aria-hidden
                   className={collapseParentTitle ? "w-0" : undefined}
                 >
-                  {isMasterProject
-                    ? (breadcrumbRootLabel ?? parentThreadLink.title)
-                    : parentThreadLink.title}
+                  {parentThreadLink.title}
                 </WorkspaceBreadcrumbText>
                 {collapseParentTitle ? (
                   <span aria-hidden data-parent-breadcrumb-ellipsis>
@@ -405,19 +390,12 @@ export const ChatHeader = memo(function ChatHeader({
                   aria-label={gt`Thread actions for ${{ title: displayThreadTitle }}`}
                   aria-haspopup="menu"
                   onClick={openMenuFromTitle}
-                  onDoubleClick={
-                    canOperateThread && !isCanonicalMasterHeader
-                      ? handleTitleDoubleClick
-                      : undefined
-                  }
+                  onDoubleClick={canOperateThread ? handleTitleDoubleClick : undefined}
                   className="group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 />
               }
               label={displayThreadTitle}
             >
-              {isCanonicalMasterHeader && activeProject ? (
-                <ProjectFavicon project={activeProject} className="size-3.5 shrink-0" />
-              ) : null}
               <h2 className="min-w-0" dir={textDirection(displayThreadTitle)}>
                 <WorkspaceBreadcrumbText>{displayThreadTitle}</WorkspaceBreadcrumbText>
               </h2>
@@ -438,9 +416,6 @@ export const ChatHeader = memo(function ChatHeader({
               }
               label={displayThreadTitle}
             >
-              {isCanonicalMasterHeader && activeProject ? (
-                <ProjectFavicon project={activeProject} className="size-3.5 shrink-0" />
-              ) : null}
               <WorkspaceBreadcrumbText>{displayThreadTitle}</WorkspaceBreadcrumbText>
             </SharedTooltipTrigger>
           )}

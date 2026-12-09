@@ -216,16 +216,21 @@ const makeWithProjects = Effect.fn("MasterAssistantService.makeWithProjects")(fu
           Effect.mapError((cause) => new MasterAssistantError({ workspaceRoot, cause })),
         );
         yield* syncManagedTemplates(workspaceRoot);
+        for (const file of MUTABLE_MASTER_FILES) {
+          const fullPath = path.join(workspaceRoot, file.relativePath);
+          const exists = yield* fileSystem.exists(fullPath).pipe(Effect.orElseSucceed(() => false));
+          if (exists) continue;
+          yield* writeFileStringAtomically({
+            filePath: fullPath,
+            contents: file.content,
+          }).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+            Effect.mapError((cause) => new MasterAssistantError({ workspaceRoot, cause })),
+          );
+        }
       }),
     );
-    for (const file of MUTABLE_MASTER_FILES) {
-      const fullPath = path.join(workspaceRoot, file.relativePath);
-      const exists = yield* fileSystem.exists(fullPath).pipe(Effect.orElseSucceed(() => false));
-      if (exists) continue;
-      yield* fileSystem
-        .writeFileString(fullPath, file.content)
-        .pipe(Effect.mapError((cause) => new MasterAssistantError({ workspaceRoot, cause })));
-    }
     yield* assembleMasterAgentsMd(workspaceRoot).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),

@@ -115,7 +115,7 @@ export const prepareMasterTurnContext = Effect.fn("MasterTurnStart.prepareContex
         : "";
     const previousDreamDiff =
       !input.compact && isDreamTurn && masterMemory !== undefined && masterAssistant !== undefined
-        ? yield* masterMemory.beginDreamPass(masterAssistant.path).pipe(
+        ? yield* masterMemory.beginDreamPass(masterAssistant.path, input.threadId).pipe(
             Effect.map((pass) =>
               pass.lastDreamDiff === null
                 ? ""

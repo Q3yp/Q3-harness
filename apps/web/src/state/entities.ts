@@ -27,6 +27,7 @@ import type {
   OrchestrationV2RemoteTaskChild,
   OrchestrationV2ThreadShell,
   NodeId,
+  ProjectId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -413,12 +414,9 @@ export function readEnvironmentSupportsAutoSettleOptOut(environmentId: Environme
   );
 }
 
-/** Whether the environment's Labs → Thread groups setting is on. */
-export function readEnvironmentThreadGroupsEnabled(environmentId: EnvironmentId): boolean {
-  return (
-    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.settings
-      .threadGroupsEnabled === true
-  );
+/** Thread groups are enabled by default without a Labs toggle. */
+export function readEnvironmentThreadGroupsEnabled(_environmentId: EnvironmentId): boolean {
+  return true;
 }
 
 export function readEnvironmentThreadRefs(
@@ -499,6 +497,51 @@ export function useThreadRelationshipShells(
   ref: ScopedThreadRef,
 ): ReadonlyArray<OrchestrationV2ThreadShell> {
   return useAtomValue(relationshipShellsAtomFamily(threadKey(ref)));
+}
+
+const EMPTY_DREAM_SHELLS: ReadonlyArray<OrchestrationV2ThreadShell> = [];
+
+const masterProjectDreamShellsAtomFamily = Atom.family((key: string) => {
+  const separator = key.indexOf(":");
+  const environmentId = key.slice(0, separator) as EnvironmentId;
+  const masterProjectId = key.slice(separator + 1) as ProjectId;
+  let previous: ReadonlyArray<OrchestrationV2ThreadShell> = EMPTY_DREAM_SHELLS;
+  return Atom.make((get) => {
+    const next = get(environmentThreadShells.environmentThreadsAtom(environmentId))
+      .filter(
+        (thread) =>
+          thread.projectId === masterProjectId &&
+          thread.deletedAt === null &&
+          thread.lineage.sideChatKind === "dream",
+      )
+      .map(
+        (thread) =>
+          get(
+            environmentThreadShells.quietThreadShellAtom({
+              environmentId,
+              threadId: thread.id,
+            }),
+          )?.source ?? thread,
+      );
+    if (arrayElementsEqual(previous, next)) return previous;
+    previous = next;
+    return next;
+  }).pipe(Atom.withLabel(`web-master-project-dream-shells:${key}`));
+});
+
+const EMPTY_DREAM_SHELLS_ATOM = Atom.make(EMPTY_DREAM_SHELLS).pipe(
+  Atom.withLabel("web-master-project-dream-shells:empty"),
+);
+
+export function useMasterProjectDreamShells(
+  environmentId: EnvironmentId,
+  masterProjectId: ProjectId | null,
+): ReadonlyArray<OrchestrationV2ThreadShell> {
+  return useAtomValue(
+    masterProjectId === null
+      ? EMPTY_DREAM_SHELLS_ATOM
+      : masterProjectDreamShellsAtomFamily(`${environmentId}:${masterProjectId}`),
+  );
 }
 
 const reopenedRemoteTasksAtomFamily = Atom.family((key: string) => {

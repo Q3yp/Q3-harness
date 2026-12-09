@@ -2178,6 +2178,9 @@ export function threadShellFromProjection(
       ? {}
       : { subagentProfile: projection.thread.subagentProfile }),
     ...(projection.thread.launchedByMaster === true ? { launchedByMaster: true } : {}),
+    ...(projection.thread.launchedByMasterThreadId === undefined
+      ? {}
+      : { launchedByMasterThreadId: projection.thread.launchedByMasterThreadId }),
     pullRequests: threadPullRequestsOf(projection.thread),
     ...(projection.thread.linkedPullRequest === undefined
       ? {}
@@ -2527,6 +2530,9 @@ function shellFromState(input: {
       ? {}
       : { subagentProfile: input.state.thread.subagentProfile }),
     ...(input.state.thread.launchedByMaster === true ? { launchedByMaster: true } : {}),
+    ...(input.state.thread.launchedByMasterThreadId === undefined
+      ? {}
+      : { launchedByMasterThreadId: input.state.thread.launchedByMasterThreadId }),
     pullRequests: threadPullRequestsOf(input.state.thread),
     ...(input.state.thread.linkedPullRequest === undefined
       ? {}

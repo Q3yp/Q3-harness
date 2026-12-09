@@ -213,24 +213,24 @@ function makeHarness(input: {
 }
 
 it.effect(
-  "reconcile unsettles the canonical Master thread and moves stranded threads with descendants to Scratch",
+  "reconcile preserves multiple Master instances and settled Master threads without moving them to Scratch",
   () =>
     Effect.gen(function* () {
       const settledMaster = makeThread({
         id: MASTER_THREAD_ID,
         projectId: MASTER_PROJECT_ID,
-        title: "Master",
+        title: "Master A",
         createdAt: DateTime.makeUnsafe("2026-11-25T01:44:00.000Z"),
         settledOverride: "settled",
         settledAt: DateTime.makeUnsafe("2026-11-25T02:09:00.000Z"),
       });
-      const stranded = makeThread({
+      const secondMaster = makeThread({
         id: STRANDED_THREAD_ID,
         projectId: MASTER_PROJECT_ID,
-        title: "InstaBox FreeCAD",
+        title: "Master B",
         createdAt: DateTime.makeUnsafe("2026-11-25T02:08:00.000Z"),
       });
-      const strandedSideChat = makeThread({
+      const secondMasterSideChat = makeThread({
         id: STRANDED_SIDECHAT_ID,
         projectId: MASTER_PROJECT_ID,
         title: "Side chat",
@@ -244,38 +244,11 @@ it.effect(
       });
 
       const { runtime, dispatched } = yield* makeHarness({
-        threads: [settledMaster, stranded, strandedSideChat],
+        threads: [settledMaster, secondMaster, secondMasterSideChat],
       });
       yield* runtime.reconcile;
 
-      assert.deepStrictEqual(
-        dispatched.map((cmd) => ({
-          type: cmd.type,
-          threadId: "threadId" in cmd ? cmd.threadId : null,
-          projectId: "projectId" in cmd ? cmd.projectId : undefined,
-          launchedByMaster: "launchedByMaster" in cmd ? cmd.launchedByMaster : undefined,
-        })),
-        [
-          {
-            type: "thread.unsettle",
-            threadId: MASTER_THREAD_ID,
-            projectId: undefined,
-            launchedByMaster: undefined,
-          },
-          {
-            type: "thread.project.reassign",
-            threadId: STRANDED_THREAD_ID,
-            projectId: SCRATCH_PROJECT_ID,
-            launchedByMaster: true,
-          },
-          {
-            type: "thread.project.reassign",
-            threadId: STRANDED_SIDECHAT_ID,
-            projectId: SCRATCH_PROJECT_ID,
-            launchedByMaster: undefined,
-          },
-        ],
-      );
+      assert.deepStrictEqual(dispatched, []);
     }),
 );
 
@@ -612,6 +585,7 @@ it.effect(
 
       const runtime = yield* MasterAssistantRuntime.make.pipe(Effect.provide(layer));
       yield* runtime.start();
+      yield* Effect.yieldNow;
       yield* Effect.yieldNow;
       yield* Effect.yieldNow;
 
@@ -1012,16 +986,6 @@ it.effect(
       const runtime = yield* MasterAssistantRuntime.make.pipe(Effect.provide(layer));
       yield* runtime.reconcile;
 
-      // Orphaned child whose parent already moved to Scratch must still be migrated with parent's worktreePath.
-      const orphanMove = dispatched.find(
-        (cmd) => cmd.type === "thread.project.reassign" && cmd.threadId === orphanedChildId,
-      );
-      assert.isDefined(orphanMove);
-      if (orphanMove?.type === "thread.project.reassign") {
-        assert.equal(orphanMove.projectId, SCRATCH_PROJECT_ID);
-        assert.equal(orphanMove.worktreePath, "/tmp/scratch/moved-parent");
-      }
-
       yield* runtime.start();
       yield* Effect.yieldNow;
 
@@ -1105,5 +1069,263 @@ it.effect(
         cmd.text.includes("Migration completed cleanly."),
       );
       assert.isDefined(userSendFeedback);
+    }),
+);
+
+it.effect(
+  "routes child completion feedback to the owning Master instance and falls back when deleted, while AutoDream waits until all Master instances are idle",
+  () =>
+    Effect.gen(function* () {
+      const now = DateTime.makeUnsafe("2026-12-09T04:00:00.000Z");
+      const masterAId = ThreadId.make("thread-master-a");
+      const masterBId = ThreadId.make("thread-master-b");
+      const childOfAId = ThreadId.make("thread-child-of-a");
+      const childOfBId = ThreadId.make("thread-child-of-b");
+      const childOfDeletedMasterId = ThreadId.make("thread-child-of-deleted");
+      const deletedMasterId = ThreadId.make("thread-master-deleted");
+
+      const masterA = makeThread({
+        id: masterAId,
+        projectId: MASTER_PROJECT_ID,
+        title: "Master A",
+        createdAt: DateTime.makeUnsafe("2026-12-09T01:00:00.000Z"),
+        updatedAt: DateTime.makeUnsafe("2026-12-09T02:00:00.000Z"),
+      });
+      const masterB = makeThread({
+        id: masterBId,
+        projectId: MASTER_PROJECT_ID,
+        title: "Master B",
+        createdAt: DateTime.makeUnsafe("2026-12-09T01:30:00.000Z"),
+        updatedAt: DateTime.makeUnsafe("2026-12-09T03:00:00.000Z"),
+      });
+      const childOfA = makeThread({
+        id: childOfAId,
+        projectId: WORK_PROJECT_ID,
+        title: "Child A",
+        launchedByMaster: true,
+        launchedByMasterThreadId: masterAId,
+      });
+      const childOfB = makeThread({
+        id: childOfBId,
+        projectId: WORK_PROJECT_ID,
+        title: "Child B",
+        launchedByMaster: true,
+        launchedByMasterThreadId: masterBId,
+      });
+      const childOfDeleted = makeThread({
+        id: childOfDeletedMasterId,
+        projectId: WORK_PROJECT_ID,
+        title: "Orphaned child",
+        launchedByMaster: true,
+        launchedByMasterThreadId: deletedMasterId,
+      });
+
+      const threadMap = new Map<ThreadId, OrchestrationV2AppThread>([
+        [masterAId, masterA],
+        [masterBId, masterB],
+        [childOfAId, childOfA],
+        [childOfBId, childOfB],
+        [childOfDeletedMasterId, childOfDeleted],
+      ]);
+
+      let masterBBusy = true;
+      const dispatched: Array<OrchestrationV2Command | OrchestrationV2ServerCommand> = [];
+      const pubsub = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
+      const makeAssistantMsg = (
+        id: string,
+        threadId: ThreadId,
+        runId: RunId,
+        text: string,
+      ): OrchestrationV2ConversationMessage => ({
+        id: MessageId.make(id),
+        threadId,
+        runId,
+        nodeId: null,
+        role: "assistant",
+        text,
+        attachments: [],
+        createdBy: "agent",
+        creationSource: "server",
+        createdAt: now,
+        updatedAt: now,
+        streaming: false,
+      });
+      const runAId = RunId.make("run-child-a");
+      const runBId = RunId.make("run-child-b");
+      const runDelId = RunId.make("run-child-del");
+      const messagesByThread = new Map<ThreadId, ReadonlyArray<OrchestrationV2ConversationMessage>>(
+        [
+          [childOfAId, [makeAssistantMsg("m-a", childOfAId, runAId, "Done for Master A")]],
+          [childOfBId, [makeAssistantMsg("m-b", childOfBId, runBId, "Done for Master B")]],
+          [
+            childOfDeletedMasterId,
+            [makeAssistantMsg("m-del", childOfDeletedMasterId, runDelId, "Done for deleted")],
+          ],
+        ],
+      );
+
+      let dreamAcquireCalls = 0;
+      const layer = Layer.mergeAll(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          streamDomainEvents: Stream.fromPubSub(pubsub),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command);
+              return { sequence: dispatched.length, storedEvents: [] } as never;
+            }),
+        }),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          listActiveShellIndex: () =>
+            Effect.succeed(
+              [...threadMap.values()].map((thread) => ({
+                id: thread.id,
+                projectId: thread.projectId,
+                lineage: thread.lineage,
+                updatedAt: thread.updatedAt,
+                archivedAt: thread.archivedAt,
+                deletedAt: thread.deletedAt,
+              })) as never,
+            ),
+          getThread: (threadId) => {
+            const thread = threadMap.get(threadId);
+            return thread
+              ? Effect.succeed(thread)
+              : Effect.fail(new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId }));
+          },
+          getThreadRecords: (threadId) =>
+            Effect.gen(function* () {
+              const thread = threadMap.get(threadId);
+              if (!thread) return yield* Effect.die(new Error(`Missing thread ${threadId}`));
+              const runs: ReadonlyArray<OrchestrationV2Run> =
+                threadId === masterBId && masterBBusy
+                  ? [
+                      {
+                        id: RunId.make("run-master-b-active"),
+                        threadId: masterBId,
+                        ordinal: 1,
+                        providerInstanceId: PROVIDER_INSTANCE_ID,
+                        modelSelection: masterB.modelSelection,
+                        providerThreadId: null,
+                        userMessageId: MessageId.make("msg-mb"),
+                        rootNodeId: null,
+                        activeAttemptId: null,
+                        status: "running",
+                        requestedAt: now,
+                        startedAt: now,
+                        completedAt: null,
+                        checkpointId: null,
+                        contextHandoffId: null,
+                      },
+                    ]
+                  : [];
+              return {
+                thread,
+                messages: messagesByThread.get(threadId) ?? [],
+                runs,
+                attempts: [],
+                runtimeRequests: [],
+                turnItems: [],
+              } as never;
+            }),
+          getThreadShell: () => Effect.succeed(null),
+        }),
+        Layer.mock(MasterAssistantService.MasterAssistantService)({
+          masterRoot: Effect.succeed("/tmp/master"),
+          getMasterProjectId: Effect.succeedSome(MASTER_PROJECT_ID),
+          ensureMasterProject: Effect.succeed({
+            projectId: MASTER_PROJECT_ID,
+            workspaceRoot: "/tmp/master",
+          }),
+          isMasterProject: (projectId) => Effect.succeed(projectId === MASTER_PROJECT_ID),
+          isMasterPath: () => Effect.succeed(false),
+          assembleAgentsMd: Effect.succeedNone,
+        }),
+        Layer.mock(MasterMemoryService.MasterMemoryService)({
+          recordDreamSignal: () =>
+            Effect.succeed({
+              lastDreamAt: null,
+              eventsSinceDream: 5,
+              completedThreadIds: [],
+              lock: null,
+              lastDreamDiff: null,
+            }),
+          tryAcquireDreamLock: () =>
+            Effect.sync(() => {
+              dreamAcquireCalls += 1;
+              return true;
+            }),
+          completeDreamPass: () => Effect.void,
+          completeTurnSnapshot: () => Effect.succeed({ hadSnapshot: false, recorded: false }),
+          releaseDreamLock: () => Effect.void,
+        }),
+      );
+
+      const runtime = yield* MasterAssistantRuntime.make.pipe(Effect.provide(layer));
+      yield* runtime.start();
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+
+      const emitCompleted = (eventId: string, threadId: ThreadId, runId: RunId) =>
+        PubSub.publish(pubsub, {
+          id: EventId.make(eventId),
+          threadId,
+          providerInstanceId: PROVIDER_INSTANCE_ID,
+          occurredAt: now,
+          type: "run.updated",
+          payload: {
+            id: runId,
+            threadId,
+            ordinal: 1,
+            providerInstanceId: PROVIDER_INSTANCE_ID,
+            modelSelection: masterA.modelSelection,
+            providerThreadId: null,
+            userMessageId: MessageId.make(`u-${runId}`),
+            rootNodeId: null,
+            activeAttemptId: null,
+            status: "completed",
+            requestedAt: now,
+            startedAt: now,
+            completedAt: now,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        });
+
+      // 1. Child completions route to their owning Master instance; deleted owner falls back to most recent Master B.
+      yield* emitCompleted("e-a", childOfAId, runAId);
+      yield* emitCompleted("e-b", childOfBId, runBId);
+      yield* emitCompleted("e-del", childOfDeletedMasterId, runDelId);
+      // 2. Master A finishes while Master B is still running -> AutoDream must NOT trigger yet.
+      yield* emitCompleted("e-ma-1", masterAId, RunId.make("run-ma-1"));
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+      yield* runtime.drain;
+
+      const sent = dispatched.filter(
+        (cmd): cmd is Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }> =>
+          cmd.type === "message.dispatch",
+      );
+      assert.isTrue(
+        sent.some((cmd) => cmd.threadId === masterAId && cmd.text.includes("Done for Master A")),
+      );
+      assert.isTrue(
+        sent.some((cmd) => cmd.threadId === masterBId && cmd.text.includes("Done for Master B")),
+      );
+      assert.isTrue(
+        sent.some((cmd) => cmd.threadId === masterBId && cmd.text.includes("Done for deleted")),
+      );
+      assert.equal(dreamAcquireCalls, 0);
+
+      // 3. Once Master B also becomes idle and finishes, AutoDream triggers globally.
+      masterBBusy = false;
+      yield* emitCompleted("e-mb-1", masterBId, RunId.make("run-mb-1"));
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+      yield* runtime.drain;
+
+      assert.equal(dreamAcquireCalls, 1);
+      assert.isTrue(
+        dispatched.some((cmd) => cmd.type === "thread.fork" && cmd.sideChatKind === "dream"),
+      );
     }),
 );

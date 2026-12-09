@@ -356,12 +356,32 @@ export function makeMasterMemoryHistory(deps: {
 }) {
   const { fileSystem, path, withMasterRootLock } = deps;
   // Pre-turn file snapshots keyed by `${rootKey}\0${runId}` for ordinary Master turns.
-  const activeTurnSnapshots = new Map<string, ReadonlyMap<string, string>>();
+  const activeTurnSnapshots = new Map<string, Map<string, string>>();
   // Runs already finalized in this process so duplicate terminal `run.updated` events do not re-trigger fallback logging.
   const finalizedTurnRuns = new Set<string>();
 
   const turnSnapshotKey = (masterRoot: string, runId: RunId): string =>
     `${normalizeWorkspacePathKey(masterRoot, path)}\0${runId}`;
+
+  /** Advances other in-flight Master turn snapshots so committed edits are not double-attributed. */
+  const advanceInFlightSnapshotsUnlocked = (
+    masterRoot: string,
+    excludeRunKey: string | null,
+    updates: ReadonlyArray<readonly [string, string | null]>,
+  ): void => {
+    if (updates.length === 0) return;
+    const prefix = `${normalizeWorkspacePathKey(masterRoot, path)}\0`;
+    for (const [key, snapshot] of activeTurnSnapshots) {
+      if (key === excludeRunKey || !key.startsWith(prefix)) continue;
+      for (const [relativePath, nextContent] of updates) {
+        if (nextContent === null) {
+          snapshot.delete(relativePath);
+        } else {
+          snapshot.set(relativePath, nextContent);
+        }
+      }
+    }
+  };
 
   const readChangeHistoryUnlocked = Effect.fn("MasterMemoryService.readChangeHistoryUnlocked")(
     function* (masterRoot: string) {
@@ -489,14 +509,25 @@ export function makeMasterMemoryHistory(deps: {
       if (input.after !== null) after.set(normalizedPath, input.after);
       const files = buildMasterChangeFiles(before, after);
       if (files.length === 0) return;
-      yield* recordChangeFiles({
-        masterRoot: input.masterRoot,
-        kind: input.kind,
-        files,
-        threadId: input.threadId,
-        runId: input.runId,
-        summary: input.summary,
-      });
+      yield* withMasterRootLock(
+        input.masterRoot,
+        Effect.gen(function* () {
+          const now = yield* DateTime.now;
+          const nowIso = DateTime.formatIso(now);
+          yield* appendChangeHistoryUnlocked(input.masterRoot, {
+            id: TrimmedNonEmptyString.make(
+              `${input.kind}:${DateTime.toEpochMillis(now)}:${input.runId ?? files[0]!.path}`,
+            ),
+            kind: input.kind,
+            createdAt: IsoDateTime.make(nowIso),
+            ...(input.threadId !== undefined ? { threadId: input.threadId } : {}),
+            ...(input.runId !== undefined ? { runId: input.runId } : {}),
+            ...(input.summary !== undefined ? { summary: input.summary } : {}),
+            files,
+          });
+          advanceInFlightSnapshotsUnlocked(input.masterRoot, null, [[normalizedPath, input.after]]);
+        }),
+      );
     },
   );
 
@@ -525,7 +556,9 @@ export function makeMasterMemoryHistory(deps: {
     yield* withMasterRootLock(
       masterRoot,
       Effect.gen(function* () {
-        const snapshot = yield* snapshotMasterTrackedFiles({ fileSystem, path, masterRoot });
+        const snapshot = new Map(
+          yield* snapshotMasterTrackedFiles({ fileSystem, path, masterRoot }),
+        );
         const key = turnSnapshotKey(masterRoot, runId);
         finalizedTurnRuns.delete(key);
         activeTurnSnapshots.delete(key);
@@ -545,11 +578,13 @@ export function makeMasterMemoryHistory(deps: {
       readonly threadId: ThreadId;
       readonly runId: RunId;
       readonly commit: boolean;
+      readonly turnFileChanges?: ReadonlyArray<MasterChangeFileDiff>;
     },
   ) {
     return yield* withMasterRootLock(
       masterRoot,
       Effect.gen(function* () {
+        const rootPrefix = `${normalizeWorkspacePathKey(masterRoot, path)}\0`;
         const key = turnSnapshotKey(masterRoot, input.runId);
         const beforeSnapshot = activeTurnSnapshots.get(key);
         activeTurnSnapshots.delete(key);
@@ -567,7 +602,32 @@ export function makeMasterMemoryHistory(deps: {
           return { hadSnapshot: true, recorded: false };
         }
         const afterSnapshot = yield* snapshotMasterTrackedFiles({ fileSystem, path, masterRoot });
-        const files = buildMasterChangeFiles(beforeSnapshot, afterSnapshot);
+        let hasConcurrentRuns = false;
+        for (const otherKey of activeTurnSnapshots.keys()) {
+          if (otherKey.startsWith(rootPrefix)) {
+            hasConcurrentRuns = true;
+            break;
+          }
+        }
+        const turnFileChanges = input.turnFileChanges ?? [];
+        let files: ReadonlyArray<MasterChangeFileDiff>;
+        if (hasConcurrentRuns) {
+          if (turnFileChanges.length === 0) {
+            // Another Master turn is still active; avoid stealing its uncommitted disk edits.
+            return { hadSnapshot: true, recorded: false };
+          }
+          files = turnFileChanges;
+        } else {
+          const snapshotDiffs = buildMasterChangeFiles(beforeSnapshot, afterSnapshot);
+          const diffPathsLower = new Set(snapshotDiffs.map((item) => item.path.toLowerCase()));
+          files =
+            turnFileChanges.length > 0
+              ? [
+                  ...snapshotDiffs,
+                  ...turnFileChanges.filter((item) => !diffPathsLower.has(item.path.toLowerCase())),
+                ]
+              : snapshotDiffs;
+        }
         if (files.length === 0) {
           return { hadSnapshot: true, recorded: false };
         }
@@ -580,6 +640,11 @@ export function makeMasterMemoryHistory(deps: {
           runId: input.runId,
           files,
         });
+        advanceInFlightSnapshotsUnlocked(
+          masterRoot,
+          key,
+          files.map((file) => [file.path, afterSnapshot.get(file.path) ?? null] as const),
+        );
         return { hadSnapshot: true, recorded: true };
       }),
     );
@@ -587,6 +652,7 @@ export function makeMasterMemoryHistory(deps: {
 
   return {
     appendChangeHistoryUnlocked,
+    advanceInFlightSnapshotsUnlocked,
     recordChangeFiles,
     recordManagedFileChange,
     listChangeHistory,

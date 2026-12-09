@@ -1011,7 +1011,7 @@ describe("resolveScopedNewThreadProjectRef", () => {
 });
 
 describe("filterSidebarV2VisibleThreads", () => {
-  it("hides Master-owned threads from regular sidebar lists while keeping user threads and user forks", () => {
+  it("keeps Master-launched threads visible in the main sidebar list alongside user threads", () => {
     const here = EnvironmentId.make("environment-here");
     const make = (
       id: string,
@@ -1038,6 +1038,10 @@ describe("filterSidebarV2VisibleThreads", () => {
       null,
       new Set(),
     );
-    expect(visible.map((entry) => entry.id)).toEqual(["user-thread", "legacy-user-fork"]);
+    expect(visible.map((entry) => entry.id)).toEqual([
+      "user-thread",
+      "master-launched",
+      "legacy-user-fork",
+    ]);
   });
 });

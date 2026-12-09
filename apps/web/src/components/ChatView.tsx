@@ -1407,7 +1407,10 @@ export default function ChatView(props: ChatViewProps) {
       ? draftFallback.selection
       : activeProjectSettings.settings.defaultModelSelection;
   const handleNewThreadInActiveProject = () => {
-    if (activeProject?.isMaster) return;
+    if (activeProject?.isMaster && activeProjectRef) {
+      void handleNewThread(activeProjectRef, { activeWorkspace: null, envMode: "local" });
+      return;
+    }
     const workspace = activeThread?.activeWorkspace ?? draftThread?.activeWorkspace ?? null;
     startNewThreadForProject(
       activeProjectRef,
@@ -3366,17 +3369,25 @@ export default function ChatView(props: ChatViewProps) {
   });
   const triggerMasterDreamStable = useStableCallback(() => {
     if (!activeThreadRef) return;
-    const existingDream = readThreadShells().find(
+    const masterProjectId = activeProject?.isMaster === true ? activeProject.id : null;
+    const runningDream = readThreadShells().find(
       (thread) =>
         thread.environmentId === activeThreadRef.environmentId &&
         thread.deletedAt === null &&
         thread.archivedAt === null &&
         thread.lineage.sideChat === true &&
         thread.lineage.sideChatKind === "dream" &&
-        thread.lineage.parentThreadId === activeThreadRef.threadId,
+        (masterProjectId !== null
+          ? thread.projectId === masterProjectId
+          : thread.lineage.parentThreadId === activeThreadRef.threadId) &&
+        (thread.runtime?.status === "running" ||
+          thread.hasPendingApprovals ||
+          thread.hasPendingUserInput ||
+          (thread.settledOverride !== "settled" &&
+            (thread.settledOverride !== null || thread.settledAt === null))),
     );
-    if (existingDream) {
-      useRightPanelStore.getState().openThread(activeThreadRef, existingDream.id);
+    if (runningDream) {
+      useRightPanelStore.getState().openThread(activeThreadRef, runningDream.id);
       return;
     }
     if (sideChat.available) {
@@ -4178,10 +4189,8 @@ export default function ChatView(props: ChatViewProps) {
                   displayThreadKey={displayedTimelineKey}
                   announceTurnStatus={!isProviderSubagent}
                   onOpenToolDiff={parentPanel?.openToolDiff ?? onOpenToolDiffStable}
-                  // A fork would promote a side chat or duplicate the permanent Master thread.
-                  {...(embedded || activeProject?.isMaster
-                    ? {}
-                    : { onForkFromRun: onForkFromRunStable })}
+                  // A fork would promote a side chat out of its embedded pane.
+                  {...(embedded ? {} : { onForkFromRun: onForkFromRunStable })}
                   onOpenThread={onOpenRelatedThreadStable}
                   parentThreadLink={parentThreadLink}
                   workflowOpening={workflowOpening}

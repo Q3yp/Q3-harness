@@ -37,7 +37,6 @@ import {
   type GuestMessageId,
   isCompactionCommandMessage,
   isDeliveredProviderTurn,
-  isListedThreadLineage,
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
   MessageId,
@@ -4406,35 +4405,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
 
-    if (
-      masterAssistant !== undefined &&
-      (yield* masterAssistant
-        .isMasterProject(command.projectId)
-        .pipe(Effect.orElseSucceed(() => false)))
-    ) {
-      const existingMaster = (yield* projectionStore
-        .listActiveShellIndex()
-        .pipe(mapDispatchError(command))).find(
-        (entry) => entry.projectId === command.projectId && isListedThreadLineage(entry.lineage),
-      );
-      if (existingMaster !== undefined) {
-        return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause:
-            "Master assistant already has its single permanent thread. Launch work into a target project or workspace instead.",
-        });
-      }
-    }
-
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
-    // Clients hide groups while the setting is off. A thread one still asks to group starts ungrouped.
-    const group =
-      command.group !== undefined &&
-      (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled
-        ? command.group
-        : undefined;
+    const group = command.group;
+    const launchedByMaster =
+      command.launchedByMaster === true || command.launchedByMasterThreadId !== undefined;
     const thread: OrchestrationV2AppThread = {
       createdBy: command.createdBy,
       creationSource: command.creationSource,
@@ -4460,7 +4435,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.subagentProfile === undefined
         ? {}
         : { subagentProfile: command.subagentProfile }),
-      ...(command.launchedByMaster === true ? { launchedByMaster: true } : {}),
+      ...(launchedByMaster ? { launchedByMaster: true } : {}),
+      ...(command.launchedByMasterThreadId === undefined
+        ? {}
+        : { launchedByMasterThreadId: command.launchedByMasterThreadId }),
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
       ...(group === undefined ? {} : { group }),
       activeProviderThreadId: null,
@@ -4852,20 +4830,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     if (
-      (command.type === "thread.settle" || command.type === "thread.archive") &&
-      isListedThreadLineage(thread.lineage) &&
-      masterAssistant !== undefined &&
-      (yield* masterAssistant
-        .isMasterProject(thread.projectId)
-        .pipe(Effect.orElseSucceed(() => false)))
-    ) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: "The permanent Master assistant thread cannot be settled or archived.",
-      });
-    }
-    if (
       command.type === "thread.pull-request.watch" &&
       command.watching &&
       isProviderNativeSubagentThread(thread)
@@ -4921,14 +4885,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (command.type === "thread.group.set") {
       const sameGroup = (group: ThreadGroup | null | undefined) =>
         group?.id === thread.group?.id && group?.name === thread.group?.name;
-      // Clients hide groups while the setting is off. This refuses one that still writes.
-      if (!(yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled) {
-        return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: "Thread groups is off on this machine. Turn it on in its Settings → Labs.",
-        });
-      }
       if (command.expectedGroup !== undefined && !sameGroup(command.expectedGroup)) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -5204,9 +5160,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .isMasterProject(command.projectId)
           .pipe(Effect.orElseSucceed(() => false));
         if (sourceIsMaster || targetIsMaster) {
-          return yield* reject(
-            "The permanent Master assistant thread cannot be moved between projects.",
-          );
+          return yield* reject("Master assistant threads cannot be moved between projects.");
         }
       }
       if (
@@ -6799,7 +6753,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           projectId: command.projectId,
           worktreePath:
             command.worktreePath !== undefined ? command.worktreePath : thread.worktreePath,
-          ...(command.launchedByMaster === true ? { launchedByMaster: true } : {}),
+          ...(command.launchedByMaster === true || command.launchedByMasterThreadId !== undefined
+            ? { launchedByMaster: true }
+            : {}),
+          ...(command.launchedByMasterThreadId === undefined
+            ? {}
+            : { launchedByMasterThreadId: command.launchedByMasterThreadId }),
           updatedAt: now,
         },
       });
@@ -6920,20 +6879,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const isSideChatFork = command.sideChat === true || command.sideChatKind !== undefined;
-    if (
-      !isSideChatFork &&
-      masterAssistant !== undefined &&
-      (yield* masterAssistant
-        .isMasterProject(sourceProjection.thread.projectId)
-        .pipe(Effect.orElseSucceed(() => false)))
-    ) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause:
-          "The permanent Master assistant thread cannot be forked into a second visible thread. Use a side chat (/btw or /dream) or launch a task thread in a target project instead.",
-      });
-    }
     if (command.sideChatKind === "dream") {
       const activeIndex = yield* projectionStore
         .listActiveShellIndex()
@@ -6942,7 +6887,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (
           entry.id === command.targetThreadId ||
           entry.lineage.sideChatKind !== "dream" ||
-          entry.lineage.rootThreadId !== sourceProjection.thread.lineage.rootThreadId
+          entry.projectId !== sourceProjection.thread.projectId
         ) {
           continue;
         }
@@ -6951,7 +6896,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(Effect.orElseSucceed(() => null));
         if (
           existingShell !== null &&
-          (existingShell.activeRunId !== null || existingShell.pendingRuntimeRequest !== null)
+          (existingShell.activeRunId !== null ||
+            existingShell.activityRunStatus !== null ||
+            existingShell.pendingRuntimeRequest !== null)
         ) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
@@ -7017,8 +6964,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     // A fork the user sees as its own thread stays with its source's group, and an ungrouped
     // source joins a new one with it. A side chat does not. The source's lock is held here.
-    const groupsFork =
-      !isSideChatFork && (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled;
+    const groupsFork = !isSideChatFork;
     const sourceGroup = sourceProjection.thread.group ?? undefined;
     const madeGroup =
       groupsFork && sourceGroup === undefined ? newGroupFor(sourceProjection.thread) : undefined;
@@ -17914,19 +17860,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (cause) => new OrchestratorProjectionError({ threadId: deletion.threadId, cause }),
               ),
             );
-          if (
-            isListedThreadLineage(projection.thread.lineage) &&
-            masterAssistant !== undefined &&
-            (yield* masterAssistant
-              .isMasterProject(projection.thread.projectId)
-              .pipe(Effect.orElseSucceed(() => false)))
-          ) {
-            return yield* new OrchestratorDispatchError({
-              commandId: command.commandId,
-              commandType: command.type,
-              cause: "The permanent Master assistant thread cannot be deleted.",
-            });
-          }
           return yield* mapDispatchError(command)(
             planThreadDeletion({
               command: deletion,

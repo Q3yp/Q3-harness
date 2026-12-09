@@ -2352,7 +2352,6 @@
   "2f268cdafba84d0a": "Me",
   "2f27f3ecb9bf8c15": ["The environment could not issue a pairing code: ", ["cause"]],
   "2f3938b87c64406c": "Unpriced",
-  "2f50aa20dc2b1bf0": "Thread groups",
   "2f5a7fc2b59e90be": "Loading the run…",
   "2f6451d740159f3f": "Add an \"origin\" remote before pushing.",
   "2f6c81d757321d23": "now",
@@ -9469,7 +9468,6 @@
     " runs a version of T3 Code that can't open its localhost pages on this device. Update it there, then try again."
   ],
   "af67486ef9577b7b": "This task previously ran more than once per minute. Saving requires an interval of at least 1 minute.",
-  "af6b4f3907152a1f": "Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Create and edit groups on web or desktop.",
   "af6e26f55b8534f4": ["Make sure T3 Code is running on ", ["host"], "."],
   "af6e57d78920b33c": "Chat messages, headings, and prose scale with this size and typeface.",
   "af8f2a96e9672196": [["error"], " Save the ZIP to open it in another app."],

@@ -711,3 +711,79 @@ it.effect("refuses to follow symlinks for .change-history.jsonl and .dream-state
     assert.deepStrictEqual(yield* memory.listChangeHistory(root), []);
   }).pipe(Effect.provide(Layer.provideMerge(MasterMemoryService.layer, NodeServices.layer))),
 );
+
+it.effect(
+  "isolates concurrent Master turn change attribution and enforces Dream lock ownership across instances",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      yield* fs.makeDirectory(path.join(root, "memory"), { recursive: true });
+      yield* fs.writeFileString(path.join(root, "USER.md"), "# User\n- old\n");
+      yield* fs.writeFileString(path.join(root, "MEMORY.md"), "# Memory\n");
+
+      const memory = yield* MasterMemoryService.MasterMemoryService;
+      const masterA = ThreadId.make("thread:master-a");
+      const masterB = ThreadId.make("thread:master-b");
+      const runA = RunId.make("run:master-a:1");
+      const runB = RunId.make("run:master-b:1");
+
+      // Both Master instances start concurrently from the same baseline.
+      yield* memory.beginTurnSnapshot(root, runA);
+      yield* memory.beginTurnSnapshot(root, runB);
+
+      // Master A edits USER.md while Master B edits memory/topic.md.
+      yield* fs.writeFileString(path.join(root, "USER.md"), "# User\n- updated by A\n");
+      yield* fs.writeFileString(path.join(root, "memory", "topic.md"), "# Topic\nBy B\n");
+
+      // Master B finishes first while Master A is still active: only memory/topic.md is attributed to B.
+      const topicDiff = MasterMemoryService.buildMasterChangeFiles(
+        new Map(),
+        new Map([["memory/topic.md", "# Topic\nBy B\n"]]),
+      );
+      const resB = yield* memory.completeTurnSnapshot(root, {
+        threadId: masterB,
+        runId: runB,
+        commit: true,
+        turnFileChanges: topicDiff,
+      });
+      assert.isTrue(resB.recorded);
+
+      // Master A finishes next: memory/topic.md baseline was advanced, so only USER.md is attributed to A.
+      const resA = yield* memory.completeTurnSnapshot(root, {
+        threadId: masterA,
+        runId: runA,
+        commit: true,
+      });
+      assert.isTrue(resA.recorded);
+
+      const history = yield* memory.listChangeHistory(root, 10);
+      const entryA = history.find((entry) => entry.runId === runA);
+      const entryB = history.find((entry) => entry.runId === runB);
+      assert.equal(entryA?.threadId, masterA);
+      assert.deepStrictEqual(
+        entryA?.files.map((file) => file.path),
+        ["USER.md"],
+      );
+      assert.equal(entryB?.threadId, masterB);
+      assert.deepStrictEqual(
+        entryB?.files.map((file) => file.path),
+        ["memory/topic.md"],
+      );
+
+      // Dream lock ownership: a second Dream thread cannot release the active owner's lock.
+      const dreamOwner = ThreadId.make("thread:dream-owner");
+      const dreamOther = ThreadId.make("thread:dream-other");
+      for (let i = 1; i <= 5; i += 1) {
+        yield* memory.recordDreamSignal(root, `task:${i}`);
+      }
+      assert.isTrue(yield* memory.tryAcquireDreamLock(root, dreamOwner));
+      yield* memory.releaseDreamLock(root, dreamOther);
+      const stillLocked = yield* memory.readDreamState(root);
+      assert.equal(stillLocked.lock?.ownerThreadId, dreamOwner);
+      yield* memory.releaseDreamLock(root, dreamOwner);
+      const unlocked = yield* memory.readDreamState(root);
+      assert.isNull(unlocked.lock);
+    }).pipe(Effect.provide(Layer.provideMerge(MasterMemoryService.layer, NodeServices.layer))),
+);

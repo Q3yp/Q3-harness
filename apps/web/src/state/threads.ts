@@ -61,7 +61,10 @@ export const masterDerivedApprovalsAtom = createChildThreadApprovalsAtom({
   pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
   extraThreadShellsAtom: environmentThreadShells.quietThreadShellsAtom,
   includeExtraThreadShell: (shell, masterRef) =>
-    shell.environmentId === masterRef.environmentId && shell.launchedByMaster === true,
+    shell.environmentId === masterRef.environmentId &&
+    shell.launchedByMaster === true &&
+    (shell.launchedByMasterThreadId === undefined ||
+      shell.launchedByMasterThreadId === masterRef.threadId),
 });
 
 const EMPTY_THREAD_STATE_ATOM = Atom.make(AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE)).pipe(

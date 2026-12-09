@@ -98,13 +98,12 @@ const leaveBatch = (threads: Threads, parentId: ThreadId, batch: Batch) =>
  * the parent's command run one time per launched thread.
  */
 export const groupSpawnedThread = Effect.fn("SpawnGroup.groupSpawnedThread")(function* <E, R>(
-  scope: McpInvocationScope,
+  _scope: McpInvocationScope,
   threads: Threads,
   parentId: ThreadId,
   joinChild: (group: ThreadGroup) => Effect.Effect<unknown, E, R>,
   once?: string,
 ) {
-  if (scope.threadGroups !== true) return;
   yield* Effect.acquireUseRelease(
     enterBatch(parentId),
     (batch) => groupInBatch(batch, threads, parentId, joinChild, once),

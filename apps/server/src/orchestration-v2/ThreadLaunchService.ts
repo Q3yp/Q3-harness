@@ -124,6 +124,7 @@ export interface ThreadLaunchInput {
   readonly attachedSubagents?: ReadonlyArray<import("@t3tools/contracts").MasterCatalogSlug>;
   readonly subagentProfile?: import("@t3tools/contracts").MasterCatalogSlug | null;
   readonly launchedByMaster?: boolean;
+  readonly launchedByMasterThreadId?: ThreadId;
   readonly initialMessage?: ThreadLaunchInitialMessage;
   readonly importedNativeThread?: {
     readonly ref: {
@@ -1657,7 +1658,12 @@ const make = Effect.gen(function* () {
                 ...(input.subagentProfile === undefined
                   ? {}
                   : { subagentProfile: input.subagentProfile }),
-                ...(input.launchedByMaster === true ? { launchedByMaster: true } : {}),
+                ...(input.launchedByMaster === true || input.launchedByMasterThreadId !== undefined
+                  ? { launchedByMaster: true }
+                  : {}),
+                ...(input.launchedByMasterThreadId === undefined
+                  ? {}
+                  : { launchedByMasterThreadId: input.launchedByMasterThreadId }),
                 ...(input.toolOverrides === undefined
                   ? {}
                   : { toolOverrides: input.toolOverrides }),

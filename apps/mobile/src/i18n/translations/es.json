@@ -2384,7 +2384,6 @@
   "2f268cdafba84d0a": "Yo",
   "2f27f3ecb9bf8c15": ["El entorno no pudo emitir un código de emparejamiento: ", ["cause"]],
   "2f3938b87c64406c": "Sin precio",
-  "2f50aa20dc2b1bf0": "Grupos de hilos",
   "2f5a7fc2b59e90be": "Cargando la ejecución…",
   "2f6451d740159f3f": "Añade un remoto \"origin\" antes de hacer push.",
   "2f6c81d757321d23": "ahora",
@@ -9588,7 +9587,6 @@
     " ejecuta una versión de T3 Code que no puede abrir sus páginas de localhost en este dispositivo. Actualízala allí y vuelve a intentarlo."
   ],
   "af67486ef9577b7b": "Esta tarea se ejecutaba antes más de una vez por minuto. Para guardar se requiere un intervalo de al menos 1 minuto.",
-  "af6b4f3907152a1f": "Mantén juntos en la lista de hilos los hilos relacionados de una máquina, con hilos de otros proyectos y máquinas. Sus agentes pueden leer y cambiar los grupos. Actívalo en cada máquina. Crea y edita los grupos en la web o en el escritorio.",
   "af6e26f55b8534f4": ["Asegúrate de que T3 Code se está ejecutando en ", ["host"], "."],
   "af6e57d78920b33c": "Chat messages, headings, and prose scale with this size and typeface.",
   "af8f2a96e9672196": [["error"], " Guarda el ZIP para abrirlo en otra app."],

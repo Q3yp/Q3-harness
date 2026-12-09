@@ -270,12 +270,8 @@ export const hiddenWhileLinksOff = (): boolean => {
   return scope?.linkedEnvironments !== false;
 };
 
-/** `McpSchema.EnabledWhen` for thread group tools. Discovery only: the handler refuses the call too. */
-export const hiddenWhileThreadGroupsOff = (): boolean => {
-  const fiber = Fiber.getCurrent();
-  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
-  return scope?.threadGroups === true;
-};
+/** `McpSchema.EnabledWhen` for thread group tools; enabled by default without a Labs toggle. */
+export const hiddenWhileThreadGroupsOff = (): boolean => true;
 
 /** `McpSchema.EnabledWhen` for agent feedback tools, for every client including `t3 feedback`. */
 export const hiddenWhileFeedbackOff = (): boolean => {

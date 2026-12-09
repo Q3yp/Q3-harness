@@ -17,7 +17,6 @@ import {
 import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
   AuthOrchestrationOperateScope,
-  isListedThreadLineage,
   type ScopedThreadRef,
   type ThreadId,
   type ContextMenuSource,
@@ -142,14 +141,11 @@ export function useThreadActionMenu(input: {
         candidate.environmentId === threadRef.environmentId && candidate.id === thread.projectId,
     );
     const isMasterThreadProject = threadProject?.isMaster === true;
-    const isPermanentMasterThread = isMasterThreadProject && isListedThreadLineage(thread.lineage);
     const supports = {
-      settlement: configLoaded && !isPermanentMasterThread,
-      autoSettleOptOut:
-        readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId) &&
-        !isPermanentMasterThread,
-      snooze: configLoaded && !isPermanentMasterThread,
-      pinning: configLoaded && !isPermanentMasterThread,
+      settlement: configLoaded,
+      autoSettleOptOut: readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
+      snooze: configLoaded,
+      pinning: configLoaded,
       titleRegeneration: configLoaded,
     };
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
@@ -159,7 +155,7 @@ export function useThreadActionMenu(input: {
       canTriage: threadTriagePermitted(threadRef.environmentId),
       canFind: onFind !== undefined,
       canRename: onStartRename !== undefined,
-      ...(groups && !isPermanentMasterThread ? { grouped: !!thread.group, groups } : {}),
+      ...(groups ? { grouped: !!thread.group, groups } : {}),
       branch: isMasterThreadProject ? null : (thread.branch ?? null),
       projectFilter: null,
       isPinned: thread.pinnedAt != null,
@@ -181,8 +177,8 @@ export function useThreadActionMenu(input: {
       canContinueElsewhere:
         threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
-      canArchive: !isPermanentMasterThread,
-      canDelete: !isPermanentMasterThread,
+      canArchive: true,
+      canDelete: true,
     });
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();

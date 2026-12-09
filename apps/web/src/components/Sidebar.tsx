@@ -1099,11 +1099,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     masterEnvironmentId,
     masterWorkspaceRoot,
     masterProjectKeys,
-    masterThread,
-    masterThreadKey,
-    masterDerivedThreads,
+    masterThreads,
     isOpening: isOpeningMaster,
     openMaster,
+    createNewMaster,
   } = useMasterAssistant();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
@@ -1247,12 +1246,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ? asLaunchingThread(thread)
             : thread,
         );
-  const nonMasterListedThreads = listedThreads.filter(
-    (thread) =>
-      threadShellKey(thread) !== masterThreadKey &&
-      !(thread.launchedByMaster === true && thread.createdBy !== "user") &&
-      !masterProjectKeys.has(`${thread.environmentId}:${thread.projectId}`),
-  );
   const routeRowThreadKey =
     routeThreadRef === null
       ? null
@@ -1502,14 +1495,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
-    threads: nonMasterListedThreads,
+    threads: listedThreads,
     delegatedUnderParent,
     routeRowThreadKey,
     departingThreadKey,
     folderGroups: boringSidebarEnabled
       ? scopedProjectGroups.length === 0
-        ? // An archived project keeps a folder for its active threads, below the rest.
-          [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
+        ? // Include Master and archived projects when they have active threads.
+          [
+            ...projectGroups.filter(
+              (project) =>
+                !project.archived &&
+                project.memberProjectRefs.some((ref) =>
+                  masterProjectKeys.has(`${ref.environmentId}:${ref.projectId}`),
+                ),
+            ),
+            ...scopeGroups,
+            ...projectGroups.filter((project) => project.archived),
+          ]
         : scopedProjectGroups
       : null,
     keepEmptyFolders: (group) =>
@@ -1654,22 +1657,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const settledThreadKeysRef = useRef(settledThreadKeys);
   const snoozedThreadKeysRef = useRef(snoozedThreadKeys);
 
-  const { draftIds: rawDraftIds, routeDraftComposer } = useSidebarDrafts(
+  const { draftIds, routeDraftComposer } = useSidebarDrafts(
     scopedProjectKeys,
     routeDraftIdForRows,
     draftTerminalLabels,
     scopedWorkspaces,
   );
-  const draftIds =
-    masterProjectKeys.size === 0
-      ? rawDraftIds
-      : rawDraftIds.filter((draftId) => {
-          const draftSession = useComposerDraftStore.getState().draftThreadsByThreadKey[draftId];
-          return (
-            !draftSession ||
-            !masterProjectKeys.has(`${draftSession.environmentId}:${draftSession.projectId}`)
-          );
-        });
   // Draft rows sit above the threads, so jumps and traversal reach them first.
   // Search hides them, so they drop out while it is open.
   const listedDraftIds = isSearchingThreads ? EMPTY_DRAFT_IDS : draftIds;
@@ -3930,27 +3923,29 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             {masterEnvironmentId !== null ? (
               <SidebarMasterSlot
                 masterWorkspaceRoot={masterWorkspaceRoot}
-                masterThread={masterThread}
-                masterThreadKey={masterThreadKey}
-                derivedThreads={masterDerivedThreads}
-                routeRowThreadKey={routeRowThreadKey}
-                isMasterDraftRouteActive={
-                  masterThreadKey === null &&
-                  routeDraftThread !== null &&
-                  masterProjectKeys.has(
-                    `${routeDraftThread.environmentId}:${routeDraftThread.projectId}`,
-                  )
+                masterThreads={masterThreads}
+                isMasterRouteActive={
+                  (routeRowThreadKey !== null &&
+                    masterThreads.some((thread) => threadShellKey(thread) === routeRowThreadKey)) ||
+                  (routeDraftThread !== null &&
+                    masterProjectKeys.has(
+                      `${routeDraftThread.environmentId}:${routeDraftThread.projectId}`,
+                    ))
                 }
                 isOpening={isOpeningMaster}
-                projectByKey={projectByKey}
-                projectDisplayNameByKey={projectDisplayNameByKey}
                 onOpenMaster={() => {
                   if (isMobile) setOpenMobile(false);
-                  void openMaster();
+                  const activeMasterThread =
+                    routeRowThreadKey !== null
+                      ? (masterThreads.find(
+                          (thread) => threadShellKey(thread) === routeRowThreadKey,
+                        ) ?? null)
+                      : null;
+                  void openMaster(activeMasterThread);
                 }}
-                onSelectDerivedThread={(threadRef) => {
+                onNewMaster={() => {
                   if (isMobile) setOpenMobile(false);
-                  navigateToThread(threadRef);
+                  void createNewMaster();
                 }}
               />
             ) : null}

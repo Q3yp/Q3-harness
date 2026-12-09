@@ -2374,7 +2374,6 @@
   "2f268cdafba84d0a": "Jag",
   "2f27f3ecb9bf8c15": ["Miljön kunde inte utfärda en parkopplingskod: ", ["cause"]],
   "2f3938b87c64406c": "Utan pris",
-  "2f50aa20dc2b1bf0": "Trådgrupper",
   "2f5a7fc2b59e90be": "Läser in körningen…",
   "2f6451d740159f3f": "Lägg till en ”origin”-remote innan du pushar.",
   "2f6c81d757321d23": "nu",
@@ -9506,7 +9505,6 @@
     " kör en version av T3 Code som inte kan öppna sina localhost-sidor på den här enheten. Uppdatera den där och försök sedan igen."
   ],
   "af67486ef9577b7b": "Uppgiften kördes tidigare mer än en gång per minut. För att spara krävs ett intervall på minst 1 minut.",
-  "af6b4f3907152a1f": "Håll en dators relaterade trådar samlade i trådlistan, med trådar från andra projekt och datorer. Dess agenter kan läsa och ändra grupper. Slå på det för varje dator. Skapa och redigera grupper på webben eller datorn.",
   "af6e26f55b8534f4": ["Se till att T3 Code körs på ", ["host"], "."],
   "af6e57d78920b33c": "Chat messages, headings, and prose scale with this size and typeface.",
   "af8f2a96e9672196": [["error"], " Spara ZIP-filen för att öppna den i en annan app."],

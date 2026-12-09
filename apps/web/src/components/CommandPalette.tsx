@@ -535,7 +535,7 @@ function OpenCommandPaletteDialog(props: {
     label: "project unarchive",
   });
   const { scratchEnvironmentId, scratchWorkspaceRootFor, startScratchThread } = useScratchProject();
-  const { masterEnvironmentId, openMaster } = useMasterAssistantAction();
+  const { masterEnvironmentId, openMaster, createNewMaster } = useMasterAssistantAction();
   const startAgentWorkspaceThread = useStartAgentWorkspaceThread();
   const startTriage = useStartTriage();
   const lookupRepository = useAtomQueryRunner(sourceControlEnvironment.repository, {
@@ -1594,7 +1594,7 @@ function OpenCommandPaletteDialog(props: {
   if (projects.length > 0 || agentWorkspaces.length > 0) {
     const activeProjectIsMaster = currentProject?.isMaster === true;
     const activeProjectTitle = activeProjectIsMaster
-      ? (projectPickerEntries.find((entry) => entry.isPreferred)?.group.displayName ?? null)
+      ? (currentProject?.title ?? gt`Master`)
       : (activeThread?.activeWorkspace?.name ??
         activeDraftThread?.activeWorkspace?.name ??
         projectPickerEntries.find((entry) => entry.isPreferred)?.group.displayName ??
@@ -1648,6 +1648,14 @@ function OpenCommandPaletteDialog(props: {
       title: gt`Open Master assistant`,
       icon: <BotIcon className={ITEM_ICON_CLASS} />,
       run: () => openMaster(),
+    });
+    actionItems.push({
+      kind: "action",
+      value: "action:new-master-session",
+      searchTerms: ["new master", "master", "assistant", "session", "chat"],
+      title: gt`New Master session`,
+      icon: <BotIcon className={ITEM_ICON_CLASS} />,
+      run: () => createNewMaster(),
     });
   }
 

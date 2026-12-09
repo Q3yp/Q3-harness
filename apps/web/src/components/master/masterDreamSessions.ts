@@ -13,17 +13,12 @@ export interface MasterDreamSessionItem {
 }
 
 export function deriveMasterDreamSessions(input: {
-  readonly relationshipShells: ReadonlyArray<OrchestrationV2ThreadShell>;
-  readonly masterThreadId: ThreadId;
+  readonly dreamShells: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly changeHistory: ReadonlyArray<MasterChangeHistoryEntry>;
   readonly fallbackTitle: string;
 }): ReadonlyArray<MasterDreamSessionItem> {
-  const sessions: Array<MasterDreamSessionItem> = input.relationshipShells
-    .filter(
-      (shell) =>
-        shell.lineage.parentThreadId === input.masterThreadId &&
-        shell.lineage.sideChatKind === "dream",
-    )
+  const sessions: Array<MasterDreamSessionItem> = input.dreamShells
+    .filter((shell) => shell.deletedAt === null && shell.lineage.sideChatKind === "dream")
     .toSorted(
       (left, right) =>
         DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
@@ -33,7 +28,11 @@ export function deriveMasterDreamSessions(input: {
       title: shell.title,
       updatedAt: DateTime.formatIso(shell.updatedAt),
       running:
-        shell.status === "running" || shell.status === "starting" || shell.status === "preparing",
+        shell.status === "running" ||
+        shell.status === "starting" ||
+        shell.status === "preparing" ||
+        shell.status === "queued" ||
+        shell.status === "waiting",
     }));
 
   const seen = new Set<ThreadId>(sessions.map((entry) => entry.threadId));

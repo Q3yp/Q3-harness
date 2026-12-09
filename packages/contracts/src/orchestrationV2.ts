@@ -603,8 +603,10 @@ export const OrchestrationV2AppThread = Schema.Struct({
   attachedSubagents: Schema.optional(Schema.Array(MasterCatalogSlug)),
   /** Custom subagent profile (`~/.t3/master/subagents/<slug>.md`) driving this thread's own behavior. */
   subagentProfile: Schema.optional(Schema.NullOr(MasterCatalogSlug)),
-  /** True when this top-level thread was launched from the Master assistant thread. */
+  /** True when this top-level thread was launched from a Master assistant thread. */
   launchedByMaster: Schema.optional(Schema.Boolean),
+  /** Master assistant thread that launched this top-level thread, for exact callback routing. */
+  launchedByMasterThreadId: Schema.optional(ThreadId),
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   pullRequests: Schema.optional(Schema.Array(ThreadPullRequestLink)),
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
@@ -2707,8 +2709,10 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   attachedSubagents: Schema.optional(Schema.Array(MasterCatalogSlug)),
   /** Custom subagent profile (`~/.t3/master/subagents/<slug>.md`) driving this thread's own behavior. */
   subagentProfile: Schema.optional(Schema.NullOr(MasterCatalogSlug)),
-  /** True when this top-level thread was launched from the Master assistant thread. */
+  /** True when this top-level thread was launched from a Master assistant thread. */
   launchedByMaster: Schema.optional(Schema.Boolean),
+  /** Master assistant thread that launched this top-level thread, for exact callback routing. */
+  launchedByMasterThreadId: Schema.optional(ThreadId),
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   pullRequests: Schema.optional(Schema.Array(ThreadPullRequestLink)),
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
@@ -2878,6 +2882,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   attachedSubagents: OrchestrationV2ThreadShell.fields.attachedSubagents,
   subagentProfile: OrchestrationV2ThreadShell.fields.subagentProfile,
   launchedByMaster: OrchestrationV2ThreadShell.fields.launchedByMaster,
+  launchedByMasterThreadId: OrchestrationV2ThreadShell.fields.launchedByMasterThreadId,
   deletedAt: Schema.optionalKey(OrchestrationV2ThreadShell.fields.deletedAt),
 } satisfies Record<Exclude<keyof typeof OrchestrationV2ThreadShell.fields, "id">, unknown>);
 export type OrchestrationV2ThreadShellPatch = typeof OrchestrationV2ThreadShellPatch.Type;
@@ -3809,6 +3814,8 @@ export const OrchestrationV2Command = Schema.Union([
     subagentProfile: Schema.optional(Schema.NullOr(MasterCatalogSlug)),
     /** Only the server sets this when a top-level thread is launched from the Master assistant. */
     launchedByMaster: Schema.optional(Schema.Boolean),
+    /** Only the server sets this to record which Master instance launched the thread. */
+    launchedByMasterThreadId: Schema.optional(ThreadId),
     toolOverrides: Schema.optional(ThreadToolOverrides),
     /** The group the new thread starts in. Ignored while Thread groups is off. */
     group: Schema.optional(ThreadGroup),
@@ -4421,6 +4428,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     projectId: ProjectId,
     worktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
     launchedByMaster: Schema.optional(Schema.Boolean),
+    launchedByMasterThreadId: Schema.optional(ThreadId),
   }),
   /**
    * After a push, the thread's watches forget whether their checks were running, since the push
