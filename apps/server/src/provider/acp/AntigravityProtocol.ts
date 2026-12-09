@@ -300,7 +300,22 @@ function boundCommandLine(text: string, limit = TOOL_TEXT_LIMIT): string {
   return copyBoundedText(`${head}${COMMAND_LINE_TRUNCATED}`);
 }
 
-const COMMAND_LINE_FIELDS = new Set(["CommandLine", "command_line", "commandLine", "command"]);
+export const ANTIGRAVITY_COMMAND_FIELD_KEYS = [
+  "CommandLine",
+  "command_line",
+  "commandLine",
+  "command",
+] as const;
+
+export const ANTIGRAVITY_CWD_FIELD_KEYS = [
+  "Cwd",
+  "WorkingDirectory",
+  "working_dir",
+  "workingDir",
+  "cwd",
+] as const;
+
+const COMMAND_LINE_FIELDS = new Set<string>(ANTIGRAVITY_COMMAND_FIELD_KEYS);
 
 const COMMAND_TEXT_FIELDS = new Set([
   "aggregatedOutput",

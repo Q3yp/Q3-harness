@@ -1,6 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
   BotIcon,
@@ -38,16 +37,10 @@ import {
   useMasterChangeBadgeStore,
   type MasterChangeBadgeBucket,
 } from "./masterChangeBadgeStore";
+import { deriveMasterDreamSessions } from "./masterDreamSessions";
 
 const MAX_CATALOG_ROWS = 4;
 const MAX_DREAM_SESSIONS_VISIBLE = 5;
-
-interface DreamSessionListItem {
-  readonly threadId: ThreadId;
-  readonly title: string;
-  readonly updatedAt: DateTime.Utc | string;
-  readonly running: boolean;
-}
 
 interface CatalogCardItem {
   readonly slug: string;
@@ -191,36 +184,12 @@ export const MasterDetailsCards = memo(function MasterDetailsCards(props: {
     dream: resolveBucketUnreadState(changeHistory, "dream", dreamSeenAt),
   } as const;
 
-  const dreamThreads = relationshipShells
-    .filter(
-      (shell) =>
-        shell.lineage.parentThreadId === props.threadId && shell.lineage.sideChatKind === "dream",
-    )
-    .toSorted(
-      (left, right) =>
-        DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
-    );
-
-  const dreamSessions: Array<DreamSessionListItem> = dreamThreads.map((shell) => ({
-    threadId: shell.id,
-    title: shell.title,
-    updatedAt: shell.updatedAt,
-    running:
-      shell.status === "running" || shell.status === "starting" || shell.status === "preparing",
-  }));
-  const seenDreamThreadIds = new Set<ThreadId>(dreamSessions.map((session) => session.threadId));
-  for (const entry of changeHistory) {
-    if (entry.kind !== "dream" || !entry.threadId || seenDreamThreadIds.has(entry.threadId)) {
-      continue;
-    }
-    seenDreamThreadIds.add(entry.threadId);
-    dreamSessions.push({
-      threadId: entry.threadId,
-      title: entry.summary ?? gt`Dream consolidation`,
-      updatedAt: entry.createdAt,
-      running: false,
-    });
-  }
+  const dreamSessions = deriveMasterDreamSessions({
+    relationshipShells,
+    masterThreadId: props.threadId,
+    changeHistory,
+    fallbackTitle: gt`Dream consolidation`,
+  });
   const visibleDreamSessions = dreamSessions.slice(0, MAX_DREAM_SESSIONS_VISIBLE);
   const hiddenDreamSessionCount = Math.max(0, dreamSessions.length - visibleDreamSessions.length);
 
@@ -341,14 +310,10 @@ export const MasterDetailsCards = memo(function MasterDetailsCards(props: {
             {visibleDreamSessions.length > 0 ? (
               <>
                 {visibleDreamSessions.map((session) => {
-                  const updatedAtIso =
-                    typeof session.updatedAt === "string"
-                      ? session.updatedAt
-                      : DateTime.formatIso(session.updatedAt);
                   const compactTime =
-                    formatRelativeTime(updatedAtIso, undefined, messages)?.value ??
-                    formatShortTimestamp(updatedAtIso, timestampFormat);
-                  const fullTime = formatDateTimeTimestamp(updatedAtIso, timestampFormat);
+                    formatRelativeTime(session.updatedAt, undefined, messages)?.value ??
+                    formatShortTimestamp(session.updatedAt, timestampFormat);
+                  const fullTime = formatDateTimeTimestamp(session.updatedAt, timestampFormat);
                   return (
                     <SharedTooltipTrigger
                       key={session.threadId}
@@ -422,11 +387,11 @@ export const MasterDetailsCards = memo(function MasterDetailsCards(props: {
                   side="bottom"
                   label={action.tooltip}
                   render={
-                    <button
-                      type="button"
+                    <ThreadDetailsControl
+                      tone="muted"
                       aria-label={action.ariaLabel}
                       onClick={action.onClick}
-                      className="flex h-7 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-white/[0.08]"
+                      className="justify-center"
                     >
                       <span className="relative inline-flex">
                         <Icon className="size-3.5" aria-hidden />
@@ -438,7 +403,7 @@ export const MasterDetailsCards = memo(function MasterDetailsCards(props: {
                           />
                         ) : null}
                       </span>
-                    </button>
+                    </ThreadDetailsControl>
                   }
                 />
               );

@@ -19,13 +19,15 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 
-import {
-  activeWorkspaceFromSummary,
-  findExactAgentWorkspaceProject,
-  flattenEntriesByAgentWorkspace,
-  workspacePathsEqual,
-} from "~/lib/agentWorkspaces";
+import { activeWorkspaceFromSummary, workspacePathsEqual } from "~/lib/agentWorkspaces";
 import { useEnvironmentAgentWorkspaces } from "~/state/agentWorkspaces";
+import { useStartAgentWorkspaceThread } from "~/hooks/useStartAgentWorkspaceThread";
+import {
+  buildDraftHeroWorkspaceGroups,
+  filterDraftHeroPickerItems,
+  resolveActiveWorkspacePickerValue,
+  type DraftHeroPickerItem,
+} from "./draftHeroWorkspaces";
 
 import { openCommandPalette } from "~/commandPaletteBus";
 import { shortcutLabelForCommand } from "~/keybindings";
@@ -65,26 +67,13 @@ import {
 } from "../ui/combobox";
 import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { InlineButton } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { DraftProjectName } from "./DraftProjectName";
 import { DraftHeroProjectHeading } from "./DraftHeroProjectHeading";
 import { TriageDraftHero } from "./TriageDraftHero";
 
 const NO_PROJECT_VALUE = "no-project";
 const ADD_PROJECT_VALUE = "add-project";
-const WORKSPACE_ITEM_PREFIX = "workspace:";
-
-interface PickerItem {
-  readonly value: string;
-  readonly label: string;
-  readonly kind: "no-project" | "workspace" | "project" | "add-project";
-  readonly description?: string | undefined;
-  readonly nestedUnderWorkspace?: boolean | undefined;
-  readonly workspacePath?: string | undefined;
-  readonly parentWorkspacePath?: string | undefined;
-  readonly parentWorkspaceName?: string | undefined;
-  readonly childCount?: number | undefined;
-}
 
 interface DraftHeroHeadlineProps {
   readonly draftId: DraftId | null;
@@ -120,6 +109,7 @@ export function DraftHeroHeadline({
   const openAddProject = () => openCommandPalette({ open: "add-project", draftId });
   const { scratchEnvironmentId, scratchWorkspaceRootFor, openScratchProject } = useScratchProject();
   const openProjectDraft = useNewThreadHandler();
+  const startAgentWorkspaceThread = useStartAgentWorkspaceThread();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerQuery, setPickerQuery] = useState("");
@@ -190,44 +180,18 @@ export function DraftHeroHeadline({
   const { workspaces: agentWorkspaces } = useEnvironmentAgentWorkspaces(workspaceEnvironmentId);
   const canChooseProject = projectPickerEntries.length > 0 || agentWorkspaces.length > 0;
   const shouldShowProjectMenu = canChooseProject;
-  const workspaceByItemValue = new Map<string, AgentWorkspaceSummary>(
-    agentWorkspaces.map((workspace) => [`${WORKSPACE_ITEM_PREFIX}${workspace.path}`, workspace]),
-  );
+  const { items: groupedPickerItems, workspaceByItemValue } = buildDraftHeroWorkspaceGroups({
+    entries: menuEntries,
+    workspaces: agentWorkspaces,
+    workspaceEnvironmentId,
+  });
   const scratchWorkspaceRoot = scratchWorkspaceRootFor(scratchTargetEnvironmentId);
   const isScratchDraft =
     activeProject !== null &&
     isScratchProject(activeProject, scratchWorkspaceRootFor(activeProject.environmentId));
   const isPlainScratchDraft = isScratchDraft && draftActiveWorkspace === null;
 
-  const { items: groupedPickerItems } = flattenEntriesByAgentWorkspace({
-    entries: menuEntries,
-    workspaces: agentWorkspaces,
-    getPath: (entry) =>
-      entry.targetProject.environmentId === workspaceEnvironmentId
-        ? entry.targetProject.workspaceRoot
-        : null,
-    mapWorkspace: (workspace, _exactEntry, childCount): PickerItem => ({
-      value: `${WORKSPACE_ITEM_PREFIX}${workspace.path}`,
-      label: workspace.name,
-      kind: "workspace",
-      description: workspace.description,
-      workspacePath: workspace.path,
-      childCount,
-    }),
-    mapEntry: (entry, nestedUnderWorkspace, parentWorkspace): PickerItem => ({
-      value: entry.group.projectKey,
-      label: entry.group.displayName,
-      kind: "project",
-      ...(nestedUnderWorkspace ? { nestedUnderWorkspace: true } : {}),
-      ...(parentWorkspace
-        ? {
-            parentWorkspacePath: parentWorkspace.path,
-            parentWorkspaceName: parentWorkspace.name,
-          }
-        : {}),
-    }),
-  });
-  const hierarchicalPickerItems: Array<PickerItem> = [
+  const hierarchicalPickerItems: Array<DraftHeroPickerItem> = [
     ...(scratchWorkspaceRoot !== null
       ? [
           {
@@ -247,45 +211,23 @@ export function DraftHeroHeadline({
   ];
 
   // Pinning from a row keeps rows in place while the picker is open.
-  const pickerItems: readonly PickerItem[] = useOrderWhileOpen(
+  const pickerItems: readonly DraftHeroPickerItem[] = useOrderWhileOpen(
     hierarchicalPickerItems,
     (item) => item.value,
     pickerOpen,
   );
   const pickerSearch = pickerQuery.trim();
-  const filteredPickerItems =
-    pickerSearch.length === 0
-      ? pickerItems.filter(
-          (item) =>
-            !item.nestedUnderWorkspace ||
-            (item.parentWorkspacePath !== undefined &&
-              expandedWorkspacePaths.has(item.parentWorkspacePath)),
-        )
-      : pickerItems.filter(
-          (item) =>
-            item.value !== ADD_PROJECT_VALUE &&
-            (pickerFilter.contains(item, pickerSearch, (candidate) => candidate.label) ||
-              (item.description !== undefined &&
-                pickerFilter.contains(
-                  item,
-                  pickerSearch,
-                  (candidate) => candidate.description ?? "",
-                )) ||
-              (item.parentWorkspaceName !== undefined &&
-                pickerFilter.contains(
-                  item,
-                  pickerSearch,
-                  (candidate) => candidate.parentWorkspaceName ?? "",
-                ))),
-        );
-  const matchedActiveWorkspace = draftActiveWorkspace
-    ? (agentWorkspaces.find((workspace) =>
-        workspacePathsEqual(workspace.path, draftActiveWorkspace.path),
-      ) ?? null)
-    : null;
-  const activeWorkspaceItemValue = matchedActiveWorkspace
-    ? `${WORKSPACE_ITEM_PREFIX}${matchedActiveWorkspace.path}`
-    : null;
+  const filteredPickerItems = filterDraftHeroPickerItems({
+    items: pickerItems,
+    search: pickerSearch,
+    addProjectValue: ADD_PROJECT_VALUE,
+    expandedWorkspacePaths,
+    contains: pickerFilter.contains,
+  });
+  const activeWorkspaceItemValue = resolveActiveWorkspacePickerValue(
+    draftActiveWorkspace,
+    agentWorkspaces,
+  );
   const selectedPickerItem =
     (isPlainScratchDraft
       ? pickerItems.find((item) => item.value === NO_PROJECT_VALUE)
@@ -328,49 +270,29 @@ export function DraftHeroHeadline({
     }
     pendingScratchRef.current = null;
     const nextWorkspace = activeWorkspaceFromSummary(workspace);
-    const exactProject = findExactAgentWorkspaceProject(
-      projects,
-      workspaceEnvironmentId,
-      workspace.path,
-    );
-    if (exactProject) {
-      if (!moveDraftToProject(draftId, exactProject, { activeWorkspace: nextWorkspace })) {
-        void openProjectDraft(scopeProjectRef(exactProject.environmentId, exactProject.id), {
-          activeWorkspace: nextWorkspace,
-        });
-      }
-      return;
-    }
-    if (isScratchDraft && activeProject) {
-      setDraftThreadContext(draftId, { activeWorkspace: nextWorkspace });
-      return;
-    }
     const targetEnvId = workspaceEnvironmentId ?? scratchTargetEnvironmentId;
-    if (targetEnvId !== null) {
-      const request = Symbol("workspace-scratch");
-      pendingScratchRef.current = request;
-      const requestedTarget = draftTargetKey();
-      const scratchProject = await openScratchProject(targetEnvId);
-      if (pendingScratchRef.current !== request || draftTargetKey() !== requestedTarget) {
-        return;
-      }
-      pendingScratchRef.current = null;
-      if (scratchProject) {
-        if (
-          !moveDraftToProject(draftId, scratchProject, {
-            activeWorkspace: nextWorkspace,
-            envMode: "local",
-          })
-        ) {
-          void openProjectDraft(scopeProjectRef(scratchProject.environmentId, scratchProject.id), {
-            activeWorkspace: nextWorkspace,
-            envMode: "local",
-          });
+    const request = Symbol("workspace-scratch");
+    pendingScratchRef.current = request;
+    const requestedTarget = draftTargetKey();
+    const handled = await startAgentWorkspaceThread(workspace, targetEnvId, {
+      existingScratchProject: isScratchDraft && activeProject ? activeProject : null,
+      shouldContinue: () =>
+        pendingScratchRef.current === request && draftTargetKey() === requestedTarget,
+      openTarget: (project, options) => {
+        pendingScratchRef.current = null;
+        if (isScratchDraft && activeProject && project.id === activeProject.id) {
+          setDraftThreadContext(draftId, { activeWorkspace: options.activeWorkspace });
+          return;
         }
-        return;
-      }
+        if (!moveDraftToProject(draftId, project, options)) {
+          void openProjectDraft(scopeProjectRef(project.environmentId, project.id), options);
+        }
+      },
+    });
+    if (!handled && pendingScratchRef.current === request && draftTargetKey() === requestedTarget) {
+      pendingScratchRef.current = null;
+      setDraftThreadContext(draftId, { activeWorkspace: nextWorkspace });
     }
-    setDraftThreadContext(draftId, { activeWorkspace: nextWorkspace });
   };
   const startScratch = async (): Promise<boolean> => {
     if (isScratchDraft && draftActiveWorkspace !== null) {
@@ -497,7 +419,7 @@ export function DraftHeroHeadline({
           <T>No matching projects.</T>
         </ComboboxEmpty>
         <ComboboxList>
-          {(item: PickerItem) => {
+          {(item: DraftHeroPickerItem) => {
             const workspace = workspaceByItemValue.get(item.value);
             const entry = projectEntryByKey.get(item.value);
             const workspaceChildCount = item.childCount ?? 0;
@@ -546,8 +468,10 @@ export function DraftHeroHeadline({
                   )}
                 </SharedTooltipTrigger>
                 {workspace && workspaceChildCount > 0 && pickerSearch.length === 0 ? (
-                  <button
+                  <Button
                     type="button"
+                    variant="ghost-muted"
+                    size="xs"
                     aria-expanded={workspaceExpanded}
                     aria-label={
                       workspaceExpanded
@@ -563,15 +487,15 @@ export function DraftHeroHeadline({
                       event.stopPropagation();
                       toggleWorkspaceExpanded(workspace.path);
                     }}
-                    className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-0.5 rounded-md px-1.5 text-2xs text-muted-foreground transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.1]"
+                    className="shrink-0"
                   >
                     <span className="font-mono tabular-nums">{workspaceChildCount}</span>
                     {workspaceExpanded ? (
-                      <ChevronDownIcon className="size-3.5" aria-hidden />
+                      <ChevronDownIcon aria-hidden />
                     ) : (
-                      <ChevronRightIcon className="size-3.5" aria-hidden />
+                      <ChevronRightIcon aria-hidden />
                     )}
-                  </button>
+                  </Button>
                 ) : null}
                 {entry && canPinProjectGroup(entry.group) ? (
                   <ProjectPinButton

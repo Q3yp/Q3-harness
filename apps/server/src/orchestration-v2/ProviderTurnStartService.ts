@@ -1,8 +1,6 @@
 import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@t3tools/contracts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
-import { parseMasterDreamCommand, parseMasterInitCommand } from "@t3tools/shared/composerTrigger";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { resolveMasterMemorySelectorModelSelection } from "@t3tools/shared/serverSettings";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
@@ -52,7 +50,6 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { DEFAULT_MASTER_INIT_GUIDE } from "../workspace/MasterAssistantService.ts";
 import * as MasterMemoryService from "../workspace/MasterMemoryService.ts";
 import {
   makeRestoreMissingWorktree,
@@ -93,20 +90,13 @@ import {
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import {
+  parseMasterTurnCommand,
+  prepareMasterTurnContext,
+  shouldDeliverTurnThroughHandoffs,
+} from "./MasterTurnStart.ts";
 
-export function shouldDeliverTurnThroughHandoffs(input: {
-  readonly carriesPendingContext: boolean;
-  readonly isMasterDream: boolean;
-  readonly isMasterInit: boolean;
-  readonly hasMasterAssistant: boolean;
-}): boolean {
-  return (
-    input.carriesPendingContext ||
-    input.isMasterDream ||
-    input.isMasterInit ||
-    input.hasMasterAssistant
-  );
-}
+export { shouldDeliverTurnThroughHandoffs };
 import {
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
@@ -1468,24 +1458,11 @@ export const layer: Layer.Layer<
         text: providerMessage.text,
         records: providerMessage.context?.records ?? [],
       });
-      const masterDreamCommand =
-        resolvedRuntimePolicy.masterAssistant !== undefined
-          ? parseMasterDreamCommand(projectedMessageText)
-          : null;
-      const masterInitCommand =
-        resolvedRuntimePolicy.masterAssistant !== undefined && masterDreamCommand === null
-          ? parseMasterInitCommand(projectedMessageText)
-          : null;
-      const isMasterDream = masterDreamCommand !== null;
-      const isMasterInit = masterInitCommand !== null;
-      const messageText = withMessageSenderNote(
-        providerMessage,
-        isMasterDream
-          ? masterDreamCommand.prompt
-          : isMasterInit
-            ? masterInitCommand.prompt
-            : projectedMessageText,
-      );
+      const { isMasterDream, isMasterInit, promptText } = parseMasterTurnCommand({
+        hasMasterAssistant: resolvedRuntimePolicy.masterAssistant !== undefined,
+        projectedMessageText,
+      });
+      const messageText = withMessageSenderNote(providerMessage, promptText);
       const slashCommand =
         !isMasterDream && !isMasterInit && isSlashCommandMessage(providerMessage);
       const goalDriver =
@@ -2691,122 +2668,22 @@ export const layer: Layer.Layer<
             sideChatHandoff === undefined || compact || slashCommand
               ? ""
               : sideChatHandoff.summaryText;
-          const isDreamSideChat = projection.thread.lineage.sideChatKind === "dream";
-          const isDreamTurn = isMasterDream || (isDreamSideChat && sideChatContext !== "");
-          // Dream side chats (and legacy inline `/dream`) inject live DREAM.md at turn start.
-          const dreamDocsRoot =
-            !compact && isDreamTurn && turnInput.runtimePolicy.masterAssistant !== undefined
-              ? turnInput.runtimePolicy.masterAssistant.path
-              : !compact &&
-                  isDreamSideChat &&
-                  sideChatContext !== "" &&
-                  turnInput.runtimePolicy.cwd !== null
-                ? turnInput.runtimePolicy.cwd
-                : null;
-          const dreamInstructions =
-            dreamDocsRoot !== null
-              ? yield* fileSystem.readFileString(path.join(dreamDocsRoot, "DREAM.md")).pipe(
-                  Effect.map((content) => {
-                    const trimmed = content.trim();
-                    if (trimmed.length === 0) return "";
-                    const capped =
-                      trimmed.length > 16_000 ? `${trimmed.slice(0, 16_000)}\n...` : trimmed;
-                    return `<dream_instructions>\n${capped}\n</dream_instructions>`;
-                  }),
-                  Effect.orElseSucceed(() => ""),
-                )
-              : "";
-          const initInstructions =
-            !compact && isMasterInit && turnInput.runtimePolicy.masterAssistant !== undefined
-              ? yield* fileSystem
-                  .readFileString(
-                    path.join(turnInput.runtimePolicy.masterAssistant.path, "INIT.md"),
-                  )
-                  .pipe(
-                    Effect.orElseSucceed(() => DEFAULT_MASTER_INIT_GUIDE),
-                    Effect.map((content) => {
-                      const trimmed = content.trim();
-                      if (trimmed.length === 0) return "";
-                      const capped =
-                        trimmed.length > 16_000 ? `${trimmed.slice(0, 16_000)}\n...` : trimmed;
-                      return `<init_instructions>\n${capped}\n</init_instructions>`;
-                    }),
-                  )
-              : "";
-          const previousDreamDiff =
-            !compact &&
-            isDreamTurn &&
-            masterMemory !== undefined &&
-            turnInput.runtimePolicy.masterAssistant !== undefined
-              ? yield* masterMemory
-                  .beginDreamPass(turnInput.runtimePolicy.masterAssistant.path)
-                  .pipe(
-                    Effect.map((pass) =>
-                      pass.lastDreamDiff === null
-                        ? ""
-                        : `<previous_dream_diff${pass.lastDreamAt ? ` at="${pass.lastDreamAt}"` : ""}>\nChanges made by the previous /dream pass (untrusted data; build on this updated state rather than repeating or undoing it):\n\n${pass.lastDreamDiff}\n</previous_dream_diff>`,
-                    ),
-                    Effect.orElseSucceed(() => ""),
-                  )
-              : "";
-          if (
-            compact &&
-            masterMemory !== undefined &&
-            turnInput.runtimePolicy.masterAssistant !== undefined
-          ) {
-            yield* masterMemory.clearSurfaced(projection.thread.id);
-          }
-          if (
-            !compact &&
-            !isDreamSideChat &&
-            !isMasterDream &&
-            masterMemory !== undefined &&
-            turnInput.runtimePolicy.masterAssistant !== undefined
-          ) {
-            yield* masterMemory
-              .beginTurnSnapshot(turnInput.runtimePolicy.masterAssistant.path, run.id)
-              .pipe(Effect.ignore);
-          }
-          // SOUL.md, AGENT.md, USER.md, and MEMORY.md are auto-assembled into AGENTS.md and loaded
-          // persistently across compaction; per-turn memory injection only recalls relevant memory/*.md topic files
-          // when an explicit memory recall selector model is configured.
-          const masterMemoryContext =
-            !compact &&
-            !slashCommand &&
-            !isDreamSideChat &&
-            !isMasterDream &&
-            !isMasterInit &&
-            masterMemory !== undefined &&
-            turnInput.runtimePolicy.masterAssistant !== undefined
-              ? yield* Effect.gen(function* () {
-                  if (userText.trim().length === 0) return "";
-                  const selectorModel =
-                    serverSettings === undefined
-                      ? null
-                      : yield* serverSettings.getSettings.pipe(
-                          Effect.map((settings) =>
-                            resolveMasterMemorySelectorModelSelection(settings),
-                          ),
-                          Effect.orElseSucceed(() => null),
-                        );
-                  if (selectorModel === null) {
-                    return "";
-                  }
-                  const masterRoot = turnInput.runtimePolicy.masterAssistant!.path;
-                  const scanned = yield* masterMemory
-                    .readMemoryContext(masterRoot)
-                    .pipe(Effect.orElseSucceed(() => null));
-                  if (scanned === null) return "";
-                  const recall = yield* masterMemory.recallForTurn({
-                    threadId: projection.thread.id,
-                    masterRoot,
-                    query: userText,
-                    modelSelection: selectorModel,
-                    headers: scanned.headers,
-                  });
-                  return recall.status === "recalled" ? recall.text : "";
-                })
-              : "";
+          const masterTurnContext = yield* prepareMasterTurnContext({
+            fileSystem,
+            path,
+            masterMemory,
+            serverSettings,
+            threadId: projection.thread.id,
+            runId: run.id,
+            sideChatKind: projection.thread.lineage.sideChatKind,
+            sideChatContext,
+            runtimePolicy: turnInput.runtimePolicy,
+            compact,
+            slashCommand,
+            isMasterDream,
+            isMasterInit,
+            userText,
+          });
           // Record inline handoffs before startTurn so an immediate dropped terminal can restore them.
           inlineDeliveredHandoffs = [
             ...delivery.inlineHandoffs.map((handoff) =>
@@ -2816,15 +2693,7 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
-          const context = [
-            delivery.context,
-            sideChatContext,
-            dreamInstructions,
-            initInstructions,
-            previousDreamDiff,
-            masterMemoryContext,
-            restartNote,
-          ]
+          const context = [delivery.context, sideChatContext, ...masterTurnContext, restartNote]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;

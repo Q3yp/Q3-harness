@@ -4,8 +4,6 @@ import {
   type RunId,
   idleCompactionOf,
   isProviderAvailable,
-  isRuntimeModeAbove,
-  mergeThreadToolOverrides,
   MessageId,
   type ModelSelection,
   NodeId,
@@ -132,6 +130,13 @@ import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingEr
 import * as ProjectService from "../project/ProjectService.ts";
 import * as MasterAssistantService from "../workspace/MasterAssistantService.ts";
 import * as MasterCatalogService from "../workspace/MasterCatalogService.ts";
+import {
+  applySubagentProfileToDelegationTarget,
+  assertNotMasterProject,
+  clampSubagentProfileRuntimeMode,
+  loadMasterSubagentProfile,
+  mergeSubagentProfileToolOverrides,
+} from "./masterSubagentProfile.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -3245,35 +3250,9 @@ const make = Effect.gen(function* () {
           : readTask(scope, taskId, false, true);
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
-      const subagentProfile =
-        input.subagent === undefined
-          ? undefined
-          : masterCatalog === undefined
-            ? yield* failure(
-                "invalid_request",
-                `Custom subagent "${input.subagent}" is unavailable on this server.`,
-              )
-            : Option.getOrUndefined(yield* masterCatalog.getSubagent(input.subagent));
-      if (input.subagent !== undefined && subagentProfile === undefined) {
-        return yield* failure(
-          "invalid_request",
-          `Custom subagent "${input.subagent}" was not found under Master subagents/.`,
-        );
-      }
+      const subagentProfile = yield* loadMasterSubagentProfile(input.subagent, masterCatalog);
       const effectiveIsolation = input.isolation ?? subagentProfile?.isolation;
-      const effectiveTarget =
-        subagentProfile === undefined
-          ? input.target
-          : {
-              ...(subagentProfile.providerInstanceId === undefined
-                ? {}
-                : { providerInstanceId: subagentProfile.providerInstanceId }),
-              ...(subagentProfile.model === undefined ? {} : { model: subagentProfile.model }),
-              ...(subagentProfile.options === undefined
-                ? {}
-                : { options: subagentProfile.options }),
-              ...input.target,
-            };
+      const effectiveTarget = applySubagentProfileToDelegationTarget(input.target, subagentProfile);
       const targetProjectId = effectiveTarget?.projectId ?? parent.thread.projectId;
       const crossProject = targetProjectId !== parent.thread.projectId;
       const explicitWorktreePath = effectiveTarget?.worktreePath;
@@ -3320,11 +3299,10 @@ const make = Effect.gen(function* () {
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
-      const clampedProfileRuntimeMode =
-        subagentProfile?.runtimeMode !== undefined &&
-        isRuntimeModeAbove(subagentProfile.runtimeMode, parent.thread.runtimeMode)
-          ? parent.thread.runtimeMode
-          : subagentProfile?.runtimeMode;
+      const clampedProfileRuntimeMode = clampSubagentProfileRuntimeMode(
+        subagentProfile,
+        parent.thread.runtimeMode,
+      );
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode ?? clampedProfileRuntimeMode,
@@ -3461,9 +3439,9 @@ const make = Effect.gen(function* () {
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
               ...(subagentProfile === undefined ? {} : { subagentProfile: subagentProfile.slug }),
               ...(() => {
-                const mergedTools = mergeThreadToolOverrides(
+                const mergedTools = mergeSubagentProfileToolOverrides(
                   parent.thread.toolOverrides,
-                  subagentProfile?.tools,
+                  subagentProfile,
                 );
                 return mergedTools === undefined ? {} : { toolOverrides: mergedTools };
               })(),
@@ -3743,15 +3721,11 @@ const make = Effect.gen(function* () {
     createThreads: Effect.fn("OrchestratorMcpService.createThreads")(
       function* (callerScope, input) {
         const { scope, parent } = yield* loadThreadCaller(callerScope, "create_threads");
-        if (
-          masterAssistant !== undefined &&
-          (yield* masterAssistant.isMasterProject(parent.thread.projectId))
-        ) {
-          return yield* failure(
-            "invalid_request",
-            "Master is a singleton assistant thread and cannot host additional threads. Use t3_thread_launch with a target projectId (from t3_project_list or t3_project_create), an Agent Workspace name via workspace, or scratch: true instead.",
-          );
-        }
+        yield* assertNotMasterProject(
+          parent.thread.projectId,
+          "Master is a singleton assistant thread and cannot host additional threads. Use t3_thread_launch with a target projectId (from t3_project_list or t3_project_create), an Agent Workspace name via workspace, or scratch: true instead.",
+          masterAssistant,
+        );
         const parentRun = ThreadManagementService.latestActiveRun(parent);
         if (
           parentRun === undefined ||

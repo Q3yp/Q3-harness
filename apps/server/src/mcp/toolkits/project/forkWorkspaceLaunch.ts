@@ -9,7 +9,6 @@ import * as Option from "effect/Option";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as AgentWorkspaceService from "../../../workspace/AgentWorkspaceService.ts";
-import * as MasterAssistantService from "../../../workspace/MasterAssistantService.ts";
 
 export const resolveLaunchWorkspace = (
   workspaceName: string | undefined,
@@ -71,27 +70,5 @@ export const resolveWorkspaceFallbackProjectId = (
             ),
           ),
       }),
-    ),
-  );
-
-export const isMasterProjectId = (projectId: ProjectId): Effect.Effect<boolean> =>
-  Effect.serviceOption(MasterAssistantService.MasterAssistantService).pipe(
-    Effect.flatMap(
-      Option.match({
-        onNone: () => Effect.succeed(false),
-        onSome: (masterAssistant) => masterAssistant.isMasterProject(projectId),
-      }),
-    ),
-  );
-
-export const assertNotMasterProject = (
-  projectId: ProjectId,
-  message: string,
-): Effect.Effect<void, OrchestratorMcpFailure> =>
-  isMasterProjectId(projectId).pipe(
-    Effect.flatMap((isMaster) =>
-      isMaster
-        ? Effect.fail(new OrchestratorMcpFailure({ code: "invalid_request", message }))
-        : Effect.void,
     ),
   );

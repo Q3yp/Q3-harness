@@ -12,7 +12,7 @@ import { useState } from "react";
 import { cn } from "~/lib/utils";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { hasUnseenCompletion } from "../Sidebar.logic";
-import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface SidebarMasterSlotProps {
   readonly masterWorkspaceRoot: string | null;
@@ -69,57 +69,55 @@ export function SidebarMasterSlot({
     }
   }
 
+  const masterButton = (
+    <button
+      type="button"
+      data-testid="sidebar-master-slot"
+      disabled={isOpening}
+      onClick={onOpenMaster}
+      className={cn(
+        "flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-medium transition-colors",
+        isMasterRouteActive
+          ? "bg-sidebar-row-active text-sidebar-foreground"
+          : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+      )}
+    >
+      <BotIcon
+        className={cn(
+          "size-3.5 shrink-0",
+          masterWorking ? "text-primary" : "text-sidebar-muted-foreground",
+        )}
+        aria-hidden
+      />
+      <span className="min-w-0 flex-1 truncate">{gt`Master`}</span>
+      {masterWorking ? (
+        <span className="shrink-0 text-2xs text-primary">
+          <T>Working</T>
+        </span>
+      ) : masterUnread ? (
+        <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-label={gt`Unread`} />
+      ) : null}
+    </button>
+  );
+
   return (
     <div className="mt-1.5">
-      <TooltipProvider delay={300}>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                data-testid="sidebar-master-slot"
-                disabled={isOpening}
-                onClick={onOpenMaster}
-                className={cn(
-                  "flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-medium transition-colors",
-                  isMasterRouteActive
-                    ? "bg-sidebar-row-active text-sidebar-foreground"
-                    : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-                )}
-              >
-                <BotIcon
-                  className={cn(
-                    "size-3.5 shrink-0",
-                    masterWorking ? "text-primary" : "text-sidebar-muted-foreground",
-                  )}
-                  aria-hidden
-                />
-                <span className="min-w-0 flex-1 truncate">{gt`Master`}</span>
-                {masterWorking ? (
-                  <span className="shrink-0 text-2xs text-primary">
-                    <T>Working</T>
-                  </span>
-                ) : masterUnread ? (
-                  <span
-                    className="size-1.5 shrink-0 rounded-full bg-primary"
-                    aria-label={gt`Unread`}
-                  />
-                ) : null}
-              </button>
-            }
-          />
-          {masterWorkspaceRoot ? (
-            <TooltipPopup side="right">
-              <div className="space-y-0.5">
-                <div className="font-medium">
-                  <T>Master Assistant</T>
-                </div>
-                <div className="font-mono text-2xs opacity-80">{masterWorkspaceRoot}</div>
+      {masterWorkspaceRoot ? (
+        <SharedTooltipTrigger
+          side="right"
+          label={
+            <div className="space-y-0.5">
+              <div className="font-medium">
+                <T>Master Assistant</T>
               </div>
-            </TooltipPopup>
-          ) : null}
-        </Tooltip>
-      </TooltipProvider>
+              <div className="font-mono text-2xs opacity-80">{masterWorkspaceRoot}</div>
+            </div>
+          }
+          render={masterButton}
+        />
+      ) : (
+        masterButton
+      )}
 
       {derivedThreads.length > 0 ? (
         <div className="mt-0.5">

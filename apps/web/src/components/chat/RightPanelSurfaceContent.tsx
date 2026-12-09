@@ -32,7 +32,6 @@ import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
-import { MasterBrainPanel } from "../master/MasterBrainPanel";
 import {
   loadIssueDetailPanel,
   loadPullRequestDetailPanel,
@@ -45,6 +44,9 @@ const PreviewPanel = lazy(() =>
 const DiffPanel = lazy(() => import("../DiffPanel"));
 const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
+);
+const MasterBrainPanel = lazy(() =>
+  import("../master/MasterBrainPanel").then((module) => ({ default: module.MasterBrainPanel })),
 );
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
 const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
@@ -300,18 +302,20 @@ export function RightPanelSurfaceContent(props: {
       );
     case "master-brain":
       return (
-        <MasterBrainPanel
-          environmentId={props.environmentId}
-          masterThreadRef={threadRef}
-          masterRoot={props.master?.workspaceRoot ?? props.files.workspaceRoot}
-          initialSection={surface.section}
-          initialFilePath={surface.filePath}
-          initialChangeId={surface.changeId}
-          initialInlineDiff={surface.inlineDiff}
-          initialShowChanges={surface.showChanges}
-          revealRequestId={surface.revealRequestId}
-          onTriggerDream={props.master?.onTriggerDream ?? (() => {})}
-        />
+        <Suspense fallback={null}>
+          <MasterBrainPanel
+            environmentId={props.environmentId}
+            masterThreadRef={threadRef}
+            masterRoot={props.master?.workspaceRoot ?? props.files.workspaceRoot}
+            initialSection={surface.section}
+            initialFilePath={surface.filePath}
+            initialChangeId={surface.changeId}
+            initialInlineDiff={surface.inlineDiff}
+            initialShowChanges={surface.showChanges}
+            revealRequestId={surface.revealRequestId}
+            onTriggerDream={props.master?.onTriggerDream ?? (() => {})}
+          />
+        </Suspense>
       );
     case "files":
     case "file": {

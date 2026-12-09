@@ -65,7 +65,6 @@ interface ThreadDetailsPanelProps extends Pick<
   "anchor" | "handle"
 > {
   isMasterThread?: boolean;
-  masterRoot?: string | undefined;
   onOpenMasterInspector?: ((target?: MasterBrainTarget) => void) | undefined;
   onTriggerMasterDream?: (() => void) | undefined;
   forceNewWorktree?: boolean;

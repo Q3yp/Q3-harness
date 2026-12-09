@@ -2,27 +2,17 @@ import type { MasterSubagentEntry, MasterWorkflowEntry, ScopedThreadRef } from "
 import { T, useGT, Var } from "gt-react";
 import { ArrowLeftIcon, BotIcon, PencilIcon, Trash2Icon, WorkflowIcon } from "lucide-react";
 
-import ChatMarkdown from "../ChatMarkdown";
-import { FileMarkdownPreview } from "../files/FileMarkdownPreview";
 import { Button } from "../ui/button";
 import { MasterMarkdownEditor } from "./MasterMarkdownEditor";
+import { MasterReadOnlyMarkdown } from "./MasterReadOnlyMarkdown";
 
 export type MasterCatalogKind = "subagents" | "workflows";
 
 type CatalogEntry = MasterSubagentEntry | MasterWorkflowEntry;
 
-function isSubagentEntry(
-  kind: MasterCatalogKind,
-  entry: CatalogEntry,
-): entry is MasterSubagentEntry {
-  return kind === "subagents" && "slug" in entry;
-}
-
-export function MasterCatalogSection(props: {
-  readonly kind: MasterCatalogKind;
+interface MasterCatalogSectionBaseProps {
   readonly masterRoot: string | undefined;
   readonly masterThreadRef: ScopedThreadRef;
-  readonly entries: ReadonlyArray<CatalogEntry>;
   readonly selectedPath: string | null;
   readonly creating: boolean;
   readonly editing: boolean;
@@ -38,13 +28,33 @@ export function MasterCatalogSection(props: {
   readonly onCancelCreate: () => void;
   readonly onSubmitCreate: () => void;
   readonly onDelete: (entry: CatalogEntry) => void;
-}) {
+}
+
+type MasterCatalogSectionProps = MasterCatalogSectionBaseProps &
+  (
+    | {
+        readonly kind: "subagents";
+        readonly entries: ReadonlyArray<MasterSubagentEntry>;
+      }
+    | {
+        readonly kind: "workflows";
+        readonly entries: ReadonlyArray<MasterWorkflowEntry>;
+      }
+  );
+
+export function MasterCatalogSection(props: MasterCatalogSectionProps) {
   const gt = useGT();
   const isSubagents = props.kind === "subagents";
-  const activeEntry =
-    props.entries.find(
-      (entry) => entry.relativePath.toLowerCase() === (props.selectedPath ?? "").toLowerCase(),
-    ) ?? null;
+  const selectedKey = (props.selectedPath ?? "").toLowerCase();
+  const activeSubagent =
+    props.kind === "subagents"
+      ? (props.entries.find((entry) => entry.relativePath.toLowerCase() === selectedKey) ?? null)
+      : null;
+  const activeWorkflow =
+    props.kind === "workflows"
+      ? (props.entries.find((entry) => entry.relativePath.toLowerCase() === selectedKey) ?? null)
+      : null;
+  const activeEntry = activeSubagent ?? activeWorkflow;
 
   if (props.creating) {
     return (
@@ -70,8 +80,6 @@ export function MasterCatalogSection(props: {
   }
 
   if (activeEntry) {
-    const subagent = isSubagentEntry(props.kind, activeEntry) ? activeEntry : null;
-    const workflow = subagent === null ? (activeEntry as MasterWorkflowEntry) : null;
     const Icon = isSubagents ? BotIcon : WorkflowIcon;
 
     return (
@@ -113,18 +121,18 @@ export function MasterCatalogSection(props: {
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-2xs text-muted-foreground">
             <span>{activeEntry.relativePath}</span>
-            {subagent?.model ? <span>model: {subagent.model}</span> : null}
-            {subagent?.isolation ? <span>isolation: {subagent.isolation}</span> : null}
-            {subagent?.runtimeMode ? <span>mode: {subagent.runtimeMode}</span> : null}
-            {subagent?.readOnly ? (
+            {activeSubagent?.model ? <span>model: {activeSubagent.model}</span> : null}
+            {activeSubagent?.isolation ? <span>isolation: {activeSubagent.isolation}</span> : null}
+            {activeSubagent?.runtimeMode ? <span>mode: {activeSubagent.runtimeMode}</span> : null}
+            {activeSubagent?.readOnly ? (
               <span>
                 <T>read-only</T>
               </span>
             ) : null}
-            {workflow?.subagents && workflow.subagents.length > 0 ? (
+            {activeWorkflow?.subagents && activeWorkflow.subagents.length > 0 ? (
               <span>
                 <T>
-                  agents: <Var>{workflow.subagents.join(", ")}</Var>
+                  agents: <Var>{activeWorkflow.subagents.join(", ")}</Var>
                 </T>
               </span>
             ) : null}
@@ -145,19 +153,13 @@ export function MasterCatalogSection(props: {
             onCancel={props.onCancelEdit}
             onSubmit={() => props.onSaveEdit(activeEntry.relativePath)}
           />
-        ) : props.masterRoot ? (
-          <FileMarkdownPreview
-            cwd={props.masterRoot}
+        ) : (
+          <MasterReadOnlyMarkdown
+            masterRoot={props.masterRoot}
+            masterThreadRef={props.masterThreadRef}
             relativePath={activeEntry.relativePath}
             text={activeEntry.body}
-            threadRef={props.masterThreadRef}
-            workspaceMutationId={null}
-            className="text-sm leading-relaxed"
           />
-        ) : (
-          <div className="text-sm leading-relaxed">
-            <ChatMarkdown text={activeEntry.body} cwd={props.masterRoot} />
-          </div>
         )}
       </div>
     );
@@ -166,9 +168,10 @@ export function MasterCatalogSection(props: {
   return (
     <div className="divide-y divide-border/60">
       {props.entries.map((entry) => {
-        const secondaryLabel = isSubagentEntry(props.kind, entry)
-          ? (entry.model ?? entry.slug)
-          : entry.slug;
+        const secondaryLabel =
+          props.kind === "subagents"
+            ? ((entry as MasterSubagentEntry).model ?? entry.slug)
+            : entry.slug;
         return (
           <button
             key={entry.slug}

@@ -3,15 +3,27 @@ import {
   resolveComposerPromptModelPresets,
   type ResolvedComposerPromptModelPresets,
 } from "@t3tools/client-runtime/composer-model-presets";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "@t3tools/client-runtime/state/runtime";
 import type {
+  EnvironmentId,
   ModelPreset,
   ModelSelection,
   ProviderDriverKind,
+  RuntimeMode,
   ServerProviderModel,
+  ThreadId,
 } from "@t3tools/contracts";
 
 import { m } from "~/i18n/messages";
 import { isProviderInstancePickerReady, type ProviderInstanceEntry } from "../../providerInstances";
+import { DEFAULT_INTERACTION_MODE } from "../../types";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { getComposerPromptInjectionState, getComposerProviderState } from "./composerProviderState";
 
 export interface PresetSendWarning {
@@ -134,4 +146,145 @@ export function resolvePresetSwitchTurnConfig(input: {
       switchedPresetName: input.preset.name,
     },
   };
+}
+
+export function warnIfSubagentPresetInQueuedEdit(
+  promptAtSend: string,
+  presets: ReadonlyArray<ModelPreset>,
+): boolean {
+  if (resolveComposerPromptModelPresets(promptAtSend, presets).kind !== "subagent") {
+    return false;
+  }
+  toastManager.add(
+    stackedThreadToast({
+      type: "warning",
+      title: m(msg("Queued message not updated")),
+      description: m(
+        msg("A queued message can't launch a subagent. Remove the leading ^preset to save it."),
+      ),
+    }),
+  );
+  return true;
+}
+
+export async function executeSubagentPresetSend(input: {
+  readonly isServerThread: boolean;
+  readonly activeMessageCount: number;
+  readonly hasNonTextContent: boolean;
+  readonly taskText: string;
+  readonly preset: ModelPreset;
+  readonly modelSelection: ModelSelection;
+  readonly providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly runtimeMode: RuntimeMode;
+  readonly setInFlight: (inFlight: boolean) => void;
+  readonly startDelegatedSubagent: (request: {
+    readonly environmentId: EnvironmentId;
+    readonly input: {
+      readonly threadId: ThreadId;
+      readonly task: string;
+      readonly title: string;
+      readonly modelSelection: ModelSelection;
+      readonly runtimeMode: RuntimeMode;
+      readonly interactionMode: typeof DEFAULT_INTERACTION_MODE;
+      readonly creationSource: "web";
+    };
+  }) => Promise<AtomCommandResult<unknown, unknown>>;
+  readonly setThreadError: (threadId: ThreadId, error: string | null) => void;
+  readonly clearDraftPromptAndCursor: () => void;
+}): Promise<void> {
+  const warning = validateSubagentPresetSend({
+    isServerThread: input.isServerThread,
+    activeMessageCount: input.activeMessageCount,
+    hasNonTextContent: input.hasNonTextContent,
+    taskText: input.taskText,
+    preset: input.preset,
+    providerInstanceEntries: input.providerInstanceEntries,
+  });
+  if (warning !== null) {
+    toastManager.add(stackedThreadToast({ type: "warning", ...warning }));
+    return;
+  }
+  input.setInFlight(true);
+  const subagentResult = await input.startDelegatedSubagent({
+    environmentId: input.environmentId,
+    input: {
+      threadId: input.threadId,
+      task: input.taskText,
+      title: input.preset.name,
+      modelSelection: input.modelSelection,
+      runtimeMode: input.runtimeMode,
+      interactionMode: DEFAULT_INTERACTION_MODE,
+      creationSource: "web",
+    },
+  });
+  input.setInFlight(false);
+  if (subagentResult._tag === "Failure") {
+    if (isAtomCommandInterrupted(subagentResult)) return;
+    const message =
+      thrownErrorMessage(squashAtomCommandFailure(subagentResult), m) ??
+      m(msg("Failed to start subagent."));
+    input.setThreadError(input.threadId, message);
+    return;
+  }
+  input.setThreadError(input.threadId, null);
+  input.clearDraftPromptAndCursor();
+}
+
+export async function executePresetOnlyModelSwitch(input: {
+  readonly isServerThread: boolean;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly modelSelection: ModelSelection;
+  readonly switchedLabel: string;
+  readonly setInFlight: (inFlight: boolean) => void;
+  readonly setThreadModelSelection: (request: {
+    readonly environmentId: EnvironmentId;
+    readonly input: {
+      readonly threadId: ThreadId;
+      readonly modelSelection: ModelSelection;
+    };
+  }) => Promise<AtomCommandResult<unknown, unknown>>;
+  readonly setDraftModelSelection: (modelSelection: ModelSelection) => void;
+  readonly releaseDraftModelSelection: (
+    ref: ReturnType<typeof scopeThreadRef>,
+    modelSelection: ModelSelection,
+  ) => void;
+  readonly setThreadError: (threadId: ThreadId, error: string | null) => void;
+  readonly clearDraftPromptAndCursor: () => void;
+}): Promise<void> {
+  if (input.isServerThread) {
+    input.setInFlight(true);
+    const switchResult = await input.setThreadModelSelection({
+      environmentId: input.environmentId,
+      input: {
+        threadId: input.threadId,
+        modelSelection: input.modelSelection,
+      },
+    });
+    input.setInFlight(false);
+    if (switchResult._tag === "Failure") {
+      if (isAtomCommandInterrupted(switchResult)) return;
+      const message =
+        thrownErrorMessage(squashAtomCommandFailure(switchResult), m) ??
+        m(msg("Failed to switch model."));
+      input.setThreadError(input.threadId, message);
+      return;
+    }
+  }
+  input.setDraftModelSelection(input.modelSelection);
+  if (input.isServerThread) {
+    input.releaseDraftModelSelection(
+      scopeThreadRef(input.environmentId, input.threadId),
+      input.modelSelection,
+    );
+  }
+  input.setThreadError(input.threadId, null);
+  input.clearDraftPromptAndCursor();
+  toastManager.add({
+    type: "success",
+    title: m(msg`Switched model to ${{ name: input.switchedLabel }}`),
+    timeout: 3_000,
+  });
 }

@@ -1,5 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off
-import * as NodeFSP from "node:fs/promises";
 import {
   IsoDateTime,
   MasterCatalogSlug,
@@ -28,11 +26,8 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as MasterAssistantService from "./MasterAssistantService.ts";
-import {
-  isNormalizedWorkspacePathWithin,
-  normalizeWorkspacePathKey,
-  readBoundedUtf8File,
-} from "./workspacePathUtils.ts";
+import { scanSafeMasterMarkdownFiles } from "./masterSafeFs.ts";
+import { readBoundedUtf8File } from "./workspacePathUtils.ts";
 
 const CATALOG_MAX_FILES_PER_DIR = 100;
 const CATALOG_FILE_MAX_BYTES = 64 * 1024;
@@ -270,66 +265,30 @@ const make = Effect.gen(function* () {
     return masterAssistant.masterRoot.pipe(Effect.orElseSucceed(() => null));
   };
 
-  const realpathOrNull = (target: string) =>
-    Effect.promise(() => NodeFSP.realpath(path.resolve(target)).catch(() => null));
-
-  const lstatOrNull = (target: string) =>
-    Effect.promise(() => NodeFSP.lstat(target).catch(() => null));
-
-  const isStrictlyInsideRealRoot = (realRootKey: string, candidateRealPath: string): boolean => {
-    const candidateKey = normalizeWorkspacePathKey(candidateRealPath, path);
-    return (
-      candidateKey !== realRootKey &&
-      isNormalizedWorkspacePathWithin(candidateKey, realRootKey, path.sep)
-    );
-  };
-
   const scanDir = Effect.fn("MasterCatalogService.scanDir")(function* (
-    realMasterRoot: string,
-    realRootKey: string,
+    masterRoot: string,
     subDir: "subagents" | "workflows",
   ) {
-    const dirPath = path.join(realMasterRoot, subDir);
-    const dirLstat = yield* lstatOrNull(dirPath);
-    if (dirLstat === null || dirLstat.isSymbolicLink() || !dirLstat.isDirectory()) {
-      return [] as ReadonlyArray<{
-        readonly relativePath: string;
-        readonly raw: string;
-        readonly mtimeMs: number;
-      }>;
-    }
-    const realDirPath = yield* realpathOrNull(dirPath);
-    if (realDirPath === null || !isStrictlyInsideRealRoot(realRootKey, realDirPath)) {
-      return [] as ReadonlyArray<{
-        readonly relativePath: string;
-        readonly raw: string;
-        readonly mtimeMs: number;
-      }>;
-    }
-    const names = yield* fileSystem
-      .readDirectory(realDirPath)
-      .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
+    const scanned = yield* scanSafeMasterMarkdownFiles({
+      fileSystem,
+      path,
+      masterRoot,
+      subDir,
+      recursive: false,
+      skipReadme: true,
+      maxFiles: CATALOG_MAX_FILES_PER_DIR,
+    });
     const files: Array<{
       readonly relativePath: string;
       readonly raw: string;
       readonly mtimeMs: number;
     }> = [];
-    for (const name of names.toSorted()) {
-      const lower = name.toLowerCase();
-      if (name.startsWith(".") || !lower.endsWith(".md") || lower === "readme.md") continue;
-      if (files.length >= CATALOG_MAX_FILES_PER_DIR) break;
-      const fullPath = path.join(realDirPath, name);
-      const entryLstat = yield* lstatOrNull(fullPath);
-      if (entryLstat === null || entryLstat.isSymbolicLink() || !entryLstat.isFile()) continue;
-      const realFilePath = yield* realpathOrNull(fullPath);
-      if (realFilePath === null || !isStrictlyInsideRealRoot(realRootKey, realFilePath)) continue;
-      const rawMtimeMs = Number(entryLstat.mtimeMs);
-      const mtimeMs = Number.isFinite(rawMtimeMs) ? rawMtimeMs : 0;
-      const raw = yield* readBoundedUtf8File(fileSystem, realFilePath, CATALOG_FILE_MAX_BYTES);
+    for (const file of scanned) {
+      const raw = yield* readBoundedUtf8File(fileSystem, file.fullPath, CATALOG_FILE_MAX_BYTES);
       files.push({
-        relativePath: `${subDir}/${name}`,
+        relativePath: file.relativePath,
         raw,
-        mtimeMs,
+        mtimeMs: file.mtimeMs,
       });
     }
     return files;
@@ -342,14 +301,9 @@ const make = Effect.gen(function* () {
     if (masterRoot === null) {
       return { subagents: [], workflows: [] };
     }
-    const realMasterRoot = yield* realpathOrNull(masterRoot);
-    if (realMasterRoot === null) {
-      return { subagents: [], workflows: [] };
-    }
-    const realRootKey = normalizeWorkspacePathKey(realMasterRoot, path);
     const [subagentFiles, workflowFiles] = yield* Effect.all([
-      scanDir(realMasterRoot, realRootKey, "subagents"),
-      scanDir(realMasterRoot, realRootKey, "workflows"),
+      scanDir(masterRoot, "subagents"),
+      scanDir(masterRoot, "workflows"),
     ]);
     const subagents = subagentFiles
       .flatMap((file) => {

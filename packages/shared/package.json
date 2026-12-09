@@ -604,6 +604,14 @@
       "types": "./src/masterPaths.ts",
       "import": "./src/masterPaths.ts"
     },
+    "./masterMemoryFrontmatter": {
+      "types": "./src/masterMemoryFrontmatter.ts",
+      "import": "./src/masterMemoryFrontmatter.ts"
+    },
+    "./utf8": {
+      "types": "./src/utf8.ts",
+      "import": "./src/utf8.ts"
+    },
     "./markdownTaskList": {
       "types": "./src/markdownTaskList.ts",
       "import": "./src/markdownTaskList.ts"

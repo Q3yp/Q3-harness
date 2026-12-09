@@ -29,7 +29,7 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import {
@@ -107,15 +107,16 @@ export const ThreadWorkspaceSwitcher = memo(function ThreadWorkspaceSwitcher({
   return (
     <Menu>
       {activeWorkspace ? (
-        <Tooltip>
-          <TooltipTrigger render={trigger} />
-          <TooltipPopup side="left">
+        <SharedTooltipTrigger
+          side="left"
+          label={
             <div className="space-y-0.5">
               <div className="font-medium">{activeWorkspace.name}</div>
               <div className="font-mono text-2xs opacity-80">{activeWorkspace.path}</div>
             </div>
-          </TooltipPopup>
-        </Tooltip>
+          }
+          render={trigger}
+        />
       ) : (
         trigger
       )}

@@ -2,10 +2,9 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { ArrowLeftIcon, FileTextIcon, PencilIcon, Trash2Icon } from "lucide-react";
 
-import ChatMarkdown from "../ChatMarkdown";
-import { FileMarkdownPreview } from "../files/FileMarkdownPreview";
 import { Button } from "../ui/button";
 import { MasterMarkdownEditor } from "./MasterMarkdownEditor";
+import { MasterReadOnlyMarkdown } from "./MasterReadOnlyMarkdown";
 import type { ParsedMasterMemory } from "./masterMemoryFrontmatter";
 
 export const MEMORY_INDEX_PATH = "MEMORY.md";
@@ -128,24 +127,16 @@ export function MasterMemoriesSection(props: {
             onCancel={props.onCancelEdit}
             onSubmit={() => props.onSaveEdit(activeRelativePath, isMemoryIndexSelected)}
           />
-        ) : props.masterRoot ? (
-          <FileMarkdownPreview
-            cwd={props.masterRoot}
+        ) : (
+          <MasterReadOnlyMarkdown
+            masterRoot={props.masterRoot}
+            masterThreadRef={props.masterThreadRef}
             relativePath={activeRelativePath}
             text={rawPreviewText}
-            threadRef={props.masterThreadRef}
-            workspaceMutationId={null}
-            className="text-sm leading-relaxed"
+            fallbackText={
+              isMemoryIndexSelected ? props.memoryIndexContents : (activeEntry?.parsed.body ?? "")
+            }
           />
-        ) : (
-          <div className="text-sm leading-relaxed">
-            <ChatMarkdown
-              text={
-                isMemoryIndexSelected ? props.memoryIndexContents : (activeEntry?.parsed.body ?? "")
-              }
-              cwd={props.masterRoot}
-            />
-          </div>
         )}
       </div>
     );

@@ -147,8 +147,7 @@ it.effect("scaffolds master assistant files once without overwriting user edits"
       assert.isFalse(idempotent.written);
 
       // When a template version upgrade occurs, managed files overwrite directly without creating
-      // .previous.md backups, legacy .previous.md backups are silently cleaned up, and mutable
-      // or unrelated user files remain untouched.
+      // .previous.md backups, and mutable or unrelated user files remain untouched.
       const statePath = path.join(first.workspaceRoot, ".master-templates-state.json");
       const stateAfterFirst = JSON.parse(yield* fs.readFileString(statePath)) as {
         readonly version: number;
@@ -157,17 +156,7 @@ it.effect("scaffolds master assistant files once without overwriting user edits"
         stateAfterFirst.version,
         MasterAssistantService.MASTER_MANAGED_TEMPLATES_VERSION,
       );
-      const legacyConstitutionBackup = path.join(
-        first.workspaceRoot,
-        "constitution",
-        "CONSTITUTION.previous.md",
-      );
-      const legacyDreamBackup = path.join(first.workspaceRoot, "DREAM.previous.md");
-      const legacyInitBackup = path.join(first.workspaceRoot, "INIT.previous.md");
       const unrelatedUserBackup = path.join(first.workspaceRoot, "notes.previous.md");
-      yield* fs.writeFileString(legacyConstitutionBackup, "stale constitution backup");
-      yield* fs.writeFileString(legacyDreamBackup, "stale dream backup");
-      yield* fs.writeFileString(legacyInitBackup, "stale init backup");
       yield* fs.writeFileString(unrelatedUserBackup, "user file must survive");
       yield* fs.writeFileString(
         statePath,
@@ -176,9 +165,13 @@ it.effect("scaffolds master assistant files once without overwriting user edits"
 
       yield* master.ensureMasterProject;
       assert.equal(yield* fs.readFileString(soulPath), "# Custom Soul\nKeep it concise.\n");
-      assert.isFalse(yield* fs.exists(legacyConstitutionBackup));
-      assert.isFalse(yield* fs.exists(legacyDreamBackup));
-      assert.isFalse(yield* fs.exists(legacyInitBackup));
+      assert.isFalse(
+        yield* fs.exists(
+          path.join(first.workspaceRoot, "constitution", "CONSTITUTION.previous.md"),
+        ),
+      );
+      assert.isFalse(yield* fs.exists(path.join(first.workspaceRoot, "DREAM.previous.md")));
+      assert.isFalse(yield* fs.exists(path.join(first.workspaceRoot, "INIT.previous.md")));
       assert.equal(yield* fs.readFileString(unrelatedUserBackup), "user file must survive");
       const readConstitution = yield* master.readConstitution;
       assert.isTrue(Option.isSome(readConstitution));

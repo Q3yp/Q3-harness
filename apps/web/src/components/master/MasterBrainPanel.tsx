@@ -1,18 +1,8 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { masterSectionForRelativePath } from "@t3tools/shared/masterPaths";
-import * as DateTime from "effect/DateTime";
-import { T, useGT, useMessages } from "gt-react";
-import { ArrowLeftIcon, FileDiffIcon, MoonIcon, PlusIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useGT } from "gt-react";
+import { useState } from "react";
 
-import { requestConfirmDialog } from "~/confirmDialog";
-import { useClientSettings } from "~/hooks/useSettings";
-import { useStableCallback } from "~/hooks/useStableCallback";
 import {
   useRightPanelStore,
   type MasterBrainSection,
@@ -20,24 +10,13 @@ import {
 } from "~/rightPanelStore";
 import { useThreadRelationshipShells } from "~/state/entities";
 import { useEnvironmentMasterCatalog, useEnvironmentMasterChangeHistory } from "~/state/master";
-import { projectEnvironment } from "~/state/projects";
-import { useEnvironmentQuery } from "~/state/query";
-import { useAtomCommand } from "~/state/use-atom-command";
-import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
-import { formatDayAwareTimestamp } from "~/timestampFormat";
-import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
-import { toastManager } from "../ui/toast";
+import { MasterBrainToolbar } from "./MasterBrainToolbar";
 import { MasterCatalogSection, type MasterCatalogKind } from "./MasterCatalogSection";
 import { MasterDiffSection } from "./MasterDiffSection";
+import { MasterDreamSection } from "./MasterDreamSection";
+import { MasterMemoriesSection } from "./MasterMemoriesSection";
 import {
-  MEMORY_INDEX_PATH,
-  MasterMemoriesSection,
-  type LoadedMemoryEntry,
-} from "./MasterMemoriesSection";
-import {
-  CONSTITUTION_PATH,
-  CORE_PRINCIPLES,
   MasterConstitutionSection,
   MasterPrinciplesSection,
   type CorePrincipleRelativePath,
@@ -48,22 +27,14 @@ import {
   useMasterChangeBadgeStore,
   type MasterChangeBadgeBucket,
 } from "./masterChangeBadgeStore";
-import {
-  formatIsoDateToday,
-  parseMasterMemoryMarkdown,
-  slugifyMasterNoteFileName,
-} from "./masterMemoryFrontmatter";
+import { deriveMasterDreamSessions } from "./masterDreamSessions";
+import { formatIsoDateToday, slugifyMasterNoteFileName } from "./masterMemoryFrontmatter";
+import { useMasterBrainFiles } from "./useMasterBrainFiles";
 
 const MEMORY_NOTE_TEMPLATE = () =>
   `---\nname: \ndescription: \ntype: feedback\nmodified: ${formatIsoDateToday()}\n---\n\n`;
 const SUBAGENT_TEMPLATE = `---\nname: \ndescription: \nisolation: shared\nreadOnly: true\n---\n\n`;
 const WORKFLOW_TEMPLATE = `---\nname: \ndescription: \nsubagents: []\n---\n\n1. \n`;
-
-function parseSortableDate(modified: string | null): number {
-  if (!modified) return 0;
-  const parsed = Date.parse(modified);
-  return Number.isNaN(parsed) ? 0 : parsed;
-}
 
 function isCorePrinciplePath(value: string | undefined): value is CorePrincipleRelativePath {
   return value === "AGENT.md" || value === "USER.md" || value === "SOUL.md";
@@ -91,25 +62,6 @@ export function MasterBrainPanel(props: {
   readonly onTriggerDream: () => void;
 }) {
   const gt = useGT();
-  const messages = useMessages();
-  const timestampFormat = useClientSettings((s) => s.timestampFormat);
-  const readFileRunner = useAtomQueryRunner(projectEnvironment.readFile, {
-    label: "master inspector read file",
-    reportFailure: false,
-    refresh: true,
-  });
-  const readFileStable = useStableCallback(readFileRunner);
-  const writeFile = useAtomCommand(projectEnvironment.writeFile, {
-    label: "master inspector write file",
-  });
-  const deleteFile = useAtomCommand(projectEnvironment.deleteFile, {
-    label: "master inspector delete file",
-  });
-  const ensureMaster = useAtomCommand(projectEnvironment.openMaster, {
-    label: "master inspector reassemble agents",
-    reportFailure: false,
-  });
-
   const { entries: changeHistory, refresh: refreshChangeHistory } =
     useEnvironmentMasterChangeHistory(props.environmentId);
   const {
@@ -125,7 +77,6 @@ export function MasterBrainPanel(props: {
   );
   const [showingChanges, setShowingChanges] = useState<boolean>(props.initialShowChanges === true);
   const [handledRevealId, setHandledRevealId] = useState<number | undefined>(undefined);
-  const [refreshTick, setRefreshTick] = useState(0);
 
   const [selectedChangeId, setSelectedChangeId] = useState<string | null>(
     props.initialChangeId ?? null,
@@ -137,17 +88,11 @@ export function MasterBrainPanel(props: {
     props.initialInlineDiff ?? null,
   );
 
-  const [principleContents, setPrincipleContents] = useState<Readonly<Record<string, string>>>({});
-  const [constitutionContents, setConstitutionContents] = useState<string>("");
   const [activePrinciplePath, setActivePrinciplePath] =
     useState<CorePrincipleRelativePath>("AGENT.md");
   const [editingPrinciple, setEditingPrinciple] = useState(false);
   const [principleDraft, setPrincipleDraft] = useState("");
 
-  const [loadedMemoryState, setLoadedMemoryState] = useState<{
-    readonly key: string;
-    readonly entries: ReadonlyArray<LoadedMemoryEntry>;
-  }>({ key: "", entries: [] });
   const [selectedMemoryPath, setSelectedMemoryPath] = useState<string | null>(null);
   const [editingMemory, setEditingMemory] = useState(false);
   const [creatingMemory, setCreatingMemory] = useState(false);
@@ -160,9 +105,24 @@ export function MasterBrainPanel(props: {
   const [creatingCatalogKind, setCreatingCatalogKind] = useState<MasterCatalogKind | null>(null);
   const [catalogDraftSlug, setCatalogDraftSlug] = useState("");
   const [catalogDraftContents, setCatalogDraftContents] = useState("");
-  const [saving, setSaving] = useState(false);
 
-  const masterRoot = props.masterRoot;
+  const {
+    saving,
+    principleContents,
+    constitutionContents,
+    memoryEntries,
+    memoryIndexContents,
+    readFileText,
+    saveFile,
+    removeFile,
+  } = useMasterBrainFiles({
+    environmentId: props.environmentId,
+    masterRoot: props.masterRoot,
+    onAfterMutation: () => {
+      refreshCatalog();
+      refreshChangeHistory();
+    },
+  });
 
   const resetEditors = () => {
     setEditingPrinciple(false);
@@ -217,227 +177,19 @@ export function MasterBrainPanel(props: {
     }
   }
 
-  const memoryDirQuery = useEnvironmentQuery(
-    masterRoot
-      ? projectEnvironment.listEntries({
-          environmentId: props.environmentId,
-          input: { cwd: masterRoot, directoryPath: "memory" },
-        })
-      : null,
-    messages,
-  );
-  const memoryIndexQuery = useEnvironmentQuery(
-    masterRoot
-      ? projectEnvironment.readFile({
-          environmentId: props.environmentId,
-          input: { cwd: masterRoot, relativePath: MEMORY_INDEX_PATH, allowMissing: true },
-        })
-      : null,
-    messages,
-  );
-
-  const memoryFilesKey = (memoryDirQuery.data?.entries ?? [])
-    .filter((entry) => entry.kind === "file" && entry.path.toLowerCase().endsWith(".md"))
-    .map((entry) => entry.path)
-    .join("\0");
-  const memoryFetchKey = `${masterRoot ?? ""}\0${props.environmentId}\0${memoryFilesKey}\0${refreshTick}`;
-  const principleFetchKey = `${masterRoot ?? ""}\0${props.environmentId}\0${refreshTick}`;
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads Master memory markdown files from the server filesystem when listing or refresh tick changes
-  useEffect(() => {
-    if (!masterRoot || memoryFilesKey.length === 0) return;
-    let cancelled = false;
-    void Promise.all(
-      memoryFilesKey.split("\0").map((relativePath) =>
-        readFileStable({
-          environmentId: props.environmentId,
-          input: { cwd: masterRoot, relativePath, allowMissing: true },
-        }).then((result): LoadedMemoryEntry | null => {
-          if (result._tag !== "Success" || result.value.exists === false) return null;
-          return {
-            relativePath,
-            rawContents: result.value.contents,
-            parsed: parseMasterMemoryMarkdown(result.value.contents, relativePath),
-          };
-        }),
-      ),
-    ).then((loaded) => {
-      if (cancelled) return;
-      const valid = loaded
-        .filter((entry): entry is LoadedMemoryEntry => entry !== null)
-        .toSorted((left, right) => {
-          const diff =
-            parseSortableDate(right.parsed.modified) - parseSortableDate(left.parsed.modified);
-          return diff !== 0 ? diff : left.parsed.name.localeCompare(right.parsed.name);
-        });
-      setLoadedMemoryState({ key: memoryFetchKey, entries: valid });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [masterRoot, props.environmentId, memoryFilesKey, memoryFetchKey, readFileStable]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads Master core principle files and read-only constitution from the server filesystem
-  useEffect(() => {
-    if (!masterRoot || principleFetchKey.length === 0) return;
-    let cancelled = false;
-    const paths = [...CORE_PRINCIPLES.map((spec) => spec.relativePath), CONSTITUTION_PATH];
-    void Promise.all(
-      paths.map((relativePath) =>
-        readFileStable({
-          environmentId: props.environmentId,
-          input: { cwd: masterRoot, relativePath, allowMissing: true },
-        }).then((result) => ({
-          relativePath,
-          contents:
-            result._tag === "Success" && result.value.exists !== false ? result.value.contents : "",
-        })),
-      ),
-    ).then((loaded) => {
-      if (cancelled) return;
-      const next: Record<string, string> = {};
-      for (const item of loaded) {
-        if (item.relativePath === CONSTITUTION_PATH) {
-          setConstitutionContents(item.contents);
-        } else {
-          next[item.relativePath] = item.contents;
-        }
-      }
-      setPrincipleContents(next);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [masterRoot, props.environmentId, principleFetchKey, readFileStable]);
-
-  const memoryEntries = masterRoot && memoryFilesKey.length > 0 ? loadedMemoryState.entries : [];
-  const memoryIndexContents =
-    memoryIndexQuery.data?.exists !== false ? (memoryIndexQuery.data?.contents ?? "") : "";
-
   const scopedChangeHistory = isChangeBadgeBucket(activeSection)
     ? filterChangeHistoryForBucket(changeHistory, activeSection)
     : changeHistory;
 
-  const dreamSessions = (() => {
-    const list: Array<{
-      readonly threadId: ThreadId;
-      readonly title: string;
-      readonly updatedAt: string;
-      readonly running: boolean;
-    }> = relationshipShells
-      .filter(
-        (shell) =>
-          shell.lineage.parentThreadId === props.masterThreadRef.threadId &&
-          shell.lineage.sideChatKind === "dream",
-      )
-      .toSorted(
-        (left, right) =>
-          DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
-      )
-      .map((shell) => ({
-        threadId: shell.id,
-        title: shell.title,
-        updatedAt: DateTime.formatIso(shell.updatedAt),
-        running:
-          shell.status === "running" || shell.status === "starting" || shell.status === "preparing",
-      }));
-    const seen = new Set<ThreadId>(list.map((entry) => entry.threadId));
-    for (const entry of changeHistory) {
-      if (entry.kind !== "dream" || !entry.threadId || seen.has(entry.threadId)) continue;
-      seen.add(entry.threadId);
-      list.push({
-        threadId: entry.threadId,
-        title: entry.summary ?? gt`Dream consolidation`,
-        updatedAt: entry.createdAt,
-        running: false,
-      });
-    }
-    return list;
-  })();
+  const dreamSessions = deriveMasterDreamSessions({
+    relationshipShells,
+    masterThreadId: props.masterThreadRef.threadId,
+    changeHistory,
+    fallbackTitle: gt`Dream consolidation`,
+  });
 
   const openDreamSession = (dreamThreadId: ThreadId) => {
     useRightPanelStore.getState().openThread(props.masterThreadRef, dreamThreadId);
-  };
-
-  const refreshAll = () => {
-    memoryDirQuery.refresh();
-    memoryIndexQuery.refresh();
-    refreshCatalog();
-    refreshChangeHistory();
-    setRefreshTick((tick) => tick + 1);
-  };
-
-  const saveFile = (
-    relativePath: string,
-    contents: string,
-    options: { readonly reassembleAgents: boolean; readonly onDone: () => void },
-  ) => {
-    if (!masterRoot) return;
-    setSaving(true);
-    void writeFile({
-      environmentId: props.environmentId,
-      input: { cwd: masterRoot, relativePath, contents },
-    })
-      .then((result) => {
-        if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-          toastManager.add({
-            type: "error",
-            title: gt`Could not save changes`,
-            description: thrownErrorMessage(squashAtomCommandFailure(result)),
-          });
-          return;
-        }
-        if (options.reassembleAgents) {
-          void ensureMaster({ environmentId: props.environmentId, input: {} });
-          toastManager.add({ type: "success", title: gt`Saved and applied immediately` });
-        } else {
-          toastManager.add({ type: "success", title: gt`Saved` });
-        }
-        refreshAll();
-        options.onDone();
-      })
-      .finally(() => {
-        setSaving(false);
-      });
-  };
-
-  const removeFile = (
-    relativePath: string,
-    displayName: string,
-    options: { readonly reassembleAgents: boolean; readonly onDone: () => void },
-  ) => {
-    if (!masterRoot) return;
-    void (
-      requestConfirmDialog(gt`Delete "${displayName}"? This removes ${relativePath} from Master.`, {
-        variant: "destructive",
-      }) ?? Promise.resolve(true)
-    ).then((confirmed) => {
-      if (!confirmed) return;
-      setSaving(true);
-      void deleteFile({
-        environmentId: props.environmentId,
-        input: { cwd: masterRoot, relativePath },
-      })
-        .then((result) => {
-          if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-            toastManager.add({
-              type: "error",
-              title: gt`Could not delete file`,
-              description: thrownErrorMessage(squashAtomCommandFailure(result)),
-            });
-            return;
-          }
-          if (options.reassembleAgents) {
-            void ensureMaster({ environmentId: props.environmentId, input: {} });
-          }
-          toastManager.add({ type: "success", title: gt`Deleted` });
-          refreshAll();
-          options.onDone();
-        })
-        .finally(() => {
-          setSaving(false);
-        });
-    });
   };
 
   const jumpToFile = (relativePath: string) => {
@@ -462,14 +214,9 @@ export function MasterBrainPanel(props: {
   };
 
   const openCatalogEditor = (relativePath: string) => {
-    if (!masterRoot) return;
-    void readFileStable({
-      environmentId: props.environmentId,
-      input: { cwd: masterRoot, relativePath, allowMissing: true },
-    }).then((result) => {
-      setCatalogDraftContents(
-        result._tag === "Success" && result.value.exists !== false ? result.value.contents : "",
-      );
+    void readFileText(relativePath).then((contents) => {
+      if (contents === null) return;
+      setCatalogDraftContents(contents);
       setEditingCatalogFile(true);
     });
   };
@@ -497,100 +244,36 @@ export function MasterBrainPanel(props: {
   };
 
   const renderDiffView = activeSection === "diff" || showingChanges;
-  const showBackButton = showingChanges && activeSection !== "diff";
-  const showChangesAction =
-    !renderDiffView && isChangeBadgeBucket(activeSection) && scopedChangeHistory.length > 0;
-  const showRunDreamAction = !renderDiffView && activeSection === "dream";
-  const showNewMemoryAction = !renderDiffView && activeSection === "memory";
-  const showNewCatalogAction =
-    !renderDiffView && (activeSection === "subagents" || activeSection === "workflows");
-  const hasToolbarActions =
-    showBackButton ||
-    showChangesAction ||
-    showRunDreamAction ||
-    showNewMemoryAction ||
-    showNewCatalogAction;
+  const masterRoot = props.masterRoot;
 
   return (
     <div
       className="flex h-full min-h-0 flex-col bg-background text-foreground"
       data-master-brain-view={activeSection}
     >
-      {hasToolbarActions ? (
-        <div
-          className="flex shrink-0 items-center justify-between gap-2 border-b border-border/65 px-3 py-1.5"
-          data-master-brain-toolbar
-        >
-          <div className="flex min-w-0 items-center gap-1">
-            {showBackButton ? (
-              <Button
-                variant="ghost-muted"
-                size="xs"
-                onClick={() => setShowingChanges(false)}
-                aria-label={gt`Back`}
-              >
-                <ArrowLeftIcon aria-hidden />
-                <span>
-                  <T>Back</T>
-                </span>
-              </Button>
-            ) : null}
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1">
-            {showChangesAction ? (
-              <Button variant="ghost-muted" size="xs" onClick={openScopedChanges}>
-                <FileDiffIcon aria-hidden />
-                <span>
-                  <T>Changes</T>
-                </span>
-              </Button>
-            ) : null}
-
-            {showRunDreamAction ? (
-              <Button
-                variant="ghost-muted"
-                size="xs"
-                onClick={props.onTriggerDream}
-                aria-label={gt`Run Dream consolidation`}
-              >
-                <MoonIcon aria-hidden />
-                <span>
-                  <T>Run Dream</T>
-                </span>
-              </Button>
-            ) : null}
-
-            {showNewMemoryAction ? (
-              <Button
-                variant="ghost-muted"
-                size="icon-xs"
-                onClick={() => {
-                  setSelectedMemoryPath(null);
-                  setEditingMemory(false);
-                  setCreatingMemory(true);
-                  setMemoryDraftSlug("");
-                  setMemoryDraftContents(MEMORY_NOTE_TEMPLATE());
-                }}
-                aria-label={gt`New memory note`}
-              >
-                <PlusIcon aria-hidden />
-              </Button>
-            ) : null}
-
-            {showNewCatalogAction ? (
-              <Button
-                variant="ghost-muted"
-                size="icon-xs"
-                onClick={() => startCreatingCatalog(activeSection)}
-                aria-label={activeSection === "subagents" ? gt`New custom agent` : gt`New workflow`}
-              >
-                <PlusIcon aria-hidden />
-              </Button>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
+      <MasterBrainToolbar
+        activeSection={activeSection}
+        showBackButton={showingChanges && activeSection !== "diff"}
+        showChangesAction={
+          !renderDiffView && isChangeBadgeBucket(activeSection) && scopedChangeHistory.length > 0
+        }
+        showRunDreamAction={!renderDiffView && activeSection === "dream"}
+        showNewMemoryAction={!renderDiffView && activeSection === "memory"}
+        showNewCatalogAction={
+          !renderDiffView && (activeSection === "subagents" || activeSection === "workflows")
+        }
+        onBack={() => setShowingChanges(false)}
+        onOpenChanges={openScopedChanges}
+        onTriggerDream={props.onTriggerDream}
+        onNewMemory={() => {
+          setSelectedMemoryPath(null);
+          setEditingMemory(false);
+          setCreatingMemory(true);
+          setMemoryDraftSlug("");
+          setMemoryDraftContents(MEMORY_NOTE_TEMPLATE());
+        }}
+        onNewCatalog={startCreatingCatalog}
+      />
 
       {renderDiffView ? (
         <MasterDiffSection
@@ -696,50 +379,16 @@ export function MasterBrainPanel(props: {
             ) : null}
 
             {activeSection === "dream" ? (
-              <div className="space-y-4">
-                {dreamSessions.length > 0 ? (
-                  <div className="divide-y divide-border/60 rounded-xl border border-border/65">
-                    {dreamSessions.map((session) => (
-                      <button
-                        key={session.threadId}
-                        type="button"
-                        onClick={() => openDreamSession(session.threadId)}
-                        className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-muted/45"
-                      >
-                        <MoonIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                        <span className="min-w-0 flex-1 truncate text-sm text-foreground">
-                          {session.title}
-                        </span>
-                        {session.running ? (
-                          <span className="size-1.5 shrink-0 rounded-full bg-primary" />
-                        ) : (
-                          <span className="shrink-0 font-mono text-2xs tabular-nums text-muted-foreground">
-                            {formatDayAwareTimestamp(
-                              session.updatedAt,
-                              timestampFormat,
-                              undefined,
-                              undefined,
-                              messages,
-                            )}
-                          </span>
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="py-10 text-center text-sm text-muted-foreground">
-                    <T>No Dream sessions recorded yet.</T>
-                  </div>
-                )}
-              </div>
+              <MasterDreamSection sessions={dreamSessions} onOpenSession={openDreamSession} />
             ) : null}
 
             {activeSection === "subagents" || activeSection === "workflows" ? (
               <MasterCatalogSection
-                kind={activeSection}
+                {...(activeSection === "subagents"
+                  ? { kind: "subagents" as const, entries: subagents }
+                  : { kind: "workflows" as const, entries: workflows })}
                 masterRoot={masterRoot}
                 masterThreadRef={props.masterThreadRef}
-                entries={activeSection === "subagents" ? subagents : workflows}
                 selectedPath={
                   activeSection === "subagents" ? selectedSubagentPath : selectedWorkflowPath
                 }

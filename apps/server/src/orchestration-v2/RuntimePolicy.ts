@@ -17,10 +17,11 @@ import * as Schema from "effect/Schema";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
-import * as AgentWorkspaceService from "../workspace/AgentWorkspaceService.ts";
-import * as MasterAssistantService from "../workspace/MasterAssistantService.ts";
-import * as MasterCatalogService from "../workspace/MasterCatalogService.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
+import {
+  acquireForkRuntimePolicyServices,
+  resolveForkRuntimePolicyFields,
+} from "./ForkRuntimePolicy.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 
 export class RuntimePolicyResolveError extends Schema.TaggedError<RuntimePolicyResolveError>()(
@@ -143,19 +144,10 @@ export const layerFromProjectStore: Layer.Layer<
   Effect.gen(function* () {
     const projects = yield* ProjectStore.ProjectStoreV2;
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
-    const agentWorkspaceService = Option.getOrUndefined(
-      yield* Effect.serviceOption(AgentWorkspaceService.AgentWorkspaceService),
-    );
-    const masterAssistantService = Option.getOrUndefined(
-      yield* Effect.serviceOption(MasterAssistantService.MasterAssistantService),
-    );
-    const masterCatalogService = Option.getOrUndefined(
-      yield* Effect.serviceOption(MasterCatalogService.MasterCatalogService),
-    );
+    const forkServices = yield* acquireForkRuntimePolicyServices;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
-    const serverSettings = yield* ServerSettings.ServerSettingsService;
     // The same ceiling the orchestrator enforces, fixed for the server's life.
-    const { managedPolicy } = serverSettings;
+    const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
     const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
     return RuntimePolicyV2.of({
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
@@ -172,14 +164,6 @@ export const layerFromProjectStore: Layer.Layer<
           cwd = activeWorkspace.path;
         } else if (input.thread.worktreePath !== null) {
           cwd = input.thread.worktreePath;
-          if (agentWorkspaceService !== undefined) {
-            projectWorkspaceRoot = Option.getOrUndefined(
-              yield* projects.get(input.thread.projectId).pipe(
-                Effect.map(Option.map((project) => project.workspaceRoot)),
-                Effect.orElseSucceed(() => Option.none<string>()),
-              ),
-            );
-          }
         } else {
           projectWorkspaceRoot = yield* projects.get(input.thread.projectId).pipe(
             Effect.mapError(
@@ -208,7 +192,7 @@ export const layerFromProjectStore: Layer.Layer<
         }
         // The turn can still run in its own cwd, as a single-folder thread does.
         const workspace =
-          input.thread.activeWorkspace != null
+          activeWorkspace !== null
             ? undefined
             : yield* workspaceFolders
                 .forThread({
@@ -223,155 +207,20 @@ export const layerFromProjectStore: Layer.Layer<
                     ).pipe(Effect.as(undefined)),
                   ),
                 );
-        // Delegated child threads must never inherit the parent's Master Constitution.
-        const isMasterAssistant =
-          input.thread.lineage.relationshipToParent !== "subagent" &&
-          activeWorkspace === null &&
-          masterAssistantService !== undefined &&
-          (yield* masterAssistantService.isMasterPath(cwd).pipe(Effect.orElseSucceed(() => false)));
-        const masterConstitution =
-          isMasterAssistant && masterAssistantService !== undefined
-            ? Option.getOrUndefined(
-                yield* masterAssistantService.readConstitution.pipe(
-                  Effect.orElseSucceed(() => Option.none()),
-                ),
-              )
-            : undefined;
-        const masterAgents =
-          isMasterAssistant && masterAssistantService !== undefined
-            ? Option.getOrUndefined(
-                yield* masterAssistantService.assembleAgentsMd.pipe(
-                  Effect.orElseSucceed(() => Option.none()),
-                ),
-              )
-            : undefined;
-        const resolvedAttachments =
-          masterCatalogService === undefined
-            ? undefined
-            : yield* masterCatalogService.resolveThreadAttachments({
-                attachedWorkflows: input.thread.attachedWorkflows,
-                attachedSubagents: input.thread.attachedSubagents,
-                subagentProfile: input.thread.subagentProfile,
-                includeCatalogIndex: isMasterAssistant,
-              });
-        const hasMasterAttachments =
-          resolvedAttachments !== undefined &&
-          (resolvedAttachments.workflows.length > 0 ||
-            resolvedAttachments.subagents.length > 0 ||
-            resolvedAttachments.subagentProfile !== null ||
-            resolvedAttachments.catalogIndex !== undefined);
-        const masterAttachments: ProviderAdapter.ProviderAdapterV2MasterAttachments | undefined =
-          hasMasterAttachments
-            ? {
-                workflows: resolvedAttachments.workflows.map((workflow) => ({
-                  slug: workflow.slug,
-                  name: workflow.name,
-                  description: workflow.description,
-                  relativePath: workflow.relativePath,
-                  body: workflow.body,
-                  ...(workflow.subagents === undefined ? {} : { subagents: workflow.subagents }),
-                })),
-                subagents: resolvedAttachments.subagents.map((subagent) => ({
-                  slug: subagent.slug,
-                  name: subagent.name,
-                  description: subagent.description,
-                  relativePath: subagent.relativePath,
-                  ...(subagent.model === undefined ? {} : { model: subagent.model }),
-                  ...(subagent.runtimeMode === undefined
-                    ? {}
-                    : { runtimeMode: subagent.runtimeMode }),
-                  ...(subagent.interactionMode === undefined
-                    ? {}
-                    : { interactionMode: subagent.interactionMode }),
-                  ...(subagent.isolation === undefined ? {} : { isolation: subagent.isolation }),
-                  ...(subagent.readOnly === undefined ? {} : { readOnly: subagent.readOnly }),
-                })),
-                subagentProfile:
-                  resolvedAttachments.subagentProfile === null
-                    ? null
-                    : {
-                        slug: resolvedAttachments.subagentProfile.slug,
-                        name: resolvedAttachments.subagentProfile.name,
-                        description: resolvedAttachments.subagentProfile.description,
-                        relativePath: resolvedAttachments.subagentProfile.relativePath,
-                        body: resolvedAttachments.subagentProfile.body,
-                        ...(resolvedAttachments.subagentProfile.readOnly === undefined
-                          ? {}
-                          : { readOnly: resolvedAttachments.subagentProfile.readOnly }),
-                      },
-                ...(resolvedAttachments.catalogIndex === undefined
-                  ? {}
-                  : { catalogIndex: resolvedAttachments.catalogIndex }),
-              }
-            : undefined;
-        const runtimeWorkspaceCatalog =
-          agentWorkspaceService === undefined
-            ? undefined
-            : yield* agentWorkspaceService
-                .resolveRuntimeCatalog({
-                  activeWorkspaceName: activeWorkspace?.name ?? null,
-                  projectWorkspaceRoot: projectWorkspaceRoot ?? null,
-                  cwd,
-                  skipGoverning: isMasterAssistant,
-                })
-                .pipe(
-                  Effect.catch((cause) =>
-                    Effect.logWarning("Could not read Agent Workspaces catalog.", cause).pipe(
-                      Effect.as(undefined),
-                    ),
-                  ),
-                );
-        const governingWorkspace =
-          runtimeWorkspaceCatalog?.governingWorkspace == null
-            ? undefined
-            : {
-                name: runtimeWorkspaceCatalog.governingWorkspace.workspace.name,
-                path: runtimeWorkspaceCatalog.governingWorkspace.workspace.path,
-                source: runtimeWorkspaceCatalog.governingWorkspace.source,
-                instructions: runtimeWorkspaceCatalog.governingWorkspace.instructions,
-              };
-        const hasAgentWorkspaces =
-          (runtimeWorkspaceCatalog !== undefined &&
-            (runtimeWorkspaceCatalog.workspaces.length > 0 ||
-              runtimeWorkspaceCatalog.errors.length > 0)) ||
-          activeWorkspace !== null ||
-          governingWorkspace !== undefined;
+        const forkFields = yield* resolveForkRuntimePolicyFields({
+          services: forkServices,
+          projects,
+          thread: input.thread,
+          cwd,
+          projectWorkspaceRoot,
+        });
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
           cwd,
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
-          ...(isMasterAssistant
-            ? {
-                masterAssistant: {
-                  path: cwd,
-                  ...(masterConstitution === undefined
-                    ? {}
-                    : {
-                        constitutionPath: masterConstitution.path,
-                        constitution: masterConstitution.content,
-                      }),
-                  ...(masterAgents === undefined || masterAgents.body.length === 0
-                    ? {}
-                    : {
-                        agentsPath: masterAgents.path,
-                        agentsInstructions: masterAgents.body,
-                      }),
-                },
-              }
-            : {}),
-          ...(masterAttachments === undefined ? {} : { masterAttachments }),
-          ...(hasAgentWorkspaces
-            ? {
-                agentWorkspaces: {
-                  workspaces: runtimeWorkspaceCatalog?.workspaces ?? [],
-                  errors: runtimeWorkspaceCatalog?.errors ?? [],
-                  activeWorkspace,
-                  ...(governingWorkspace === undefined ? {} : { governingWorkspace }),
-                },
-              }
-            : {}),
+          ...forkFields,
         });
       }),
     });

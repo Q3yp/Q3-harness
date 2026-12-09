@@ -15,6 +15,7 @@ import type {
 } from "@t3tools/contracts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isMasterManagedRelativePath } from "@t3tools/shared/masterPaths";
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -199,7 +200,7 @@ export const make = Effect.gen(function* () {
 
   const isMasterManagedWrite = Effect.fnUntraced(function* (cwd: string, relativePath: string) {
     if (masterAssistant === undefined || masterMemory === undefined) return false;
-    if (!MasterMemoryService.isMasterManagedRelativePath(relativePath)) return false;
+    if (!isMasterManagedRelativePath(relativePath)) return false;
     return yield* masterAssistant.isMasterPath(cwd).pipe(Effect.orElseSucceed(() => false));
   });
 

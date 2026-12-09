@@ -2,11 +2,10 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { T } from "gt-react";
 import { LockIcon, PencilIcon } from "lucide-react";
 
-import ChatMarkdown from "../ChatMarkdown";
-import { FileMarkdownPreview } from "../files/FileMarkdownPreview";
 import { Button } from "../ui/button";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { MasterMarkdownEditor } from "./MasterMarkdownEditor";
+import { MasterReadOnlyMarkdown } from "./MasterReadOnlyMarkdown";
 
 export type CorePrincipleRelativePath = "AGENT.md" | "USER.md" | "SOUL.md";
 
@@ -32,31 +31,6 @@ function principleLabel(id: CorePrincipleSpec["id"]) {
     case "soul":
       return <T>Tone & style</T>;
   }
-}
-
-function MasterReadOnlyMarkdown(props: {
-  readonly masterRoot: string | undefined;
-  readonly masterThreadRef: ScopedThreadRef;
-  readonly relativePath: string;
-  readonly text: string;
-}) {
-  if (props.masterRoot) {
-    return (
-      <FileMarkdownPreview
-        cwd={props.masterRoot}
-        relativePath={props.relativePath}
-        text={props.text}
-        threadRef={props.masterThreadRef}
-        workspaceMutationId={null}
-        className="text-sm leading-relaxed"
-      />
-    );
-  }
-  return (
-    <div className="text-sm leading-relaxed">
-      <ChatMarkdown text={props.text} cwd={props.masterRoot} />
-    </div>
-  );
 }
 
 export function MasterConstitutionSection(props: {

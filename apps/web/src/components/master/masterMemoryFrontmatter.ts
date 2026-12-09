@@ -1,11 +1,10 @@
 import type { RunId } from "@t3tools/contracts";
 import { toolGroupAction } from "@t3tools/client-runtime/work-log/presentation";
 import {
-  extractMarkdownHeadingAndSummary,
-  humanizeMarkdownSlug,
-  normalizeFrontmatterScalar,
-  parseMarkdownFrontmatter,
-} from "@t3tools/shared/markdownFrontmatter";
+  parseMasterMemoryMarkdown,
+  type MasterMemoryType,
+  type ParsedMasterMemory,
+} from "@t3tools/shared/masterMemoryFrontmatter";
 import {
   classifyMasterManagedPath,
   resolveMasterRelativePath,
@@ -15,74 +14,12 @@ import {
 import { collectToolFilePaths } from "@t3tools/shared/toolActivity";
 import type { TimelineEntry, WorkLogEntry } from "~/session-logic";
 
-export type MasterMemoryType = "feedback" | "project" | "reference" | "user" | "agent" | "other";
-
-export interface ParsedMasterMemory {
-  readonly name: string;
-  readonly description: string;
-  readonly type: MasterMemoryType;
-  readonly modified: string | null;
-  readonly body: string;
-  readonly hasFrontmatter: boolean;
-}
+export { parseMasterMemoryMarkdown, type MasterMemoryType, type ParsedMasterMemory };
 
 export type MasterMemoryUpdateKind = MasterManagedFileKind;
 
 export interface MasterMemoryUpdate extends MasterManagedFileClassification {
   readonly diffStr?: string;
-}
-
-const VALID_MEMORY_TYPES = new Set<MasterMemoryType>([
-  "feedback",
-  "project",
-  "reference",
-  "user",
-  "agent",
-  "other",
-]);
-
-export function parseMasterMemoryMarkdown(
-  contents: string,
-  relativePath: string,
-): ParsedMasterMemory {
-  const { frontmatter, body, hasFrontmatter } = parseMarkdownFrontmatter(contents);
-  const extracted = extractMarkdownHeadingAndSummary(body, {
-    maxSummaryChars: 160,
-    fallbackTitle: humanizeMarkdownSlug(relativePath),
-  });
-  if (!hasFrontmatter || frontmatter === null) {
-    return {
-      name: extracted.title,
-      description: extracted.summary,
-      type: "other",
-      modified: null,
-      body,
-      hasFrontmatter,
-    };
-  }
-
-  const rawType = normalizeFrontmatterScalar(frontmatter.type).toLowerCase() as MasterMemoryType;
-  const type: MasterMemoryType = VALID_MEMORY_TYPES.has(rawType) ? rawType : "other";
-  const modified =
-    normalizeFrontmatterScalar(frontmatter.modified) ||
-    normalizeFrontmatterScalar(frontmatter.updated) ||
-    normalizeFrontmatterScalar(frontmatter.date) ||
-    null;
-
-  return {
-    name:
-      normalizeFrontmatterScalar(frontmatter.name) ||
-      normalizeFrontmatterScalar(frontmatter.title) ||
-      extracted.title,
-    description:
-      normalizeFrontmatterScalar(frontmatter.description) ||
-      normalizeFrontmatterScalar(frontmatter.summary) ||
-      extracted.summary,
-    type,
-    modified,
-    body,
-    hasFrontmatter: true,
-  };
 }
 
 export function formatIsoDateToday(): string {

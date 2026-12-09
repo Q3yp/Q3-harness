@@ -365,6 +365,32 @@ function SurfaceMenuItem(props: {
   return <DisabledReasonTooltip reason={props.disabledReason} trigger={item} />;
 }
 
+const MASTER_BRAIN_DEFAULT_META = {
+  label: msg("Master Inspector"),
+  icon: Brain,
+} as const;
+
+type MasterBrainSection = NonNullable<
+  Extract<RightPanelSurface, { kind: "master-brain" }>["section"]
+>;
+
+const MASTER_BRAIN_SECTION_META: Record<
+  MasterBrainSection,
+  { readonly label: string | Msg; readonly icon: typeof Globe2 }
+> = {
+  constitution: { label: msg("Constitution"), icon: ShieldIcon },
+  principles: { label: msg("Rules"), icon: FileTextIcon },
+  memory: { label: msg({ context: "Master assistant memory" })`Memory`, icon: Brain },
+  dream: { label: msg("Dream"), icon: MoonIcon },
+  subagents: { label: msg("Custom agents"), icon: Bot },
+  workflows: { label: msg("Workflows"), icon: WorkflowIcon },
+  diff: { label: msg("Changes"), icon: FileDiff },
+};
+
+function masterBrainSurfaceMeta(section: MasterBrainSection | undefined) {
+  return section !== undefined ? MASTER_BRAIN_SECTION_META[section] : MASTER_BRAIN_DEFAULT_META;
+}
+
 function RightPanelEmptyState(props: {
   open: boolean;
   onAddBrowser: () => void;
@@ -394,6 +420,28 @@ function RightPanelEmptyState(props: {
   const messages = useMessages();
   const [highlight, setHighlight] = useState(-1);
 
+  const browserAction = {
+    label: msg("Browser"),
+    icon: Globe2,
+    shortcut: "B",
+    available: props.browserAvailable,
+    disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.browser),
+    onClick: props.onAddBrowser,
+  };
+  const sideChatActions = props.onAddSideChat
+    ? [
+        {
+          label: msg("Side chat"),
+          description: msg("Ask a side question while this thread keeps working."),
+          icon: MessagesSquare,
+          shortcut: "S",
+          available: props.sideChatAvailable && !props.sideChatDisabledReason,
+          disabledReason:
+            props.sideChatDisabledReason ?? messages(SURFACE_UNAVAILABLE_HINTS.sideChat),
+          onClick: props.onAddSideChat,
+        },
+      ]
+    : [];
   const actions: ReadonlyArray<{
     readonly label: string | Msg;
     readonly description?: string;
@@ -408,9 +456,9 @@ function RightPanelEmptyState(props: {
         ...(props.onAddMasterBrain
           ? [
               {
-                label: msg("Master Inspector"),
+                label: MASTER_BRAIN_DEFAULT_META.label,
                 description: msg("Inspect rules, memory, agents, workflows, and diffs."),
-                icon: Brain,
+                icon: MASTER_BRAIN_DEFAULT_META.icon,
                 shortcut: "M",
                 available: true,
                 disabledReason: "",
@@ -418,38 +466,11 @@ function RightPanelEmptyState(props: {
               },
             ]
           : []),
-        {
-          label: msg("Browser"),
-          icon: Globe2,
-          shortcut: "B",
-          available: props.browserAvailable,
-          disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.browser),
-          onClick: props.onAddBrowser,
-        },
-        ...(props.onAddSideChat
-          ? [
-              {
-                label: msg("Side chat"),
-                description: msg("Ask a side question while this thread keeps working."),
-                icon: MessagesSquare,
-                shortcut: "S",
-                available: props.sideChatAvailable && !props.sideChatDisabledReason,
-                disabledReason:
-                  props.sideChatDisabledReason ?? messages(SURFACE_UNAVAILABLE_HINTS.sideChat),
-                onClick: props.onAddSideChat,
-              },
-            ]
-          : []),
+        browserAction,
+        ...sideChatActions,
       ]
     : [
-        {
-          label: msg("Browser"),
-          icon: Globe2,
-          shortcut: "B",
-          available: props.browserAvailable,
-          disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.browser),
-          onClick: props.onAddBrowser,
-        },
+        browserAction,
         {
           label: msg("Terminal"),
           icon: TerminalSquare,
@@ -501,20 +522,7 @@ function RightPanelEmptyState(props: {
           disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.device),
           onClick: props.onAddDevice,
         },
-        ...(props.onAddSideChat
-          ? [
-              {
-                label: msg("Side chat"),
-                description: msg("Ask a side question while this thread keeps working."),
-                icon: MessagesSquare,
-                shortcut: "S",
-                available: props.sideChatAvailable && !props.sideChatDisabledReason,
-                disabledReason:
-                  props.sideChatDisabledReason ?? messages(SURFACE_UNAVAILABLE_HINTS.sideChat),
-                onClick: props.onAddSideChat,
-              },
-            ]
-          : []),
+        ...sideChatActions,
       ];
 
   type SurfaceAction = (typeof actions)[number];
@@ -717,24 +725,7 @@ function surfaceTitle(
     case "workflow-run":
       return surface.title;
     case "master-brain":
-      switch (surface.section) {
-        case "constitution":
-          return resolve(msg("Constitution"));
-        case "principles":
-          return resolve(msg("Rules"));
-        case "memory":
-          return resolve(msg({ context: "Master assistant memory" })`Memory`);
-        case "dream":
-          return resolve(msg("Dream"));
-        case "subagents":
-          return resolve(msg("Custom agents"));
-        case "workflows":
-          return resolve(msg("Workflows"));
-        case "diff":
-          return resolve(msg("Changes"));
-        default:
-          return resolve(msg("Master Inspector"));
-      }
+      return resolve(masterBrainSurfaceMeta(surface.section).label);
     case "linked-thread":
       return linkedThreadTitle(surface, resolve(msg`Thread on ${{ label: surface.label }}`));
     case "preview": {
@@ -833,23 +824,10 @@ function SurfaceIcon({
       return <MessagesSquare className="size-3 shrink-0" />;
     case "workflow-run":
       return <WorkflowIcon className="size-3 shrink-0" />;
-    case "master-brain":
-      switch (surface.section) {
-        case "constitution":
-          return <ShieldIcon className="size-3 shrink-0" />;
-        case "principles":
-          return <FileTextIcon className="size-3 shrink-0" />;
-        case "dream":
-          return <MoonIcon className="size-3 shrink-0" />;
-        case "subagents":
-          return <Bot className="size-3 shrink-0" />;
-        case "workflows":
-          return <WorkflowIcon className="size-3 shrink-0" />;
-        case "diff":
-          return <FileDiff className="size-3 shrink-0" />;
-        default:
-          return <Brain className="size-3 shrink-0" />;
-      }
+    case "master-brain": {
+      const Icon = masterBrainSurfaceMeta(surface.section).icon;
+      return <Icon className="size-3 shrink-0" />;
+    }
     case "device":
       return surface.target?.platform === "ios" ? (
         <AppleIcon className="size-3 shrink-0" />
@@ -1400,6 +1378,27 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     });
   };
 
+  const browserAddAction = {
+    label: msg("Browser"),
+    icon: Globe2,
+    shortcut: "B",
+    available: props.browserAvailable,
+    disabledReason: messages(SURFACE_DISABLED_REASONS.browser),
+    onClick: props.onAddBrowser,
+  };
+  const sideChatAddActions = props.onAddSideChat
+    ? [
+        {
+          label: msg("Side chat"),
+          icon: MessagesSquare,
+          shortcut: "S",
+          available: props.sideChatAvailable === true && !props.sideChatDisabledReason,
+          disabledReason:
+            props.sideChatDisabledReason ?? messages(SURFACE_DISABLED_REASONS.sideChat),
+          onClick: props.onAddSideChat,
+        },
+      ]
+    : [];
   const addSurfaceActions: ReadonlyArray<{
     readonly label: string | Msg;
     readonly icon: typeof Globe2;
@@ -1413,8 +1412,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         ...(props.onAddMasterBrain
           ? [
               {
-                label: msg("Master Inspector"),
-                icon: Brain,
+                label: MASTER_BRAIN_DEFAULT_META.label,
+                icon: MASTER_BRAIN_DEFAULT_META.icon,
                 shortcut: "M",
                 available: true,
                 disabledReason: "",
@@ -1422,37 +1421,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
               },
             ]
           : []),
-        {
-          label: msg("Browser"),
-          icon: Globe2,
-          shortcut: "B",
-          available: props.browserAvailable,
-          disabledReason: messages(SURFACE_DISABLED_REASONS.browser),
-          onClick: props.onAddBrowser,
-        },
-        ...(props.onAddSideChat
-          ? [
-              {
-                label: msg("Side chat"),
-                icon: MessagesSquare,
-                shortcut: "S",
-                available: props.sideChatAvailable === true && !props.sideChatDisabledReason,
-                disabledReason:
-                  props.sideChatDisabledReason ?? messages(SURFACE_DISABLED_REASONS.sideChat),
-                onClick: props.onAddSideChat,
-              },
-            ]
-          : []),
+        browserAddAction,
+        ...sideChatAddActions,
       ]
     : [
-        {
-          label: msg("Browser"),
-          icon: Globe2,
-          shortcut: "B",
-          available: props.browserAvailable,
-          disabledReason: messages(SURFACE_DISABLED_REASONS.browser),
-          onClick: props.onAddBrowser,
-        },
+        browserAddAction,
         {
           label: msg("Terminal"),
           icon: TerminalSquare,
@@ -1503,19 +1476,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           disabledReason: messages(SURFACE_DISABLED_REASONS.device),
           onClick: props.onAddDevice,
         },
-        ...(props.onAddSideChat
-          ? [
-              {
-                label: msg("Side chat"),
-                icon: MessagesSquare,
-                shortcut: "S",
-                available: props.sideChatAvailable === true && !props.sideChatDisabledReason,
-                disabledReason:
-                  props.sideChatDisabledReason ?? messages(SURFACE_DISABLED_REASONS.sideChat),
-                onClick: props.onAddSideChat,
-              },
-            ]
-          : []),
+        ...sideChatAddActions,
       ];
   const canAddSurface = addSurfaceActions.some((action) => action.available);
 

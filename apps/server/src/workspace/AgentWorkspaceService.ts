@@ -1,5 +1,7 @@
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { parseMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 import {
   AGENT_WORKSPACE_NAME_PATTERN,
@@ -18,7 +20,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { stringify as stringifyYaml } from "yaml";
 
 import * as ServerConfig from "../config.ts";
 import {
@@ -28,7 +30,6 @@ import {
   workspacePathsEqual,
 } from "./workspacePathUtils.ts";
 
-const FRONTMATTER_REGEX = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 const isAgentWorkspaceError = Schema.is(AgentWorkspaceError);
 const decodeRegistryPaths = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const encodeRegistryPaths = Schema.encodeEffect(fromJsonStringPretty(Schema.Array(Schema.String)));
@@ -115,7 +116,7 @@ function formatWorkspaceAgentsMarkdown(
       }),
     );
   }
-  if (FRONTMATTER_REGEX.test(instructions)) {
+  if (parseMarkdownFrontmatter(instructions).hasFrontmatter) {
     return Effect.fail(
       new AgentWorkspaceError({
         code: "invalid_metadata",
@@ -135,23 +136,21 @@ function parseWorkspaceAgentsMarkdown(
 ): Effect.Effect<LiveAgentWorkspace, AgentWorkspaceError> {
   return Effect.try({
     try: () => {
-      const match = FRONTMATTER_REGEX.exec(instructions);
-      if (!match) {
+      const { frontmatter, hasFrontmatter } = parseMarkdownFrontmatter(instructions);
+      if (!hasFrontmatter) {
         throw new AgentWorkspaceError({
           code: "invalid_metadata",
           message: `${source}: add YAML frontmatter with name and description`,
         });
       }
-      const metadata: unknown = parseYaml(match[1] ?? "");
-      if (metadata === null || typeof metadata !== "object" || Array.isArray(metadata)) {
+      if (frontmatter === null) {
         throw new AgentWorkspaceError({
           code: "invalid_metadata",
           message: `${source}: frontmatter must be a mapping`,
         });
       }
-      const record = metadata as Record<string, unknown>;
-      const rawName = record.name;
-      const rawDescription = record.description;
+      const rawName = frontmatter.name;
+      const rawDescription = frontmatter.description;
       if (typeof rawName !== "string" || !AGENT_WORKSPACE_NAME_PATTERN.test(rawName)) {
         throw new AgentWorkspaceError({
           code: "invalid_metadata",
@@ -308,7 +307,12 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
-    yield* fileSystem.writeFileString(registryPath, `${encoded}\n`).pipe(
+    yield* writeFileStringAtomically({
+      filePath: registryPath,
+      contents: `${encoded}\n`,
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
       Effect.mapError(
         (cause) =>
           new AgentWorkspaceError({
@@ -485,7 +489,12 @@ const make = Effect.gen(function* () {
 
         const canonicalPath = yield* canonicalizeExistingFolder(resolved);
         const source = path.join(canonicalPath, "AGENTS.md");
-        yield* fileSystem.writeFileString(source, markdown).pipe(
+        yield* writeFileStringAtomically({
+          filePath: source,
+          contents: markdown,
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
           Effect.mapError(
             (cause) =>
               new AgentWorkspaceError({

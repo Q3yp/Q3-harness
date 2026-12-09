@@ -4611,7 +4611,6 @@ export default function ChatView(props: ChatViewProps) {
 
                 <ThreadDetailsPanel
                   isMasterThread={isMasterThread}
-                  masterRoot={isMasterThread ? activeWorkspaceRoot : undefined}
                   onOpenMasterInspector={isMasterThread ? openMasterBrainTargetStable : undefined}
                   onTriggerMasterDream={isMasterThread ? triggerMasterDreamStable : undefined}
                   anchor={threadPanelPopoverAnchorRef}

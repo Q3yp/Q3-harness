@@ -1,6 +1,5 @@
 import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
-import { resolveComposerPromptModelPresets } from "@t3tools/client-runtime/composer-model-presets";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import {
@@ -128,9 +127,11 @@ import {
   referencedThreadContexts,
 } from "./composerSend.logic";
 import {
+  executePresetOnlyModelSwitch,
+  executeSubagentPresetSend,
   resolveComposerPresetForSend,
   resolvePresetSwitchTurnConfig,
-  validateSubagentPresetSend,
+  warnIfSubagentPresetInQueuedEdit,
 } from "./composerPresetSend";
 import { useMultipleModelSend } from "./useMultipleModelSend";
 import type { SideChatMessage, SideChatStartOptions } from "./useSideChat";
@@ -907,19 +908,8 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       if (
         !directAnnotation &&
-        resolveComposerPromptModelPresets(promptAtSend, environmentModelPresets).kind === "subagent"
+        warnIfSubagentPresetInQueuedEdit(promptAtSend, environmentModelPresets)
       ) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "warning",
-            title: m(msg("Queued message not updated")),
-            description: m(
-              msg(
-                "A queued message can't launch a subagent. Remove the leading ^preset to save it.",
-              ),
-            ),
-          }),
-        );
         return;
       }
       // Edit mode repurposes the composer: sending saves the queued message
@@ -958,52 +948,33 @@ export function useComposerSend(input: ComposerSendInput) {
     });
 
     if (resolvedPreset.kind === "subagent") {
-      const hasNonTextContent =
-        composerImages.length > 0 ||
-        composerFiles.length > 0 ||
-        composerTerminalContexts.length > 0 ||
-        composerPreviewAnnotations.length > 0 ||
-        composerReviewComments.length > 0 ||
-        composerThreadContexts.length > 0 ||
-        composerEnvironmentContexts.length > 0 ||
-        replyTo !== null ||
-        directAnnotation !== undefined;
-      const warning = validateSubagentPresetSend({
+      await executeSubagentPresetSend({
         isServerThread,
         activeMessageCount,
-        hasNonTextContent,
+        hasNonTextContent:
+          composerImages.length > 0 ||
+          composerFiles.length > 0 ||
+          composerTerminalContexts.length > 0 ||
+          composerPreviewAnnotations.length > 0 ||
+          composerReviewComments.length > 0 ||
+          composerThreadContexts.length > 0 ||
+          composerEnvironmentContexts.length > 0 ||
+          replyTo !== null ||
+          directAnnotation !== undefined,
         taskText: resolvedPreset.taskText,
         preset: resolvedPreset.preset,
+        modelSelection: resolvedPreset.preset.modelSelection,
         providerInstanceEntries,
-      });
-      if (warning !== null) {
-        toastManager.add(stackedThreadToast({ type: "warning", ...warning }));
-        return;
-      }
-      sendInFlightRef.current = true;
-      const subagentResult = await startDelegatedSubagent({
         environmentId,
-        input: {
-          threadId: activeThread.id,
-          task: resolvedPreset.taskText,
-          title: resolvedPreset.preset.name,
-          modelSelection: resolvedPreset.preset.modelSelection,
-          runtimeMode,
-          interactionMode: DEFAULT_INTERACTION_MODE,
-          creationSource: "web",
+        threadId: activeThread.id,
+        runtimeMode,
+        setInFlight: (inFlight) => {
+          sendInFlightRef.current = inFlight;
         },
+        startDelegatedSubagent,
+        setThreadError,
+        clearDraftPromptAndCursor,
       });
-      sendInFlightRef.current = false;
-      if (subagentResult._tag === "Failure") {
-        if (isAtomCommandInterrupted(subagentResult)) return;
-        const message =
-          thrownErrorMessage(squashAtomCommandFailure(subagentResult), m) ??
-          m(msg("Failed to start subagent."));
-        setThreadError(activeThread.id, message);
-        return;
-      }
-      setThreadError(activeThread.id, null);
-      clearDraftPromptAndCursor();
       return;
     }
 
@@ -1053,41 +1024,24 @@ export function useComposerSend(input: ComposerSendInput) {
     });
 
     if (switchedPresetName !== null && !hasSendableContent) {
-      if (isServerThread) {
-        sendInFlightRef.current = true;
-        const switchResult = await setThreadModelSelection({
-          environmentId,
-          input: {
-            threadId: activeThread.id,
-            modelSelection: effectiveModelSelection,
-          },
-        });
-        sendInFlightRef.current = false;
-        if (switchResult._tag === "Failure") {
-          if (isAtomCommandInterrupted(switchResult)) return;
-          const message =
-            thrownErrorMessage(squashAtomCommandFailure(switchResult), m) ??
-            m(msg("Failed to switch model."));
-          setThreadError(activeThread.id, message);
-          return;
-        }
-      }
-      setComposerDraftModelSelection(composerDraftTarget, effectiveModelSelection, {
-        explicit: true,
-        replaceOptions: true,
-      });
-      if (isServerThread) {
-        releaseComposerDraftModelSelection(
-          scopeThreadRef(environmentId, activeThread.id),
-          effectiveModelSelection,
-        );
-      }
-      setThreadError(activeThread.id, null);
-      clearDraftPromptAndCursor();
-      toastManager.add({
-        type: "success",
-        title: m(msg`Switched model to ${{ name: switchedPresetName }}`),
-        timeout: 3_000,
+      await executePresetOnlyModelSwitch({
+        isServerThread,
+        environmentId,
+        threadId: activeThread.id,
+        modelSelection: effectiveModelSelection,
+        switchedLabel: switchedPresetName,
+        setInFlight: (inFlight) => {
+          sendInFlightRef.current = inFlight;
+        },
+        setThreadModelSelection,
+        setDraftModelSelection: (modelSelection) =>
+          setComposerDraftModelSelection(composerDraftTarget, modelSelection, {
+            explicit: true,
+            replaceOptions: true,
+          }),
+        releaseDraftModelSelection: releaseComposerDraftModelSelection,
+        setThreadError,
+        clearDraftPromptAndCursor,
       });
       return;
     }

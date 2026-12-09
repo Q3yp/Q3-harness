@@ -1,8 +1,6 @@
 import {
   CommandId,
   MessageId,
-  ThreadId,
-  TrimmedNonEmptyString,
   isListedThreadLineage,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
@@ -10,15 +8,10 @@ import {
   type OrchestrationV2TurnItem,
   type ProjectId,
   type RunId,
+  type ThreadId,
 } from "@t3tools/contracts";
-import {
-  DEFAULT_DREAM_PROMPT,
-  parseMasterDreamCommand,
-  parseMasterInitCommand,
-} from "@t3tools/shared/composerTrigger";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Cause from "effect/Cause";
-import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FiberSet from "effect/FiberSet";
@@ -34,6 +27,8 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as MasterAssistantService from "../workspace/MasterAssistantService.ts";
 import * as MasterMemoryService from "../workspace/MasterMemoryService.ts";
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
+import { makeMasterAutoDreamCoordinator } from "./MasterAutoDreamCoordinator.ts";
+import { isThreadSettled, makeMasterThreadReconciler } from "./MasterThreadReconciler.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -53,33 +48,6 @@ function truncateText(
     text: `${normalized.slice(0, Math.max(0, maxChars - 1)).trimEnd()}…`,
     truncated: true,
   };
-}
-
-function threadSettled(thread: {
-  readonly settledOverride: "settled" | "active" | null;
-  readonly settledAt: DateTime.Utc | null;
-}): boolean {
-  return (
-    thread.settledOverride === "settled" ||
-    (thread.settledOverride === null && thread.settledAt !== null)
-  );
-}
-
-function selectCanonicalMasterThreadRow<
-  T extends { readonly id: ThreadId; readonly createdAt: DateTime.Utc },
->(threads: ReadonlyArray<T>): T | null {
-  if (threads.length === 0) return null;
-  return (
-    threads.toSorted((left, right) => {
-      const leftMcp = left.id.startsWith("thread:mcp:") ? 1 : 0;
-      const rightMcp = right.id.startsWith("thread:mcp:") ? 1 : 0;
-      if (leftMcp !== rightMcp) return leftMcp - rightMcp;
-      const createdDiff =
-        DateTime.toEpochMillis(left.createdAt) - DateTime.toEpochMillis(right.createdAt);
-      if (createdDiff !== 0) return createdDiff;
-      return left.id.localeCompare(right.id);
-    })[0] ?? null
-  );
 }
 
 function latestAssistantMessage(
@@ -169,157 +137,21 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  const findCanonicalMasterThreadId = Effect.fn(
-    "MasterAssistantRuntime.findCanonicalMasterThreadId",
-  )(function* (masterProjectId: ProjectId) {
-    const index = yield* projections.listActiveShellIndex().pipe(Effect.orElseSucceed(() => []));
-    const listedIds = index
-      .filter(
-        (entry) => entry.projectId === masterProjectId && isListedThreadLineage(entry.lineage),
-      )
-      .map((entry) => entry.id);
-    if (listedIds.length === 0) return null;
-    const rows = (yield* Effect.forEach(listedIds, (threadId) =>
-      projections.getThread(threadId).pipe(Effect.option),
-    )).flatMap((option) =>
-      Option.isSome(option) && option.value.deletedAt === null && option.value.archivedAt === null
-        ? [option.value]
-        : [],
-    );
-    return selectCanonicalMasterThreadRow(rows);
+  const { findCanonicalMasterThreadId, reconcile } = makeMasterThreadReconciler({
+    orchestrator,
+    projections,
+    masterAssistant,
+    managedFolders,
+    resolveMasterProjectId,
   });
 
-  const reconcile: Effect.Effect<void> = Effect.gen(function* () {
-    const masterProjectId = yield* resolveMasterProjectId();
-    if (masterProjectId === null) return;
-    if (masterAssistant !== undefined) {
-      yield* masterAssistant.ensureMasterProject.pipe(Effect.ignore);
-    }
-
-    const index = yield* projections.listActiveShellIndex().pipe(Effect.orElseSucceed(() => []));
-    const masterEntries = index.filter((entry) => entry.projectId === masterProjectId);
-    const listedEntries = masterEntries.filter((entry) => isListedThreadLineage(entry.lineage));
-    if (listedEntries.length === 0) return;
-
-    const listedRows = (yield* Effect.forEach(listedEntries, (entry) =>
-      projections.getThread(entry.id).pipe(Effect.option),
-    )).flatMap((option) =>
-      Option.isSome(option) && option.value.deletedAt === null && option.value.archivedAt === null
-        ? [option.value]
-        : [],
-    );
-    const canonical = selectCanonicalMasterThreadRow(listedRows);
-    if (canonical === null) return;
-
-    if (threadSettled(canonical)) {
-      yield* orchestrator
-        .dispatch({
-          type: "thread.unsettle",
-          commandId: CommandId.make(`command:master-reconcile:unsettle:${canonical.id}`),
-          threadId: canonical.id,
-          reason: "user",
-        })
-        .pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("Failed to unsettle permanent Master thread", {
-              threadId: canonical.id,
-              cause: Cause.pretty(cause),
-            }),
-          ),
-        );
-    }
-
-    // Include both stranded roots and orphaned children whose parent already moved out of Master.
-    const strandedEntries = masterEntries.filter(
-      (entry) => entry.id !== canonical.id && entry.lineage.rootThreadId !== canonical.id,
-    );
-    if (strandedEntries.length === 0 || managedFolders === undefined) return;
-
-    const scratch = yield* managedFolders.ensureScratchProject.pipe(
-      Effect.catchCause((cause) =>
-        Effect.logWarning("Could not ensure Scratch project while moving stranded Master threads", {
-          cause: Cause.pretty(cause),
-        }).pipe(Effect.as(null)),
-      ),
-    );
-    if (scratch === null) return;
-
-    const families = new Map<ThreadId, Array<(typeof strandedEntries)[number]>>();
-    for (const entry of strandedEntries) {
-      const rootId = entry.lineage.rootThreadId;
-      const list = families.get(rootId) ?? [];
-      list.push(entry);
-      families.set(rootId, list);
-    }
-
-    for (const [rootId, familyEntries] of families) {
-      const rootInMaster = familyEntries.find((entry) => entry.id === rootId);
-      const rootRow = Option.getOrNull(yield* projections.getThread(rootId).pipe(Effect.option));
-      const rootAlreadyMoved =
-        rootInMaster === undefined &&
-        rootRow !== null &&
-        rootRow.deletedAt === null &&
-        rootRow.projectId !== masterProjectId;
-
-      const targetProjectId = rootAlreadyMoved ? rootRow.projectId : scratch.projectId;
-      let targetWorktreePath: typeof TrimmedNonEmptyString.Type | null | undefined = undefined;
-      if (rootAlreadyMoved) {
-        targetWorktreePath = rootRow.worktreePath;
-      } else {
-        const existingWorktree = rootRow?.worktreePath ?? null;
-        const pointsInsideMaster =
-          existingWorktree !== null &&
-          masterAssistant !== undefined &&
-          (yield* masterAssistant
-            .isMasterPath(existingWorktree)
-            .pipe(Effect.orElseSucceed(() => false)));
-        if (existingWorktree !== null && !pointsInsideMaster) {
-          targetWorktreePath = existingWorktree;
-        } else {
-          const allocated = Option.getOrNull(
-            yield* managedFolders
-              .folderForThread({
-                projectId: scratch.projectId,
-                threadId: rootId,
-                text: rootRow?.title ?? rootId,
-              })
-              .pipe(Effect.orElseSucceed(() => Option.none<string>())),
-          );
-          targetWorktreePath =
-            allocated !== null && allocated.trim().length > 0
-              ? TrimmedNonEmptyString.make(allocated.trim())
-              : null;
-        }
-      }
-
-      // Move the root first so children remain consistent with their root project.
-      const ordered = [
-        ...familyEntries.filter((entry) => entry.id === rootId),
-        ...familyEntries.filter((entry) => entry.id !== rootId),
-      ];
-      for (const entry of ordered) {
-        yield* orchestrator
-          .dispatch({
-            type: "thread.project.reassign",
-            commandId: CommandId.make(`command:master-reconcile:reassign:${entry.id}`),
-            threadId: entry.id,
-            projectId: targetProjectId,
-            ...(targetWorktreePath === undefined ? {} : { worktreePath: targetWorktreePath }),
-            ...(entry.id === rootId && isListedThreadLineage(entry.lineage)
-              ? { launchedByMaster: true }
-              : {}),
-          })
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Skipped moving stranded Master thread", {
-                threadId: entry.id,
-                cause: Cause.pretty(cause),
-              }),
-            ),
-          );
-      }
-    }
-  }).pipe(Effect.withSpan("MasterAssistantRuntime.reconcile"));
+  const { handleMasterProjectRunTerminal } = makeMasterAutoDreamCoordinator({
+    orchestrator,
+    projections,
+    masterAssistant,
+    masterMemory,
+    serverSettings,
+  });
 
   const formatTargetLink = Effect.fn("MasterAssistantRuntime.formatTargetLink")(function* (
     threadId: ThreadId,
@@ -416,7 +248,7 @@ export const make = Effect.gen(function* () {
       thread.projectId === masterProjectId ||
       thread.deletedAt !== null ||
       thread.archivedAt !== null ||
-      threadSettled(thread) ||
+      isThreadSettled(thread) ||
       !isListedThreadLineage(thread.lineage)
     ) {
       return null;
@@ -458,129 +290,6 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  const hasActiveDreamSideThread = Effect.fn("MasterAssistantRuntime.hasActiveDreamSideThread")(
-    function* (masterProjectId: ProjectId) {
-      const index = yield* projections.listActiveShellIndex().pipe(Effect.orElseSucceed(() => []));
-      const dreamEntries = index.filter(
-        (entry) => entry.projectId === masterProjectId && entry.lineage.sideChatKind === "dream",
-      );
-      for (const entry of dreamEntries) {
-        const records = yield* projections
-          .getThreadRecords(entry.id, ["runs", "runtimeRequests"], { turnItemTypes: [] })
-          .pipe(Effect.option);
-        if (Option.isNone(records)) continue;
-        if (
-          records.value.runs.some((run) =>
-            ["queued", "preparing", "starting", "running", "waiting"].includes(run.status),
-          ) ||
-          records.value.runtimeRequests.some((req) => req.status === "pending")
-        ) {
-          return true;
-        }
-      }
-      return false;
-    },
-  );
-
-  const maybeTriggerAutoDream = Effect.fn("MasterAssistantRuntime.maybeTriggerAutoDream")(
-    function* (masterProjectId: ProjectId, masterThreadId: ThreadId, triggerRunId: string) {
-      if (masterAssistant === undefined || masterMemory === undefined) return;
-      const enabled =
-        serverSettings === undefined
-          ? true
-          : yield* serverSettings.getSettings.pipe(
-              Effect.map((settings) => settings.masterAutoDreamEnabled),
-              Effect.orElseSucceed(() => true),
-            );
-      if (!enabled) return;
-
-      const masterRecords = yield* projections
-        .getThreadRecords(masterThreadId, ["runs", "runtimeRequests"], { turnItemTypes: [] })
-        .pipe(Effect.option);
-      if (Option.isNone(masterRecords)) return;
-      const busy =
-        masterRecords.value.runs.some((run) =>
-          ["queued", "preparing", "starting", "running", "waiting"].includes(run.status),
-        ) || masterRecords.value.runtimeRequests.some((req) => req.status === "pending");
-      if (busy) return;
-      if (yield* hasActiveDreamSideThread(masterProjectId)) return;
-
-      const masterRoot = yield* masterAssistant.masterRoot.pipe(
-        Effect.orElseSucceed(() => null as string | null),
-      );
-      if (masterRoot === null) return;
-      const acquired = yield* masterMemory.tryAcquireDreamLock(masterRoot);
-      if (!acquired) return;
-
-      const dreamThreadId = ThreadId.make(`thread:auto-dream:${triggerRunId}`);
-      const forked = yield* orchestrator
-        .dispatch({
-          type: "thread.fork",
-          commandId: CommandId.make(`command:master-auto-dream:fork:${triggerRunId}`),
-          sourceThreadId: masterThreadId,
-          targetThreadId: dreamThreadId,
-          sourcePoint: { type: "latest_stable" },
-          title: "AutoDream consolidation",
-          sideChat: true,
-          sideChatKind: "dream",
-          createdBy: "system",
-          creationSource: "server",
-        })
-        .pipe(
-          Effect.as(true),
-          Effect.catchCauseIf(
-            (cause) => !Cause.hasInterruptsOnly(cause),
-            (cause) =>
-              Effect.logWarning("Failed to fork Master AutoDream side thread", {
-                masterThreadId,
-                dreamThreadId,
-                cause: Cause.pretty(cause),
-              }).pipe(Effect.as(false)),
-          ),
-        );
-      if (!forked) {
-        yield* masterMemory.releaseDreamLock(masterRoot);
-        return;
-      }
-
-      const started = yield* orchestrator
-        .dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make(`command:master-auto-dream:prompt:${triggerRunId}`),
-          threadId: dreamThreadId,
-          messageId: MessageId.make(`message:master-auto-dream:prompt:${triggerRunId}`),
-          text: DEFAULT_DREAM_PROMPT,
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-          createdBy: "system",
-          creationSource: "server",
-        })
-        .pipe(
-          Effect.as(true),
-          Effect.catchCauseIf(
-            (cause) => !Cause.hasInterruptsOnly(cause),
-            (cause) =>
-              Effect.logWarning("Failed to start Master AutoDream consolidation pass", {
-                masterThreadId,
-                dreamThreadId,
-                cause: Cause.pretty(cause),
-              }).pipe(Effect.as(false)),
-          ),
-        );
-      if (!started) {
-        yield* orchestrator
-          .dispatch({
-            type: "thread.delete",
-            commandId: CommandId.make(`command:master-auto-dream:cleanup:${triggerRunId}`),
-            threadId: dreamThreadId,
-            onlyIfUnused: true,
-          })
-          .pipe(Effect.ignore);
-        yield* masterMemory.releaseDreamLock(masterRoot);
-      }
-    },
-  );
-
   const handleRunTerminal = Effect.fn("MasterAssistantRuntime.handleRunTerminal")(function* (
     event: Extract<OrchestrationV2DomainEvent, { readonly type: "run.updated" }>,
   ) {
@@ -595,115 +304,9 @@ export const make = Effect.gen(function* () {
     }
 
     const masterProjectId = yield* resolveMasterProjectId();
-    if (masterProjectId !== null && masterAssistant !== undefined && masterMemory !== undefined) {
-      const eventThread = yield* projections.getThread(event.threadId).pipe(Effect.option);
-      if (Option.isSome(eventThread) && eventThread.value.projectId === masterProjectId) {
-        const masterRoot = yield* masterAssistant.masterRoot.pipe(
-          Effect.orElseSucceed(() => null as string | null),
-        );
-        if (masterRoot !== null) {
-          if (eventThread.value.lineage.sideChatKind === "dream") {
-            if (status === "completed") {
-              yield* masterMemory.completeDreamPass(masterRoot, {
-                threadId: eventThread.value.id,
-                runId: event.payload.id,
-              });
-              yield* masterAssistant.assembleAgentsMd.pipe(Effect.ignore);
-            } else {
-              yield* masterMemory.releaseDreamLock(masterRoot);
-            }
-            yield* orchestrator
-              .dispatch({
-                type: "thread.settle",
-                commandId: CommandId.make(
-                  `command:master-dream:settle:${eventThread.value.id}:${event.payload.id}`,
-                ),
-                threadId: eventThread.value.id,
-                expectedLatestRunId: event.payload.id,
-              })
-              .pipe(Effect.ignore);
-            return;
-          }
-          if (isListedThreadLineage(eventThread.value.lineage)) {
-            const runUserMessage = yield* projections
-              .getThreadRecords(eventThread.value.id, ["messages"], {
-                messageIds: [event.payload.userMessageId],
-                turnItemTypes: [],
-              })
-              .pipe(
-                Effect.map(
-                  (records) =>
-                    records.messages.find(
-                      (message) => message.id === event.payload.userMessageId,
-                    ) ?? null,
-                ),
-                Effect.orElseSucceed(() => null),
-              );
-            if (runUserMessage !== null && parseMasterDreamCommand(runUserMessage.text) !== null) {
-              if (status === "completed") {
-                yield* masterMemory.completeDreamPass(masterRoot, {
-                  threadId: eventThread.value.id,
-                  runId: event.payload.id,
-                });
-                yield* masterAssistant.assembleAgentsMd.pipe(Effect.ignore);
-              } else {
-                yield* masterMemory.releaseDreamLock(masterRoot);
-              }
-              return;
-            }
-            const turnSnapshot = yield* masterMemory
-              .completeTurnSnapshot(masterRoot, {
-                threadId: eventThread.value.id,
-                runId: event.payload.id,
-                commit: status === "completed",
-              })
-              .pipe(Effect.orElseSucceed(() => ({ hadSnapshot: false, recorded: false })));
-            if (status === "completed") {
-              if (turnSnapshot.recorded) {
-                yield* masterAssistant.assembleAgentsMd.pipe(Effect.ignore);
-              } else if (!turnSnapshot.hadSnapshot) {
-                // Fallback when the server restarted mid-turn and the pre-turn snapshot was lost.
-                const turnFileItems = yield* projections
-                  .getThreadRecords(eventThread.value.id, ["turnItems"], {
-                    turnItemTypes: ["file_change"],
-                    turnItemRunIds: [event.payload.id],
-                  })
-                  .pipe(
-                    Effect.map((records) => records.turnItems),
-                    Effect.orElseSucceed(() => [] as ReadonlyArray<OrchestrationV2TurnItem>),
-                  );
-                const turnChanges = MasterMemoryService.extractCompletedTurnFileChanges(
-                  masterRoot,
-                  turnFileItems,
-                );
-                if (turnChanges.length > 0) {
-                  yield* masterMemory
-                    .recordChangeFiles({
-                      masterRoot,
-                      kind: "turn",
-                      files: turnChanges,
-                      threadId: eventThread.value.id,
-                      runId: event.payload.id,
-                    })
-                    .pipe(Effect.ignore);
-                  yield* masterAssistant.assembleAgentsMd.pipe(Effect.ignore);
-                }
-              }
-            }
-            if (runUserMessage !== null && parseMasterInitCommand(runUserMessage.text) !== null) {
-              if (status === "completed") {
-                yield* masterAssistant.assembleAgentsMd.pipe(Effect.ignore);
-              }
-              return;
-            }
-            // Ordinary Master turns do not count toward AutoDream; they only serve as the idle check point.
-            if (status === "completed") {
-              yield* maybeTriggerAutoDream(masterProjectId, eventThread.value.id, event.payload.id);
-            }
-          }
-        }
-        return;
-      }
+    if (masterProjectId !== null) {
+      const handledMasterOwnRun = yield* handleMasterProjectRunTerminal(masterProjectId, event);
+      if (handledMasterOwnRun) return;
     }
 
     if (status !== "completed" && status !== "failed") return;

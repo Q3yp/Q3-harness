@@ -1,8 +1,6 @@
 import {
   CommandId,
-  isRuntimeModeAbove,
   linkOriginIsFenced,
-  mergeThreadToolOverrides,
   MessageId,
   type ModelSelection,
   ThreadId,
@@ -32,10 +30,15 @@ import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
-import * as MasterCatalogService from "../../../workspace/MasterCatalogService.ts";
 import {
+  applySubagentProfileToModelSelection,
   assertNotMasterProject,
+  clampSubagentProfileRuntimeMode,
   isMasterProjectId,
+  loadMasterSubagentProfile,
+  mergeSubagentProfileToolOverrides,
+} from "../../masterSubagentProfile.ts";
+import {
   resolveLaunchWorkspace,
   resolveWorkspaceFallbackProjectId,
 } from "./forkWorkspaceLaunch.ts";
@@ -255,24 +258,7 @@ const launchesThread = McpToolAccess.startsThreads(
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const context = yield* readCaller();
       const { caller } = context;
-      const masterCatalog = Option.getOrUndefined(
-        yield* Effect.serviceOption(MasterCatalogService.MasterCatalogService),
-      );
-      const subagentProfile =
-        input.subagent === undefined
-          ? undefined
-          : masterCatalog === undefined
-            ? yield* new OrchestratorMcpFailure({
-                code: "invalid_request",
-                message: `Custom subagent "${input.subagent}" is unavailable on this server.`,
-              })
-            : Option.getOrUndefined(yield* masterCatalog.getSubagent(input.subagent));
-      if (input.subagent !== undefined && subagentProfile === undefined) {
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message: `Custom subagent "${input.subagent}" was not found under Master subagents/.`,
-        });
-      }
+      const subagentProfile = yield* loadMasterSubagentProfile(input.subagent);
       // A retry with the same key replays the first launch: the ids derive
       // from the caller and the key, and the launch service replays a
       // command it already accepted.
@@ -378,26 +364,11 @@ const launchesThread = McpToolAccess.startsThreads(
               ),
             }
           : input.workspaceStrategy;
-      const profileRequestedModelSelection: ModelSelection | undefined =
-        input.modelSelection !== undefined || subagentProfile?.model === undefined
-          ? input.modelSelection
-          : subagentProfile.providerInstanceId !== undefined
-            ? {
-                instanceId: subagentProfile.providerInstanceId,
-                model: subagentProfile.model,
-                ...(subagentProfile.options === undefined
-                  ? {}
-                  : { options: subagentProfile.options }),
-              }
-            : caller !== undefined
-              ? {
-                  instanceId: caller.modelSelection.instanceId,
-                  model: subagentProfile.model,
-                  ...(subagentProfile.options === undefined
-                    ? {}
-                    : { options: subagentProfile.options }),
-                }
-              : undefined;
+      const profileRequestedModelSelection = applySubagentProfileToModelSelection({
+        requested: input.modelSelection,
+        profile: subagentProfile,
+        fallbackInstanceId: caller?.modelSelection.instanceId,
+      });
       let validatedModelSelection = profileRequestedModelSelection;
       if (!replaying && profileRequestedModelSelection !== undefined) {
         const requestedSelection = profileRequestedModelSelection;
@@ -538,11 +509,10 @@ const launchesThread = McpToolAccess.startsThreads(
           message:
             "Pass modelSelection: the project has no default model. orchestrator_capabilities lists providers and models.",
         });
-      const clampedProfileRuntimeMode =
-        subagentProfile?.runtimeMode !== undefined &&
-        isRuntimeModeAbove(subagentProfile.runtimeMode, runtimeMode)
-          ? runtimeMode
-          : subagentProfile?.runtimeMode;
+      const clampedProfileRuntimeMode = clampSubagentProfileRuntimeMode(
+        subagentProfile,
+        runtimeMode,
+      );
       const requestedRuntimeMode = input.runtimeMode ?? clampedProfileRuntimeMode;
       let startedRuntimeMode =
         projectDefaults !== undefined && requestedRuntimeMode === undefined
@@ -566,9 +536,9 @@ const launchesThread = McpToolAccess.startsThreads(
               subagentProfile.interactionMode,
             )
           : interactionMode;
-      const effectiveToolOverrides = mergeThreadToolOverrides(
+      const effectiveToolOverrides = mergeSubagentProfileToolOverrides(
         caller?.toolOverrides,
-        subagentProfile?.tools,
+        subagentProfile,
       );
       const launchedByMaster = caller !== undefined && (yield* isMasterProjectId(caller.projectId));
       const result = yield* ThreadMessageIntake.launchThread({
