@@ -19,7 +19,11 @@ import { cn } from "~/lib/utils";
 import { useRightPanelStore, type MasterBrainTarget } from "~/rightPanelStore";
 import { useThreadRelationshipShells } from "~/state/entities";
 import { useEnvironmentMasterCatalog, useEnvironmentMasterChangeHistory } from "~/state/master";
-import { formatDayAwareTimestamp } from "~/timestampFormat";
+import {
+  formatDateTimeTimestamp,
+  formatRelativeTime,
+  formatShortTimestamp,
+} from "~/timestampFormat";
 import { ThreadDetailsControl } from "../chat/ThreadDetailsControl";
 import { ThreadDetailsSection } from "../chat/ThreadDetailsSection";
 import { ThreadRelationshipsPanel } from "../chat/ThreadRelationshipsControl";
@@ -336,34 +340,43 @@ export const MasterDetailsCards = memo(function MasterDetailsCards(props: {
           <div className="flex flex-col" data-master-dream-sessions>
             {visibleDreamSessions.length > 0 ? (
               <>
-                {visibleDreamSessions.map((session) => (
-                  <ThreadDetailsControl
-                    key={session.threadId}
-                    onClick={() => openDreamThread(session.threadId)}
-                  >
-                    <MoonIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
-                    <span
-                      className={cn("min-w-0 flex-1 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}
-                    >
-                      {session.title}
-                    </span>
-                    {session.running ? (
-                      <span className="size-1.5 shrink-0 rounded-full bg-primary" />
-                    ) : (
-                      <span className="shrink-0 font-mono text-3xs tabular-nums text-muted-foreground">
-                        {formatDayAwareTimestamp(
-                          typeof session.updatedAt === "string"
-                            ? session.updatedAt
-                            : DateTime.formatIso(session.updatedAt),
-                          timestampFormat,
-                          undefined,
-                          undefined,
-                          messages,
-                        )}
-                      </span>
-                    )}
-                  </ThreadDetailsControl>
-                ))}
+                {visibleDreamSessions.map((session) => {
+                  const updatedAtIso =
+                    typeof session.updatedAt === "string"
+                      ? session.updatedAt
+                      : DateTime.formatIso(session.updatedAt);
+                  const compactTime =
+                    formatRelativeTime(updatedAtIso, undefined, messages)?.value ??
+                    formatShortTimestamp(updatedAtIso, timestampFormat);
+                  const fullTime = formatDateTimeTimestamp(updatedAtIso, timestampFormat);
+                  return (
+                    <SharedTooltipTrigger
+                      key={session.threadId}
+                      side="left"
+                      label={fullTime ? `${session.title} · ${fullTime}` : session.title}
+                      render={
+                        <ThreadDetailsControl onClick={() => openDreamThread(session.threadId)}>
+                          <MoonIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+                          <span
+                            className={cn(
+                              "min-w-0 flex-1 truncate",
+                              THREAD_DETAILS_PANEL_LABEL_CLASS,
+                            )}
+                          >
+                            {session.title}
+                          </span>
+                          {session.running ? (
+                            <span className="size-1.5 shrink-0 rounded-full bg-primary" />
+                          ) : (
+                            <span className="shrink-0 font-mono text-3xs tabular-nums text-muted-foreground">
+                              {compactTime}
+                            </span>
+                          )}
+                        </ThreadDetailsControl>
+                      }
+                    />
+                  );
+                })}
                 {hiddenDreamSessionCount > 0 ? (
                   <ThreadDetailsControl
                     onClick={() => props.onOpenMasterInspector({ section: "dream" })}

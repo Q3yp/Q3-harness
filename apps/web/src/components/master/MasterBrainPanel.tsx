@@ -7,18 +7,8 @@ import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contract
 import { masterSectionForRelativePath } from "@t3tools/shared/masterPaths";
 import * as DateTime from "effect/DateTime";
 import { T, useGT, useMessages } from "gt-react";
-import {
-  ArrowLeftIcon,
-  BotIcon,
-  BrainIcon,
-  FileDiffIcon,
-  FileTextIcon,
-  MoonIcon,
-  PlusIcon,
-  ShieldIcon,
-  WorkflowIcon,
-} from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { ArrowLeftIcon, FileDiffIcon, MoonIcon, PlusIcon } from "lucide-react";
+import { useEffect, useState } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -86,28 +76,6 @@ function isChangeBadgeBucket(section: MasterBrainSection): section is MasterChan
     section === "memory" ||
     section === "dream"
   );
-}
-
-function sectionHeaderMeta(section: MasterBrainSection): {
-  readonly icon: typeof BrainIcon;
-  readonly label: ReactNode;
-} {
-  switch (section) {
-    case "constitution":
-      return { icon: ShieldIcon, label: <T>Constitution</T> };
-    case "principles":
-      return { icon: FileTextIcon, label: <T>Rules & principles</T> };
-    case "memory":
-      return { icon: BrainIcon, label: <T context="Master assistant memory">Memory</T> };
-    case "dream":
-      return { icon: MoonIcon, label: <T>Dream</T> };
-    case "subagents":
-      return { icon: BotIcon, label: <T>Custom agents</T> };
-    case "workflows":
-      return { icon: WorkflowIcon, label: <T>Workflows</T> };
-    case "diff":
-      return { icon: FileDiffIcon, label: <T>Changes</T> };
-  }
 }
 
 export function MasterBrainPanel(props: {
@@ -529,89 +497,100 @@ export function MasterBrainPanel(props: {
   };
 
   const renderDiffView = activeSection === "diff" || showingChanges;
-  const headerMeta = sectionHeaderMeta(activeSection);
-  const HeaderIcon = headerMeta.icon;
+  const showBackButton = showingChanges && activeSection !== "diff";
+  const showChangesAction =
+    !renderDiffView && isChangeBadgeBucket(activeSection) && scopedChangeHistory.length > 0;
+  const showRunDreamAction = !renderDiffView && activeSection === "dream";
+  const showNewMemoryAction = !renderDiffView && activeSection === "memory";
+  const showNewCatalogAction =
+    !renderDiffView && (activeSection === "subagents" || activeSection === "workflows");
+  const hasToolbarActions =
+    showBackButton ||
+    showChangesAction ||
+    showRunDreamAction ||
+    showNewMemoryAction ||
+    showNewCatalogAction;
 
   return (
     <div
       className="flex h-full min-h-0 flex-col bg-background text-foreground"
       data-master-brain-view={activeSection}
     >
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/65 px-3 py-2">
-        <div className="flex min-w-0 items-center gap-2">
-          {showingChanges && activeSection !== "diff" ? (
-            <Button
-              variant="ghost-muted"
-              size="xs"
-              onClick={() => setShowingChanges(false)}
-              aria-label={gt`Back`}
-            >
-              <ArrowLeftIcon aria-hidden />
-              <span>{headerMeta.label}</span>
-            </Button>
-          ) : (
-            <div className="flex min-w-0 items-center gap-2 text-xs font-medium text-foreground">
-              <HeaderIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-              <span className="truncate">{headerMeta.label}</span>
-            </div>
-          )}
+      {hasToolbarActions ? (
+        <div
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-border/65 px-3 py-1.5"
+          data-master-brain-toolbar
+        >
+          <div className="flex min-w-0 items-center gap-1">
+            {showBackButton ? (
+              <Button
+                variant="ghost-muted"
+                size="xs"
+                onClick={() => setShowingChanges(false)}
+                aria-label={gt`Back`}
+              >
+                <ArrowLeftIcon aria-hidden />
+                <span>
+                  <T>Back</T>
+                </span>
+              </Button>
+            ) : null}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1">
+            {showChangesAction ? (
+              <Button variant="ghost-muted" size="xs" onClick={openScopedChanges}>
+                <FileDiffIcon aria-hidden />
+                <span>
+                  <T>Changes</T>
+                </span>
+              </Button>
+            ) : null}
+
+            {showRunDreamAction ? (
+              <Button
+                variant="ghost-muted"
+                size="xs"
+                onClick={props.onTriggerDream}
+                aria-label={gt`Run Dream consolidation`}
+              >
+                <MoonIcon aria-hidden />
+                <span>
+                  <T>Run Dream</T>
+                </span>
+              </Button>
+            ) : null}
+
+            {showNewMemoryAction ? (
+              <Button
+                variant="ghost-muted"
+                size="icon-xs"
+                onClick={() => {
+                  setSelectedMemoryPath(null);
+                  setEditingMemory(false);
+                  setCreatingMemory(true);
+                  setMemoryDraftSlug("");
+                  setMemoryDraftContents(MEMORY_NOTE_TEMPLATE());
+                }}
+                aria-label={gt`New memory note`}
+              >
+                <PlusIcon aria-hidden />
+              </Button>
+            ) : null}
+
+            {showNewCatalogAction ? (
+              <Button
+                variant="ghost-muted"
+                size="icon-xs"
+                onClick={() => startCreatingCatalog(activeSection)}
+                aria-label={activeSection === "subagents" ? gt`New custom agent` : gt`New workflow`}
+              >
+                <PlusIcon aria-hidden />
+              </Button>
+            ) : null}
+          </div>
         </div>
-
-        <div className="flex shrink-0 items-center gap-1">
-          {!renderDiffView &&
-          isChangeBadgeBucket(activeSection) &&
-          scopedChangeHistory.length > 0 ? (
-            <Button variant="ghost-muted" size="xs" onClick={openScopedChanges}>
-              <FileDiffIcon aria-hidden />
-              <span>
-                <T>Changes</T>
-              </span>
-            </Button>
-          ) : null}
-
-          {!renderDiffView && activeSection === "dream" ? (
-            <Button
-              variant="ghost-muted"
-              size="xs"
-              onClick={props.onTriggerDream}
-              aria-label={gt`Run Dream consolidation`}
-            >
-              <MoonIcon aria-hidden />
-              <span>
-                <T>Run Dream</T>
-              </span>
-            </Button>
-          ) : null}
-
-          {!renderDiffView && activeSection === "memory" ? (
-            <Button
-              variant="ghost-muted"
-              size="icon-xs"
-              onClick={() => {
-                setSelectedMemoryPath(null);
-                setEditingMemory(false);
-                setCreatingMemory(true);
-                setMemoryDraftSlug("");
-                setMemoryDraftContents(MEMORY_NOTE_TEMPLATE());
-              }}
-              aria-label={gt`New memory note`}
-            >
-              <PlusIcon aria-hidden />
-            </Button>
-          ) : null}
-
-          {!renderDiffView && (activeSection === "subagents" || activeSection === "workflows") ? (
-            <Button
-              variant="ghost-muted"
-              size="icon-xs"
-              onClick={() => startCreatingCatalog(activeSection)}
-              aria-label={activeSection === "subagents" ? gt`New custom agent` : gt`New workflow`}
-            >
-              <PlusIcon aria-hidden />
-            </Button>
-          ) : null}
-        </div>
-      </div>
+      ) : null}
 
       {renderDiffView ? (
         <MasterDiffSection
