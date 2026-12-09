@@ -407,6 +407,10 @@ export function workEntryDisplayIndicatesToolFailure(entry: WorkLogPresentationE
   ));
 }
 
+export function workEntryIsFoldableTrailingActivity(entry: WorkLogPresentationEntry): boolean {
+  return entry.toolLifecycleStatus !== "inProgress" && !workEntryDisplayIndicatesToolFailure(entry);
+}
+
 const HIDEABLE_TOOL_CALL_ITEM_TYPES: ReadonlySet<WorkLogPresentationEntry["itemType"]> = new Set([
   "command_execution",
   "file_change",
@@ -1078,11 +1082,12 @@ function stripBoldMarkers(text: string): string {
 export function flattenThoughtMarkdown(markdown: string): string {
   return stripBoldMarkers(
     markdown
-      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/!?\[([^\]]*)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
       .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, ""),
   )
     .replace(/`+|~~/g, "")
-    .replace(/(^|[^\w*])[*_](?!\s)([^*_\n]+)(?<!\s)[*_](?![\w*])/g, "$1$2")
+    .replace(/(^|[^\w*])\*(?!\s)([^*\n]+)(?<!\s)\*(?![\w*])/g, "$1$2")
+    .replace(/(^|\W)_(?![\s_])((?:[^_\n]|(?<=\w)_(?=\w))+)(?<![\s_])_(?!\w)/g, "$1$2")
     .replace(/\s+/g, " ")
     .trim();
 }

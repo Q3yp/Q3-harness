@@ -174,6 +174,7 @@ import type { ComposerThreadTarget } from "../../composerDraftStore";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import type { SessionPhase } from "../../types";
 import type { DraftSessionState } from "../../composerDraftStore";
+import { draftSendGroup } from "../../lib/draftThreadGroup";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
 import type { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
@@ -1805,6 +1806,7 @@ export function useComposerSend(input: ComposerSendInput) {
       const draftActiveWorkspace = draftSession?.activeWorkspace ?? null;
       const draftAttachedWorkflows = draftSession?.attachedWorkflows;
       const draftAttachedSubagents = draftSession?.attachedSubagents;
+      const sendGroup = draftSendGroup(draftThread?.group, environmentId);
       const bootstrap =
         isLocalDraftThread || baseBranchForWorktree
           ? {
@@ -1826,6 +1828,7 @@ export function useComposerSend(input: ComposerSendInput) {
                         ? { attachedSubagents: draftAttachedSubagents }
                         : {}),
                       createdAt: activeThread.createdAt,
+                      ...(sendGroup ? { group: sendGroup } : {}),
                     },
                   }
                 : {
