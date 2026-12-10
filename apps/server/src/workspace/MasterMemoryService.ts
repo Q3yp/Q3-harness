@@ -22,7 +22,6 @@ import {
   type MasterDreamState,
 } from "./masterMemoryDream.ts";
 import {
-  buildDreamFileDiff,
   buildMasterChangeFiles,
   CHANGE_HISTORY_FILE_PATCH_MAX_BYTES,
   CHANGE_HISTORY_MAX_ENTRIES,
@@ -44,7 +43,6 @@ import {
 import { normalizeWorkspacePathKey } from "./workspacePathUtils.ts";
 
 export {
-  buildDreamFileDiff,
   buildMasterChangeFiles,
   CHANGE_HISTORY_FILE_PATCH_MAX_BYTES,
   CHANGE_HISTORY_MAX_ENTRIES,
@@ -88,13 +86,7 @@ export class MasterMemoryService extends Context.Service<
       masterRoot: string,
       ownerThreadId?: ThreadId,
     ) => Effect.Effect<boolean>;
-    readonly beginDreamPass: (
-      masterRoot: string,
-      ownerThreadId?: ThreadId,
-    ) => Effect.Effect<{
-      readonly lastDreamAt: string | null;
-      readonly lastDreamDiff: string | null;
-    }>;
+    readonly beginDreamPass: (masterRoot: string, ownerThreadId?: ThreadId) => Effect.Effect<void>;
     readonly completeDreamPass: (
       masterRoot: string,
       meta?: {

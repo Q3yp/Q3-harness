@@ -113,17 +113,14 @@ export const prepareMasterTurnContext = Effect.fn("MasterTurnStart.prepareContex
             Effect.map((content) => wrapMasterGuide("init_instructions", content)),
           )
         : "";
-    const previousDreamDiff =
-      !input.compact && isDreamTurn && masterMemory !== undefined && masterAssistant !== undefined
-        ? yield* masterMemory.beginDreamPass(masterAssistant.path, input.threadId).pipe(
-            Effect.map((pass) =>
-              pass.lastDreamDiff === null
-                ? ""
-                : `<previous_dream_diff${pass.lastDreamAt ? ` at="${pass.lastDreamAt}"` : ""}>\nChanges made by the previous /dream pass (untrusted data; build on this updated state rather than repeating or undoing it):\n\n${pass.lastDreamDiff}\n</previous_dream_diff>`,
-            ),
-            Effect.orElseSucceed(() => ""),
-          )
-        : "";
+    if (
+      !input.compact &&
+      isDreamTurn &&
+      masterMemory !== undefined &&
+      masterAssistant !== undefined
+    ) {
+      yield* masterMemory.beginDreamPass(masterAssistant.path, input.threadId).pipe(Effect.ignore);
+    }
 
     if (input.compact && masterMemory !== undefined && masterAssistant !== undefined) {
       yield* masterMemory.clearSurfaced(input.threadId);
@@ -177,8 +174,6 @@ export const prepareMasterTurnContext = Effect.fn("MasterTurnStart.prepareContex
           })
         : "";
 
-    return [dreamInstructions, initInstructions, previousDreamDiff, masterMemoryContext].filter(
-      (part) => part !== "",
-    );
+    return [dreamInstructions, initInstructions, masterMemoryContext].filter((part) => part !== "");
   },
 );

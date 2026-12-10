@@ -14,11 +14,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import {
-  buildDreamFileDiff,
-  buildMasterChangeFiles,
-  snapshotMasterTrackedFiles,
-} from "./masterMemoryHistory.ts";
+import { buildMasterChangeFiles, snapshotMasterTrackedFiles } from "./masterMemoryHistory.ts";
 import { resolveSafeMasterInternalPath } from "./masterSafeFs.ts";
 import { normalizeWorkspacePathKey } from "./workspacePathUtils.ts";
 
@@ -38,7 +34,6 @@ export interface MasterDreamState {
   readonly eventsSinceDream: number;
   readonly completedThreadIds: ReadonlyArray<string>;
   readonly lock: MasterDreamLock | null;
-  readonly lastDreamDiff: string | null;
 }
 
 const DEFAULT_DREAM_STATE: MasterDreamState = {
@@ -46,7 +41,6 @@ const DEFAULT_DREAM_STATE: MasterDreamState = {
   eventsSinceDream: 0,
   completedThreadIds: [],
   lock: null,
-  lastDreamDiff: null,
 };
 
 const MasterDreamLockJsonSchema = Schema.Struct({
@@ -61,7 +55,6 @@ const MasterDreamStateJsonSchema = Schema.Struct({
   eventsSinceDream: Schema.optional(Schema.Finite),
   completedThreadIds: Schema.optional(Schema.Array(Schema.String)),
   lock: Schema.optional(Schema.NullOr(MasterDreamLockJsonSchema)),
-  lastDreamDiff: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
 const decodeDreamStateJson = Schema.decodeUnknownOption(
@@ -99,18 +92,11 @@ function parseDreamState(raw: string): MasterDreamState {
             : {}),
         }
       : null;
-  const lastDreamDiff =
-    parsed.lastDreamDiff !== null &&
-    parsed.lastDreamDiff !== undefined &&
-    parsed.lastDreamDiff.trim().length > 0
-      ? parsed.lastDreamDiff
-      : null;
   return {
     lastDreamAt: parsed.lastDreamAt ?? null,
     eventsSinceDream: Math.max(parsedEvents, completedThreadIds.length),
     completedThreadIds,
     lock,
-    lastDreamDiff,
   };
 }
 
@@ -156,7 +142,7 @@ export function makeMasterMemoryDream(deps: {
     appendChangeHistoryUnlocked,
     advanceInFlightSnapshotsUnlocked,
   } = deps;
-  // Pre-dream file snapshots keyed by normalized masterRoot for computing previous-dream diffs.
+  // Pre-dream file snapshots keyed by normalized masterRoot for recording Dream change history.
   const activeDreamSnapshots = new Map<string, ReadonlyMap<string, string>>();
 
   const readDreamStateUnlocked = Effect.fn("MasterMemoryService.readDreamStateUnlocked")(function* (
@@ -297,17 +283,14 @@ export function makeMasterMemoryDream(deps: {
     masterRoot: string,
     ownerThreadId?: ThreadId,
   ) {
-    return yield* withMasterRootLock(
+    yield* withMasterRootLock(
       masterRoot,
       Effect.gen(function* () {
         const now = yield* DateTime.now;
         const nowMs = DateTime.toEpochMillis(now);
         const current = yield* readDreamStateUnlocked(masterRoot);
         if (lockHeldByOther(current.lock, ownerThreadId, nowMs)) {
-          return {
-            lastDreamAt: current.lastDreamAt,
-            lastDreamDiff: current.lastDreamDiff,
-          };
+          return;
         }
         const snapshot = yield* snapshotMasterTrackedFiles({ fileSystem, path, masterRoot });
         activeDreamSnapshots.set(normalizeWorkspacePathKey(masterRoot, path), snapshot);
@@ -325,10 +308,6 @@ export function makeMasterMemoryDream(deps: {
           },
         };
         yield* writeDreamStateUnlocked(masterRoot, next);
-        return {
-          lastDreamAt: current.lastDreamAt,
-          lastDreamDiff: current.lastDreamDiff,
-        };
       }),
     );
   });
@@ -356,10 +335,6 @@ export function makeMasterMemoryDream(deps: {
           beforeSnapshot === undefined
             ? undefined
             : yield* snapshotMasterTrackedFiles({ fileSystem, path, masterRoot });
-        const lastDreamDiff =
-          beforeSnapshot === undefined || afterSnapshot === undefined
-            ? current.lastDreamDiff
-            : buildDreamFileDiff(beforeSnapshot, afterSnapshot);
         if (beforeSnapshot !== undefined && afterSnapshot !== undefined) {
           const files = buildMasterChangeFiles(beforeSnapshot, afterSnapshot);
           if (files.length > 0) {
@@ -392,7 +367,6 @@ export function makeMasterMemoryDream(deps: {
           eventsSinceDream: remainingIds.length,
           completedThreadIds: remainingIds,
           lock: null,
-          lastDreamDiff,
         });
       }),
     );

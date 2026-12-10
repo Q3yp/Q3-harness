@@ -74,7 +74,7 @@ Run a side consolidation pass across the Master folder without continuing the ac
 
 ## 1. Realign and cleanse first
 Before reading any new threads, bring the existing Master folder back into clean alignment with the Constitution so subsequent updates build on a sharp, low-entropy baseline rather than imitating past bloat:
-- Read \`constitution/CONSTITUTION.md\`, \`<previous_dream_diff>\` (if present), and all mutable Master files (\`SOUL.md\`, \`AGENT.md\`, \`USER.md\`, \`MEMORY.md\`, \`memory/*.md\`, \`workflows/*.md\`, and \`subagents/*.md\` if present).
+- Read \`constitution/CONSTITUTION.md\` and all mutable Master files (\`SOUL.md\`, \`AGENT.md\`, \`USER.md\`, \`MEMORY.md\`, \`memory/*.md\`, \`workflows/*.md\`, and \`subagents/*.md\` if present).
 - Audit the existing files along the abstraction gradient (\`SOUL.md\` identity/worldview → \`AGENT.md\` behavior/interaction principles → \`USER.md\` explicit user preferences → \`MEMORY.md\`/\`memory/*.md\` non-derivable facts and missing world knowledge).
 - Relocate misplaced entries, remove cross-layer duplicates (including rules already owned by a Workspace \`AGENTS.md\` or context already provided by the host), strip truisms, single-case patches, inline examples, and code- or git-derivable state, and compress wordy entries into plain, current prose.
 

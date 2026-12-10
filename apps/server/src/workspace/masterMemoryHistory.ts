@@ -36,7 +36,6 @@ export const CHANGE_HISTORY_MAX_ENTRIES = 100;
 export const CHANGE_HISTORY_FILE_PATCH_MAX_BYTES = 32 * 1024;
 export const CHANGE_HISTORY_MAX_TOTAL_BYTES = 512 * 1024;
 const ACTIVE_TURN_SNAPSHOTS_MAX = 32;
-const DREAM_DIFF_MAX_CHARS = 6_000;
 const DREAM_SNAPSHOT_FILE_MAX_BYTES = 64 * 1024;
 const DREAM_ROOT_FILES = ["MEMORY.md", "USER.md", "SOUL.md", "AGENT.md"] as const;
 const DREAM_TRACKED_DIRS = ["memory", "workflows", "subagents"] as const;
@@ -262,7 +261,6 @@ function stripDiffPreamble(patch: string): string {
 function diffSnapshots(
   before: ReadonlyMap<string, string>,
   after: ReadonlyMap<string, string>,
-  options: { readonly context: number; readonly compactDelete?: boolean },
 ): ReadonlyArray<SnapshotDiffItem> {
   const allPaths = Array.from(new Set([...before.keys(), ...after.keys()])).toSorted();
   const items: Array<SnapshotDiffItem> = [];
@@ -272,25 +270,17 @@ function diffSnapshots(
     if (prev === next) continue;
     if (prev === undefined && next !== undefined) {
       const patch = stripDiffPreamble(
-        createTwoFilesPatch("/dev/null", relativePath, "", next, "", "", {
-          context: options.context,
-        }),
+        createTwoFilesPatch("/dev/null", relativePath, "", next, "", "", { context: 3 }),
       );
       items.push({ relativePath, status: "added", patch });
     } else if (prev !== undefined && next === undefined) {
-      const patch = options.compactDelete
-        ? `--- ${relativePath}\n+++ /dev/null (deleted)`
-        : stripDiffPreamble(
-            createTwoFilesPatch(relativePath, "/dev/null", prev, "", "", "", {
-              context: options.context,
-            }),
-          );
+      const patch = stripDiffPreamble(
+        createTwoFilesPatch(relativePath, "/dev/null", prev, "", "", "", { context: 3 }),
+      );
       items.push({ relativePath, status: "deleted", patch });
     } else if (prev !== undefined && next !== undefined) {
       const patch = stripDiffPreamble(
-        createTwoFilesPatch(relativePath, relativePath, prev, next, "", "", {
-          context: options.context,
-        }),
+        createTwoFilesPatch(relativePath, relativePath, prev, next, "", "", { context: 3 }),
       );
       items.push({ relativePath, status: "modified", patch });
     }
@@ -298,12 +288,12 @@ function diffSnapshots(
   return items;
 }
 
-/** Builds structured per-file unified diffs between two Master file snapshots (without 6KB truncation). */
+/** Builds structured per-file unified diffs between two Master file snapshots. */
 export function buildMasterChangeFiles(
   before: ReadonlyMap<string, string>,
   after: ReadonlyMap<string, string>,
 ): ReadonlyArray<MasterChangeFileDiff> {
-  return diffSnapshots(before, after, { context: 3 }).map(({ relativePath, status, patch }) => {
+  return diffSnapshots(before, after).map(({ relativePath, status, patch }) => {
     const capped = capFilePatch(patch);
     const counts = countUnifiedPatchLines(capped);
     return {
@@ -314,24 +304,6 @@ export function buildMasterChangeFiles(
       patch: capped,
     };
   });
-}
-
-/**
- * Computes a compact unified diff of Master's mutable memory/workflow/subagent markdown files between
- * two snapshots so a subsequent (or queued) `/dream` pass sees what the previous pass changed.
- */
-export function buildDreamFileDiff(
-  before: ReadonlyMap<string, string>,
-  after: ReadonlyMap<string, string>,
-  maxChars: number = DREAM_DIFF_MAX_CHARS,
-): string | null {
-  const sections = diffSnapshots(before, after, { context: 1, compactDelete: true }).map(
-    (entry) => entry.patch,
-  );
-  if (sections.length === 0) return null;
-  const combined = sections.join("\n\n").trim();
-  if (combined.length <= maxChars) return combined;
-  return `${combined.slice(0, maxChars)}\n... [truncated]`;
 }
 
 export const snapshotMasterTrackedFiles = Effect.fn("MasterMemoryService.snapshotTrackedFiles")(

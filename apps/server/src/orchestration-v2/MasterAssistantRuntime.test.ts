@@ -570,7 +570,6 @@ it.effect(
                 eventsSinceDream: recordedTaskIds.length,
                 completedThreadIds: [...recordedTaskIds],
                 lock: null,
-                lastDreamDiff: null,
               };
             }),
           tryAcquireDreamLock: () => Effect.succeed(recordedTaskIds.length >= 1),
@@ -973,7 +972,6 @@ it.effect(
                 eventsSinceDream: recordedTaskIds.length,
                 completedThreadIds: [...recordedTaskIds],
                 lock: null,
-                lastDreamDiff: null,
               };
             }),
           tryAcquireDreamLock: () => Effect.succeed(false),
@@ -1247,7 +1245,6 @@ it.effect(
               eventsSinceDream: 5,
               completedThreadIds: [],
               lock: null,
-              lastDreamDiff: null,
             }),
           tryAcquireDreamLock: () =>
             Effect.sync(() => {
