@@ -358,23 +358,23 @@ export function SidebarMasterSlot({
 
         {isMasterDraftRouteActive ? (
           <li className="flex h-8 shrink-0 list-none items-center gap-0.5">
-            <div className="flex h-7 min-w-0 flex-1 items-center gap-0.5">
-              {hasAnyGroupedMaster ? <span className="h-6 w-5 shrink-0" aria-hidden /> : null}
-              <div
-                data-testid="sidebar-master-draft-row"
-                aria-current="page"
-                className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md bg-sidebar-row-active px-1.5 text-left text-xs font-medium text-sidebar-foreground"
-              >
-                <BotIcon className="size-3.5 shrink-0 text-sidebar-foreground" aria-hidden />
-                <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate">
-                  <span className="truncate">{gt`Master`}</span>
-                  {totalInstances > 1 ? (
-                    <span className="shrink-0 font-mono text-2xs font-normal text-sidebar-muted-foreground/80">
-                      #{masterThreads.length + 1}
-                    </span>
-                  ) : null}
-                </span>
-              </div>
+            <div
+              data-testid="sidebar-master-draft-row"
+              aria-current="page"
+              className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md bg-sidebar-row-active px-1.5 text-left text-xs font-medium text-sidebar-foreground"
+            >
+              {hasAnyGroupedMaster ? (
+                <span className="-ml-0.5 h-5 w-4 shrink-0" aria-hidden />
+              ) : null}
+              <BotIcon className="size-3.5 shrink-0 text-sidebar-foreground" aria-hidden />
+              <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate">
+                <span className="truncate">{gt`Master`}</span>
+                {totalInstances > 1 ? (
+                  <span className="shrink-0 font-mono text-2xs font-normal text-sidebar-muted-foreground/80">
+                    #{masterThreads.length + 1}
+                  </span>
+                ) : null}
+              </span>
             </div>
             {masterThreads.length === 0 ? newMasterButton : null}
           </li>

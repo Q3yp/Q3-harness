@@ -331,149 +331,177 @@ export function SidebarThreadGroup(props: {
       }}
     >
       {masterHead ? (
-        <div className="flex h-7 min-w-0 flex-1 items-center gap-0.5">
-          {masterHead.childCount > 0 ? (
-            <button
-              type="button"
-              data-testid={`sidebar-master-group-toggle-${group.id}`}
-              aria-expanded={!collapsed}
-              aria-label={
-                collapsed
-                  ? gt`Expand ${{ name: masterHead.ariaLabel }}`
-                  : gt`Collapse ${{ name: masterHead.ariaLabel }}`
-              }
-              onClick={props.onToggle}
-              className="flex h-6 w-5 shrink-0 cursor-pointer items-center justify-center rounded text-icon-muted transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-            >
-              <ChevronDownIcon
-                className={cn("size-3 shrink-0 transition-transform", collapsed && "-rotate-90")}
-              />
-            </button>
-          ) : masterHead.reserveToggleSlot ? (
-            <span className="h-6 w-5 shrink-0" aria-hidden />
-          ) : null}
-          {masterHead.isRenaming ? (
-            <div className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md bg-sidebar-row-active px-1.5">
-              <BotIcon className="size-3.5 shrink-0 text-sidebar-muted-foreground" aria-hidden />
-              <input
-                type="text"
-                autoFocus
-                value={masterHead.renamingTitle}
-                onChange={(event) => masterHead.onRenameTitleChange(event.target.value)}
-                onBlur={masterHead.onCommitRename}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    masterHead.onCommitRename();
-                  } else if (event.key === "Escape") {
-                    event.preventDefault();
-                    masterHead.onCancelRename();
-                  }
-                }}
-                aria-label={gt`Rename Master session`}
-                className="min-w-0 flex-1 bg-transparent text-xs font-medium text-sidebar-foreground outline-none"
-              />
-            </div>
-          ) : (
-            <button
-              type="button"
-              data-sidebar-row={id}
-              aria-label={masterHead.ariaLabel}
-              aria-current={masterHead.isActive ? "page" : undefined}
-              onClick={masterHead.onSelect}
-              onDoubleClick={(event) => {
-                if (
-                  !props.canEdit ||
-                  event.metaKey ||
-                  event.ctrlKey ||
-                  event.shiftKey ||
-                  event.altKey
-                ) {
-                  return;
+        masterHead.isRenaming ? (
+          <div className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md bg-sidebar-row-active px-1.5">
+            {masterHead.childCount > 0 || masterHead.reserveToggleSlot ? (
+              <span className="h-5 w-4 shrink-0" aria-hidden />
+            ) : null}
+            <BotIcon className="size-3.5 shrink-0 text-sidebar-muted-foreground" aria-hidden />
+            <input
+              type="text"
+              autoFocus
+              value={masterHead.renamingTitle}
+              onChange={(event) => masterHead.onRenameTitleChange(event.target.value)}
+              onBlur={masterHead.onCommitRename}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  masterHead.onCommitRename();
+                } else if (event.key === "Escape") {
+                  event.preventDefault();
+                  masterHead.onCancelRename();
                 }
-                event.preventDefault();
-                masterHead.onRenameThread();
               }}
-              className={cn(
-                "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-left text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                masterHead.isActive
-                  ? "bg-sidebar-row-active text-sidebar-foreground"
-                  : active
-                    ? "text-thread-group hover:bg-sidebar-row-hover"
-                    : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-              )}
-            >
-              <BotIcon
-                className={cn(
-                  "size-3.5 shrink-0",
-                  masterHead.statusBadge?.icon === "working"
-                    ? "text-info-foreground"
-                    : masterHead.isActive
-                      ? "text-sidebar-foreground"
-                      : "text-sidebar-muted-foreground",
-                )}
-                aria-hidden
-              />
-              <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate">
-                {masterHead.label}
-              </span>
-              {masterHead.statusBadge ? (
-                <span
-                  data-master-status-badge={masterHead.statusBadge.icon}
-                  aria-label={masterHead.statusBadge.label}
-                  className={cn(
-                    "inline-flex shrink-0 items-center gap-1 text-2xs font-medium",
-                    masterHead.statusBadge.className,
-                  )}
-                >
-                  <TopStatusIcon icon={masterHead.statusBadge.icon} className="size-3" />
-                  {masterHead.canOneClickSettle &&
-                  props.canSettle &&
-                  masterHead.statusBadge.icon === "done" ? null : (
-                    <span>{masterHead.statusBadge.label}</span>
-                  )}
-                </span>
-              ) : null}
-            </button>
-          )}
-          {masterHead.childCount > 0 ? (
-            <button
-              type="button"
-              aria-expanded={!collapsed}
-              aria-label={
-                collapsed
-                  ? gt`Expand ${{ name: masterHead.ariaLabel }}`
-                  : gt`Collapse ${{ name: masterHead.ariaLabel }}`
-              }
-              onClick={props.onToggle}
-              className="flex h-6 min-w-4 shrink-0 cursor-pointer items-center justify-center rounded px-1 text-2xs font-normal text-secondary-label tabular-nums transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-            >
-              {masterHead.childCount}
-            </button>
-          ) : null}
-          {masterHead.canOneClickSettle && props.canSettle ? (
-            <SharedTooltipTrigger
-              side="right"
-              label={masterHead.childCount > 0 ? <T>Settle group</T> : <T>Settle thread</T>}
-              render={
-                <button
-                  type="button"
-                  data-testid={`sidebar-master-settle-${group.id}`}
-                  aria-label={masterHead.childCount > 0 ? gt`Settle group` : gt`Settle thread`}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    props.onSettle();
-                  }}
-                  className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-2xs font-medium text-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                >
-                  <CheckIcon className="size-3 shrink-0" aria-hidden />
-                  <T>Settle</T>
-                </button>
-              }
+              aria-label={gt`Rename Master session`}
+              className="min-w-0 flex-1 bg-transparent text-xs font-medium text-sidebar-foreground outline-none"
             />
-          ) : null}
-        </div>
+          </div>
+        ) : (
+          (() => {
+            const showSettle = masterHead.canOneClickSettle && props.canSettle;
+            return (
+              <div
+                role="button"
+                tabIndex={0}
+                data-sidebar-row={id}
+                aria-label={masterHead.ariaLabel}
+                aria-current={masterHead.isActive ? "page" : undefined}
+                onClick={masterHead.onSelect}
+                onDoubleClick={(event) => {
+                  if (
+                    !props.canEdit ||
+                    event.metaKey ||
+                    event.ctrlKey ||
+                    event.shiftKey ||
+                    event.altKey ||
+                    (event.target instanceof Element &&
+                      event.target.closest("button, a, input") !== null)
+                  ) {
+                    return;
+                  }
+                  event.preventDefault();
+                  masterHead.onRenameThread();
+                }}
+                onKeyDown={(event) => {
+                  if (event.target !== event.currentTarget) return;
+                  if (event.key === "F2" && props.canEdit) {
+                    event.preventDefault();
+                    masterHead.onRenameThread();
+                    return;
+                  }
+                  if (event.key !== "Enter" && event.key !== " ") return;
+                  event.preventDefault();
+                  masterHead.onSelect();
+                }}
+                className={cn(
+                  "group/master-row relative flex h-7 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-left text-xs font-medium outline-none select-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  masterHead.isActive
+                    ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
+                    : active
+                      ? "text-thread-group hover:bg-sidebar-row-hover"
+                      : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                )}
+              >
+                {masterHead.childCount > 0 ? (
+                  <button
+                    type="button"
+                    data-testid={`sidebar-master-group-toggle-${group.id}`}
+                    aria-expanded={!collapsed}
+                    aria-label={
+                      collapsed
+                        ? gt`Expand ${{ name: masterHead.ariaLabel }}`
+                        : gt`Collapse ${{ name: masterHead.ariaLabel }}`
+                    }
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      props.onToggle();
+                    }}
+                    className="-ml-0.5 flex h-5 w-4 shrink-0 cursor-pointer items-center justify-center rounded text-icon-muted transition-colors hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  >
+                    <ChevronDownIcon
+                      className={cn(
+                        "size-3 shrink-0 transition-transform",
+                        collapsed && "-rotate-90",
+                      )}
+                    />
+                  </button>
+                ) : masterHead.reserveToggleSlot ? (
+                  <span className="-ml-0.5 h-5 w-4 shrink-0" aria-hidden />
+                ) : null}
+                <BotIcon
+                  className={cn(
+                    "size-3.5 shrink-0",
+                    masterHead.statusBadge?.icon === "working"
+                      ? "text-info-foreground"
+                      : masterHead.isActive
+                        ? "text-sidebar-foreground"
+                        : "text-sidebar-muted-foreground",
+                  )}
+                  aria-hidden
+                />
+                <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate">
+                  {masterHead.label}
+                </span>
+                {masterHead.statusBadge || showSettle ? (
+                  <span className="group/master-status-slot ml-auto grid h-5 shrink-0 items-center justify-items-end [&>*]:col-start-1 [&>*]:row-start-1">
+                    {masterHead.statusBadge ? (
+                      <span
+                        data-master-status-badge={masterHead.statusBadge.icon}
+                        aria-label={masterHead.statusBadge.label}
+                        className={cn(
+                          "inline-flex shrink-0 items-center gap-1 text-2xs font-medium transition-opacity",
+                          masterHead.statusBadge.className,
+                          showSettle &&
+                            "group-any-hover/master-row:pointer-events-none group-any-hover/master-row:opacity-0 group-has-[:focus-visible]/master-status-slot:pointer-events-none group-has-[:focus-visible]/master-status-slot:opacity-0",
+                        )}
+                      >
+                        <TopStatusIcon icon={masterHead.statusBadge.icon} className="size-3" />
+                        <span>{masterHead.statusBadge.label}</span>
+                      </span>
+                    ) : null}
+                    {showSettle ? (
+                      <SharedTooltipTrigger
+                        side="right"
+                        label={
+                          masterHead.childCount > 0 ? <T>Settle group</T> : <T>Settle thread</T>
+                        }
+                        render={
+                          <button
+                            type="button"
+                            data-testid={`sidebar-master-settle-${group.id}`}
+                            aria-label={
+                              masterHead.childCount > 0 ? gt`Settle group` : gt`Settle thread`
+                            }
+                            onClick={(event) => {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              props.onSettle();
+                            }}
+                            className="pointer-events-none inline-flex h-5 cursor-pointer items-center gap-1 rounded px-1 text-2xs font-medium text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-any-hover/master-row:pointer-events-auto group-any-hover/master-row:opacity-100"
+                          >
+                            <CheckIcon className="size-3 shrink-0" aria-hidden />
+                            <T>Settle</T>
+                          </button>
+                        }
+                      />
+                    ) : null}
+                  </span>
+                ) : null}
+                {masterHead.childCount > 0 ? (
+                  <span
+                    data-master-child-count={masterHead.childCount}
+                    className={cn(
+                      "min-w-3.5 shrink-0 text-right text-2xs font-normal text-secondary-label tabular-nums",
+                      !(masterHead.statusBadge || showSettle) && "ml-auto",
+                    )}
+                  >
+                    {masterHead.childCount}
+                  </span>
+                ) : null}
+              </div>
+            );
+          })()
+        )
       ) : (
         <button
           type="button"
