@@ -177,12 +177,9 @@ it.effect("scaffolds master assistant files once without overwriting user edits"
       assert.isTrue(Option.isSome(readConstitution));
       if (Option.isSome(readConstitution)) {
         assert.include(readConstitution.value.content, "# Master Constitution");
-        assert.include(readConstitution.value.content, "## 4. Evolving `AGENT.md`");
+        assert.include(readConstitution.value.content, "## 7. What and How to Update");
       }
-      assert.include(
-        yield* fs.readFileString(dreamPath),
-        "## 3. Realign against the Constitution and consolidate",
-      );
+      assert.include(yield* fs.readFileString(dreamPath), "## 1. Realign and cleanse first");
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(NodeServices.layer)),
 );

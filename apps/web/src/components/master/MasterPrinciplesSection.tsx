@@ -5,29 +5,29 @@ import { LockIcon } from "lucide-react";
 import { EditableMarkdownSurface } from "../files/EditableMarkdownSurface";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 
-export type CorePrincipleRelativePath = "AGENT.md" | "USER.md" | "SOUL.md";
+export type CorePrincipleRelativePath = "SOUL.md" | "AGENT.md" | "USER.md";
 
 interface CorePrincipleSpec {
-  readonly id: "agent" | "user" | "soul";
+  readonly id: "soul" | "agent" | "user";
   readonly relativePath: CorePrincipleRelativePath;
 }
 
 export const CORE_PRINCIPLES: ReadonlyArray<CorePrincipleSpec> = [
+  { id: "soul", relativePath: "SOUL.md" },
   { id: "agent", relativePath: "AGENT.md" },
   { id: "user", relativePath: "USER.md" },
-  { id: "soul", relativePath: "SOUL.md" },
 ];
 
 export const CONSTITUTION_PATH = "constitution/CONSTITUTION.md";
 
 function principleLabel(id: CorePrincipleSpec["id"]) {
   switch (id) {
-    case "agent":
-      return <T>Judgment principles</T>;
-    case "user":
-      return <T>Collaboration preferences</T>;
     case "soul":
-      return <T>Tone & style</T>;
+      return <T>Identity & worldview</T>;
+    case "agent":
+      return <T>Behavior principles</T>;
+    case "user":
+      return <T>User preferences</T>;
   }
 }
 
@@ -90,7 +90,7 @@ export function MasterPrinciplesSection(props: {
           value={[props.activePath]}
           onValueChange={(values) => {
             const next = values[0];
-            if (next === "AGENT.md" || next === "USER.md" || next === "SOUL.md") {
+            if (next === "SOUL.md" || next === "AGENT.md" || next === "USER.md") {
               props.onSelectPath(next);
             }
           }}

@@ -134,15 +134,19 @@ describe("buildRuntimeInstructions", () => {
       "Master root: /home/user/.t3/master. Constitution file: /home/user/.t3/master/constitution/CONSTITUTION.md.",
     );
     assert.include(withMaster, "?embed=reply");
-    assert.include(withMaster, "## 1. Execution boundary");
+    assert.include(withMaster, "## 1. Core Values");
+    assert.include(withMaster, "## 4. Three Boundaries");
     assert.include(withMaster, "t3_thread_launch");
-    assert.include(withMaster, "delegate_task");
-    assert.include(withMaster, "workflows/");
-    assert.include(withMaster, "## 3. File ownership");
-    assert.include(withMaster, "## 4. Evolving `AGENT.md`");
-    assert.include(withMaster, "Write only what models get wrong");
-    assert.include(withMaster, "recalled patterns bias continuation");
-    assert.include(withMaster, "Only the user or Q3-harness version upgrades modify");
+    assert.include(withMaster, "delegates or native subagents");
+    assert.include(withMaster, "workflows/*.md");
+    assert.include(withMaster, "## 5. First Principles of Master's Instructions");
+    assert.include(withMaster, "## 7. What and How to Update");
+    assert.include(withMaster, "Principles over concrete constraints.");
+    assert.include(withMaster, "Active context biases continuation.");
+    assert.include(
+      withMaster,
+      "This document is modified only by the user or by Q3-harness version upgrades.",
+    );
     assert.include(withMaster, "</master_assistant>");
     assert.notInclude(single, "<master_assistant>");
 
@@ -164,7 +168,7 @@ describe("buildRuntimeInstructions", () => {
       "Constitution file: /home/user/.t3/master/constitution/CONSTITUTION.md.",
     );
     assert.include(withCustomConstitution, "# Custom Constitution\nOnly orchestrate.");
-    assert.notInclude(withCustomConstitution, "## 2. Orchestration and feedback loop");
+    assert.notInclude(withCustomConstitution, "## 4. Three Boundaries");
   });
 
   it("chunks Master Constitution sections under Codex's 4,000-byte additionalContext entry cap", () => {

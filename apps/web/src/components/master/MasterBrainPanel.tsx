@@ -32,7 +32,7 @@ const SUBAGENT_TEMPLATE = `---\nname: \ndescription: \nisolation: shared\nreadOn
 const WORKFLOW_TEMPLATE = `---\nname: \ndescription: \nsubagents: []\n---\n\n1. \n`;
 
 function isCorePrinciplePath(value: string | undefined): value is CorePrincipleRelativePath {
-  return value === "AGENT.md" || value === "USER.md" || value === "SOUL.md";
+  return value === "SOUL.md" || value === "AGENT.md" || value === "USER.md";
 }
 
 function isChangeBadgeBucket(section: MasterBrainSection): section is MasterChangeBadgeBucket {
@@ -82,7 +82,7 @@ export function MasterBrainPanel(props: {
   );
 
   const [activePrinciplePath, setActivePrinciplePath] =
-    useState<CorePrincipleRelativePath>("AGENT.md");
+    useState<CorePrincipleRelativePath>("SOUL.md");
 
   const [selectedMemoryPath, setSelectedMemoryPath] = useState<string | null>(null);
   const [creatingMemory, setCreatingMemory] = useState(false);

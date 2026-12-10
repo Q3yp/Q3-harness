@@ -6,11 +6,11 @@ import type { MasterMemoryUpdate } from "./masterMemoryFrontmatter";
 function updateLabel(update: MasterMemoryUpdate) {
   switch (update.kind) {
     case "principles":
-      return <T>Updated judgment principles</T>;
+      return <T>Updated behavior principles</T>;
     case "preferences":
-      return <T>Updated collaboration preferences</T>;
+      return <T>Updated user preferences</T>;
     case "persona":
-      return <T>Updated communication style</T>;
+      return <T>Updated identity & worldview</T>;
     case "index":
       return <T>Updated memory index</T>;
     case "workflow":
