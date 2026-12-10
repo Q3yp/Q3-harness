@@ -1524,26 +1524,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ),
     ),
   );
-  const {
-    outlines,
-    groupOutlines,
-    groupOutlinesByGroup,
-    collapsedGroupIds,
-    toggleGroup,
-    orderedThreadKeys,
-  } = useSidebarOutlines({
-    sections: [
-      ["pinned", pinnedThreads],
-      ["active", projectFolders === null ? activeThreads : []],
-      ["working", workingShelfExpanded ? visibleWorkingThreads : []],
-      ["snoozed", snoozedShelfExpanded ? visibleSnoozedThreads : []],
-      ["settled", settledShelfExpanded ? renderedSettledThreads : []],
-    ],
-    routeKey: routeRowThreadKey,
-    threadKeys: allOrderedThreadKeys,
-    projects: logicalProjectKeys,
-    settledThreads,
-  });
+  const { outlines, groupOutlines, groupOutlinesByGroup, toggleGroup, orderedThreadKeys } =
+    useSidebarOutlines({
+      sections: [
+        ["pinned", pinnedThreads],
+        ["active", projectFolders === null ? activeThreads : []],
+        ["working", workingShelfExpanded ? visibleWorkingThreads : []],
+        ["snoozed", snoozedShelfExpanded ? visibleSnoozedThreads : []],
+        ["settled", settledShelfExpanded ? renderedSettledThreads : []],
+      ],
+      routeKey: routeRowThreadKey,
+      threadKeys: allOrderedThreadKeys,
+      projects: logicalProjectKeys,
+      settledThreads,
+    });
   // Unpin group also covers pinned members the outline hides (other projects, snoozed, settled),
   // since any of them would bring the group back to Pinned.
   const pinnedThreadsByGroup = threadGroups(
@@ -3980,7 +3974,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   )
                 }
                 isOpening={isOpeningMaster}
-                collapsedGroupIds={collapsedGroupIds}
                 logicalProjectKeys={logicalProjectKeys}
                 timestampFormat={timestampFormat}
                 snoozeNow={snoozeNow}
@@ -3995,7 +3988,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   if (isMobile) setOpenMobile(false);
                   void createNewMaster();
                 }}
-                onToggleGroup={toggleGroup}
                 onSettleThreads={(threadKeys) => {
                   const targets = threadKeys.flatMap((key) => {
                     const candidate = threads.find((entry) => threadShellKey(entry) === key);

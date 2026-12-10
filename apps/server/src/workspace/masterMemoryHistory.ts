@@ -41,6 +41,51 @@ const DREAM_SNAPSHOT_FILE_MAX_BYTES = 64 * 1024;
 const DREAM_ROOT_FILES = ["MEMORY.md", "USER.md", "SOUL.md", "AGENT.md"] as const;
 const DREAM_TRACKED_DIRS = ["memory", "workflows", "subagents"] as const;
 
+/**
+ * Deduplicates legacy change-history records that share the same `(kind, runId)`,
+ * merging per-file diffs by path (newer record wins per path) while keeping chronological order.
+ */
+export function dedupeChangeHistoryEntries(
+  entries: ReadonlyArray<MasterChangeHistoryEntry>,
+): ReadonlyArray<MasterChangeHistoryEntry> {
+  const deduped: Array<MasterChangeHistoryEntry> = [];
+  const indexByRunKey = new Map<string, number>();
+
+  for (const entry of entries) {
+    if (entry.runId === undefined) {
+      deduped.push(entry);
+      continue;
+    }
+    const key = `${entry.kind}\0${entry.runId}`;
+    const existingIndex = indexByRunKey.get(key);
+    if (existingIndex === undefined) {
+      indexByRunKey.set(key, deduped.length);
+      deduped.push(entry);
+      continue;
+    }
+    const existing = deduped[existingIndex]!;
+    const mergedFilesByPath = new Map<string, MasterChangeFileDiff>();
+    for (const file of existing.files) {
+      mergedFilesByPath.set(file.path.toLowerCase(), file);
+    }
+    for (const file of entry.files) {
+      mergedFilesByPath.set(file.path.toLowerCase(), file);
+    }
+    deduped[existingIndex] = {
+      ...existing,
+      ...entry,
+      ...((entry.threadId ?? existing.threadId)
+        ? { threadId: entry.threadId ?? existing.threadId }
+        : {}),
+      ...((entry.summary ?? existing.summary)
+        ? { summary: entry.summary ?? existing.summary }
+        : {}),
+      files: Array.from(mergedFilesByPath.values()),
+    };
+  }
+  return deduped;
+}
+
 const decodeChangeHistoryLine = Schema.decodeUnknownOption(
   Schema.fromJsonString(MasterChangeHistoryEntry),
 );
@@ -403,7 +448,7 @@ export function makeMasterMemoryHistory(deps: {
           entries.push(decoded.value);
         }
       }
-      return entries;
+      return dedupeChangeHistoryEntries(entries);
     },
   );
 

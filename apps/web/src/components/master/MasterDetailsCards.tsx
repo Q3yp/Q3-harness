@@ -11,7 +11,7 @@ import {
   WorkflowIcon,
   type LucideIcon,
 } from "lucide-react";
-import { memo, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 
 import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
@@ -32,6 +32,7 @@ import {
 } from "../chat/threadDetailsPanelStyles";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
+  filterChangeHistoryForBucket,
   resolveBucketUnreadState,
   selectBucketSeenAtMs,
   useMasterChangeBadgeStore,
@@ -189,19 +190,55 @@ export const MasterDetailsCards = memo(function MasterDetailsCards(props: {
     dream: resolveBucketUnreadState(changeHistory, "dream", dreamSeenAt),
   } as const;
 
+  const [dreamSessionsExpanded, setDreamSessionsExpanded] = useState(false);
+
   const dreamSessions = deriveMasterDreamSessions({
     dreamShells,
     changeHistory,
     fallbackTitle: gt`Dream consolidation`,
   });
-  const visibleDreamSessions = dreamSessions.slice(0, MAX_DREAM_SESSIONS_VISIBLE);
-  const hiddenDreamSessionCount = Math.max(0, dreamSessions.length - visibleDreamSessions.length);
+  const hasOverflowDreamSessions = dreamSessions.length > MAX_DREAM_SESSIONS_VISIBLE;
+  const visibleDreamSessions = dreamSessionsExpanded
+    ? dreamSessions
+    : dreamSessions.slice(0, MAX_DREAM_SESSIONS_VISIBLE);
+  const hiddenDreamSessionCount = Math.max(0, dreamSessions.length - MAX_DREAM_SESSIONS_VISIBLE);
+  const dreamChanges = filterChangeHistoryForBucket(changeHistory, "dream");
+  const latestDreamChange = unreadByBucket.dream.latestEntry ?? dreamChanges[0] ?? null;
 
   const openDreamThread = (dreamThreadId: ThreadId) => {
     useRightPanelStore.getState().openThread(masterThreadRef, dreamThreadId);
   };
 
   const openFooterBucket = (bucket: MasterChangeBadgeBucket) => {
+    if (bucket === "dream") {
+      const unread = unreadByBucket.dream;
+      if (unread.hasUnread && unread.latestEntry !== null) {
+        markBucketSeen(props.environmentId, "dream", unread.latestAtMs);
+        props.onOpenMasterInspector({
+          section: "dream",
+          showChanges: true,
+          changeId: unread.latestEntry.id,
+          ...(unread.latestEntry.files[0]?.path !== undefined
+            ? { filePath: unread.latestEntry.files[0].path }
+            : {}),
+        });
+        return;
+      }
+      if (latestDreamChange !== null) {
+        props.onOpenMasterInspector({
+          section: "dream",
+          showChanges: true,
+          changeId: latestDreamChange.id,
+          ...(latestDreamChange.files[0]?.path !== undefined
+            ? { filePath: latestDreamChange.files[0].path }
+            : {}),
+        });
+        return;
+      }
+      props.onTriggerMasterDream();
+      return;
+    }
+
     const unread = unreadByBucket[bucket];
     if (unread.hasUnread && unread.latestEntry !== null) {
       markBucketSeen(props.environmentId, bucket, unread.latestAtMs);
@@ -271,8 +308,18 @@ export const MasterDetailsCards = memo(function MasterDetailsCards(props: {
     {
       id: "dream",
       icon: MoonIcon,
-      ariaLabel: unreadByBucket.dream.hasUnread ? gt`Dream (recent updates)` : gt`Dream`,
-      tooltip: unreadByBucket.dream.hasUnread ? <T>Dream · Recent changes</T> : <T>Dream</T>,
+      ariaLabel: unreadByBucket.dream.hasUnread
+        ? gt`Dream (recent updates)`
+        : latestDreamChange !== null
+          ? gt`Dream changes`
+          : gt`Run Dream consolidation`,
+      tooltip: unreadByBucket.dream.hasUnread ? (
+        <T>Dream · Recent changes</T>
+      ) : latestDreamChange !== null ? (
+        <T>Dream changes</T>
+      ) : (
+        <T>Run Dream consolidation</T>
+      ),
       hasUnread: unreadByBucket.dream.hasUnread,
       onClick: () => openFooterBucket("dream"),
     },
@@ -346,14 +393,20 @@ export const MasterDetailsCards = memo(function MasterDetailsCards(props: {
                     />
                   );
                 })}
-                {hiddenDreamSessionCount > 0 ? (
+                {hasOverflowDreamSessions ? (
                   <ThreadDetailsControl
-                    onClick={() => props.onOpenMasterInspector({ section: "dream" })}
+                    data-master-dream-expand-toggle
+                    aria-expanded={dreamSessionsExpanded}
+                    onClick={() => setDreamSessionsExpanded((expanded) => !expanded)}
                   >
                     <span className="text-xs text-muted-foreground">
-                      <T>
-                        +<Var>{hiddenDreamSessionCount}</Var> more
-                      </T>
+                      {dreamSessionsExpanded ? (
+                        <T>Show less</T>
+                      ) : (
+                        <T>
+                          +<Var>{hiddenDreamSessionCount}</Var> more
+                        </T>
+                      )}
                     </span>
                   </ThreadDetailsControl>
                 ) : null}

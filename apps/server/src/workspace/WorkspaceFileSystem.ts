@@ -17,7 +17,11 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { isMasterManagedRelativePath } from "@t3tools/shared/masterPaths";
+import {
+  isMasterAssembledSourceRelativePath,
+  isMasterConstitutionRelativePath,
+  isMasterManagedRelativePath,
+} from "@t3tools/shared/masterPaths";
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -211,10 +215,20 @@ export const make = Effect.gen(function* () {
       ? masterWriteLocks.withLock(normalizeWorkspacePathKey(cwd, path), effect)
       : effect;
 
+  const isMasterRoot = Effect.fnUntraced(function* (cwd: string) {
+    if (masterAssistant === undefined) return false;
+    return yield* masterAssistant.isMasterPath(cwd).pipe(Effect.orElseSucceed(() => false));
+  });
+
   const isMasterManagedWrite = Effect.fnUntraced(function* (cwd: string, relativePath: string) {
     if (masterAssistant === undefined || masterMemory === undefined) return false;
     if (!isMasterManagedRelativePath(relativePath)) return false;
-    return yield* masterAssistant.isMasterPath(cwd).pipe(Effect.orElseSucceed(() => false));
+    return yield* isMasterRoot(cwd);
+  });
+
+  const isMasterConstitutionFile = Effect.fnUntraced(function* (cwd: string, relativePath: string) {
+    if (!isMasterConstitutionRelativePath(relativePath)) return false;
+    return yield* isMasterRoot(cwd);
   });
 
   const toHostPath = (requestedPath: string) =>
@@ -536,12 +550,16 @@ export const make = Effect.gen(function* () {
               new TextDecoder("utf-8", { fatal: true }).decode(fileBytes, { stream: truncated }),
             catch: binaryFileError,
           });
+          const isReadOnlyConstitution = yield* isMasterConstitutionFile(
+            input.cwd,
+            target.relativePath,
+          );
           return {
             relativePath: target.relativePath,
             contents,
             byteLength: truncated ? stat.size : offset,
             truncated,
-            ...(target.outsideRoot ? { readOnly: true } : {}),
+            ...(target.outsideRoot || isReadOnlyConstitution ? { readOnly: true } : {}),
           };
         }),
       (handle) =>
@@ -651,7 +669,21 @@ export const make = Effect.gen(function* () {
     yield* knownWorkspaces.assertContains(input.cwd);
     const target = yield* resolveWriteTarget(input);
     const realTargetPath = target.realTargetPath;
+    if (yield* isMasterConstitutionFile(input.cwd, target.relativePath)) {
+      return yield* new WorkspaceFileSystemOperationError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+        resolvedPath: realTargetPath,
+        operationPath: realTargetPath,
+        operation: "write-file",
+        cause: new Error("Master constitution is read-only and cannot be modified."),
+      });
+    }
     const trackMasterChange = yield* isMasterManagedWrite(input.cwd, target.relativePath);
+    const shouldReassembleAgents =
+      masterAssistant !== undefined &&
+      isMasterAssembledSourceRelativePath(target.relativePath) &&
+      (trackMasterChange || (yield* isMasterRoot(input.cwd)));
     return yield* withMasterWriteLock(
       trackMasterChange,
       input.cwd,
@@ -731,6 +763,9 @@ export const make = Effect.gen(function* () {
         // workspace, and the save would wait for it.
         if (!replacesFile) {
           yield* workspaceEntries.refresh(input.cwd);
+        }
+        if (shouldReassembleAgents && masterAssistant !== undefined) {
+          yield* masterAssistant.assembleAgentsMd.pipe(Effect.ignore);
         }
         if (trackMasterChange && masterMemory !== undefined) {
           yield* masterMemory
@@ -844,6 +879,16 @@ export const make = Effect.gen(function* () {
     yield* knownWorkspaces.assertContains(input.cwd);
     const target = yield* resolveDeleteTarget(input);
     const directTargetPath = target.directTargetPath;
+    if (yield* isMasterConstitutionFile(input.cwd, target.relativePath)) {
+      return yield* new WorkspaceFileSystemOperationError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+        resolvedPath: directTargetPath,
+        operationPath: directTargetPath,
+        operation: "unlink",
+        cause: new Error("Master constitution is read-only and cannot be deleted."),
+      });
+    }
     const stat = yield* Effect.tryPromise({
       try: () =>
         NodeFSP.lstat(directTargetPath).catch((error: NodeJS.ErrnoException) => {
@@ -871,6 +916,10 @@ export const make = Effect.gen(function* () {
       });
     }
     const trackMasterChange = yield* isMasterManagedWrite(input.cwd, target.relativePath);
+    const shouldReassembleAgents =
+      masterAssistant !== undefined &&
+      isMasterAssembledSourceRelativePath(target.relativePath) &&
+      (trackMasterChange || (yield* isMasterRoot(input.cwd)));
     return yield* withMasterWriteLock(
       trackMasterChange,
       input.cwd,
@@ -893,6 +942,9 @@ export const make = Effect.gen(function* () {
             }),
         });
         yield* workspaceEntries.refresh(input.cwd);
+        if (shouldReassembleAgents && masterAssistant !== undefined) {
+          yield* masterAssistant.assembleAgentsMd.pipe(Effect.ignore);
+        }
         if (trackMasterChange && masterMemory !== undefined) {
           yield* masterMemory
             .recordManagedFileChange({

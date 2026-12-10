@@ -4,8 +4,8 @@ import type {
   MasterChangeFileDiff,
   MasterChangeHistoryEntry,
 } from "@t3tools/contracts";
-import { T, useMessages } from "gt-react";
-import { ArrowUpRightIcon, FileDiffIcon } from "lucide-react";
+import { T, useGT, useMessages } from "gt-react";
+import { ArrowUpRightIcon, ChevronLeftIcon, ChevronRightIcon, FileDiffIcon } from "lucide-react";
 
 import { useClientSettings } from "~/hooks/useSettings";
 import { useRenderedAppearance } from "~/hooks/useTheme";
@@ -17,6 +17,7 @@ import { formatDateTimeTimestamp, formatDayAwareTimestamp } from "~/timestampFor
 import { DiffStatLabel } from "../chat/DiffStatLabel";
 import { StyledDiffCodeView } from "../diffs/StyledDiffCodeView";
 import { Button } from "../ui/button";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 
 function changeKindLabel(kind: MasterChangeHistoryEntry["kind"]) {
   switch (kind) {
@@ -39,6 +40,7 @@ export function MasterDiffSection(props: {
   readonly onSelectFile: (filePath: string) => void;
   readonly onOpenFile: (filePath: string) => void;
 }) {
+  const gt = useGT();
   const messages = useMessages();
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
   const resolvedTheme = useRenderedAppearance();
@@ -52,6 +54,11 @@ export function MasterDiffSection(props: {
       : props.activeInlineDiff !== null
         ? null
         : (props.changeHistory[0] ?? null);
+
+  const activeHistoryIndex =
+    activeHistoryEntry !== null
+      ? props.changeHistory.findIndex((entry) => entry.id === activeHistoryEntry.id)
+      : -1;
 
   const sourceThreadShell = useQuietThreadShell(
     activeHistoryEntry?.threadId
@@ -102,36 +109,16 @@ export function MasterDiffSection(props: {
         }))
       : null;
 
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="shrink-0 space-y-3 border-b border-border/60 p-4 pb-3">
-        {props.changeHistory.length > 1 ? (
-          <div className="flex flex-wrap items-center gap-1">
-            {props.changeHistory.slice(0, 6).map((entry) => {
-              const selected = activeHistoryEntry?.id === entry.id;
-              return (
-                <Button
-                  key={entry.id}
-                  size="micro"
-                  variant={selected ? "secondary" : "ghost-muted"}
-                  onClick={() => props.onSelectChange(entry.id, entry.files[0]?.path ?? null)}
-                >
-                  <span>
-                    {changeKindLabel(entry.kind)} ·{" "}
-                    {formatDayAwareTimestamp(
-                      entry.createdAt,
-                      timestampFormat,
-                      undefined,
-                      undefined,
-                      messages,
-                    )}
-                  </span>
-                </Button>
-              );
-            })}
-          </div>
-        ) : null}
+  const showHistorySwitcher = activeHistoryEntry !== null && props.changeHistory.length > 1;
+  const newerEntry = activeHistoryIndex > 0 ? props.changeHistory[activeHistoryIndex - 1] : null;
+  const olderEntry =
+    activeHistoryIndex >= 0 && activeHistoryIndex < props.changeHistory.length - 1
+      ? props.changeHistory[activeHistoryIndex + 1]
+      : null;
 
+  return (
+    <div className="flex min-h-0 flex-1 flex-col" data-master-diff-view="true">
+      <div className="shrink-0 space-y-2 border-b border-border/60 px-4 py-3">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 space-y-0.5">
             <div className="flex items-center gap-2 text-sm font-medium text-foreground">
@@ -161,22 +148,100 @@ export function MasterDiffSection(props: {
             </div>
           </div>
 
-          {activeDiffFile.status !== "deleted" ? (
-            <Button
-              variant="outline"
-              size="xs"
-              onClick={() => props.onOpenFile(activeDiffFile.path)}
-            >
-              <span>
-                <T>Open file</T>
-              </span>
-              <ArrowUpRightIcon aria-hidden />
-            </Button>
-          ) : null}
+          <div className="flex shrink-0 items-center gap-1">
+            {showHistorySwitcher ? (
+              <div
+                className="flex shrink-0 items-center gap-0.5"
+                data-master-diff-history-switcher="true"
+              >
+                <Button
+                  variant="ghost-muted"
+                  size="icon-xs"
+                  disabled={newerEntry === null}
+                  aria-label={gt`Newer change`}
+                  onClick={() => {
+                    if (newerEntry) {
+                      props.onSelectChange(newerEntry.id, newerEntry.files[0]?.path ?? null);
+                    }
+                  }}
+                >
+                  <ChevronLeftIcon aria-hidden />
+                </Button>
+                <Select
+                  value={activeHistoryEntry.id}
+                  onValueChange={(nextId) => {
+                    if (!nextId) return;
+                    const match = props.changeHistory.find((entry) => entry.id === nextId);
+                    if (match) {
+                      props.onSelectChange(match.id, match.files[0]?.path ?? null);
+                    }
+                  }}
+                >
+                  <SelectTrigger
+                    variant="ghost"
+                    size="xs"
+                    aria-label={gt`Select change record`}
+                    className="max-w-36"
+                  >
+                    <SelectValue>
+                      <span className="font-mono text-2xs tabular-nums">
+                        {`${activeHistoryIndex + 1} / ${props.changeHistory.length}`}
+                      </span>
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup align="end" matchTriggerWidth={false}>
+                    {props.changeHistory.map((entry) => (
+                      <SelectItem key={entry.id} value={entry.id}>
+                        <span className="flex items-center gap-1.5 whitespace-nowrap text-xs">
+                          <span>{changeKindLabel(entry.kind)}</span>
+                          <span className="text-muted-foreground">·</span>
+                          <span className="text-muted-foreground">
+                            {formatDayAwareTimestamp(
+                              entry.createdAt,
+                              timestampFormat,
+                              undefined,
+                              undefined,
+                              messages,
+                            )}
+                          </span>
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+                <Button
+                  variant="ghost-muted"
+                  size="icon-xs"
+                  disabled={olderEntry === null}
+                  aria-label={gt`Older change`}
+                  onClick={() => {
+                    if (olderEntry) {
+                      props.onSelectChange(olderEntry.id, olderEntry.files[0]?.path ?? null);
+                    }
+                  }}
+                >
+                  <ChevronRightIcon aria-hidden />
+                </Button>
+              </div>
+            ) : null}
+
+            {activeDiffFile.status !== "deleted" ? (
+              <Button
+                variant="outline"
+                size="xs"
+                onClick={() => props.onOpenFile(activeDiffFile.path)}
+              >
+                <span>
+                  <T>Open file</T>
+                </span>
+                <ArrowUpRightIcon aria-hidden />
+              </Button>
+            ) : null}
+          </div>
         </div>
 
         {activeDiffFiles.length > 1 ? (
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
             {activeDiffFiles.map((file) => {
               const selected = file.path.toLowerCase() === activeDiffFile.path.toLowerCase();
               return (
@@ -184,6 +249,7 @@ export function MasterDiffSection(props: {
                   key={file.path}
                   size="micro"
                   variant={selected ? "secondary" : "outline"}
+                  className="shrink-0"
                   onClick={() => props.onSelectFile(file.path)}
                 >
                   <span className="font-mono">{file.path}</span>

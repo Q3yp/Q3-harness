@@ -128,11 +128,24 @@ export function isMasterManagedRelativePath(relativePath: string): boolean {
   return classifyMasterManagedPath(relativePath) !== null;
 }
 
+/** Returns true when `relativePath` points to the read-only Master Constitution file. */
+export function isMasterConstitutionRelativePath(relativePath: string): boolean {
+  return resolveMasterRelativePath(relativePath)?.toLowerCase() === "constitution/constitution.md";
+}
+
+/** Returns true when `relativePath` is one of the core source files assembled into Master's AGENTS.md. */
+export function isMasterAssembledSourceRelativePath(relativePath: string): boolean {
+  const lower = resolveMasterRelativePath(relativePath)?.toLowerCase();
+  return (
+    lower === "agent.md" || lower === "user.md" || lower === "soul.md" || lower === "memory.md"
+  );
+}
+
 /** Maps any Master workspace-relative file path (including Constitution) to its Inspector section. */
 export function masterSectionForRelativePath(relativePath: string): MasterManagedFileSection {
-  const normalized = resolveMasterRelativePath(relativePath);
-  if (normalized?.toLowerCase() === "constitution/constitution.md") {
+  if (isMasterConstitutionRelativePath(relativePath)) {
     return "constitution";
   }
+  const normalized = resolveMasterRelativePath(relativePath);
   return (normalized !== null ? classifyMasterManagedPath(normalized)?.section : null) ?? "memory";
 }

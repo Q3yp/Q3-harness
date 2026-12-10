@@ -1,18 +1,18 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { groupDifferences } from "@t3tools/client-runtime/state/thread-groups";
-import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import type { ScopedThreadRef, ThreadGroup } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { T, useGT } from "gt-react";
 import { BotIcon, PlusIcon } from "lucide-react";
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 
-import { hasUnseenCompletion } from "../Sidebar.logic";
+import { useUiStateStore } from "~/uiStateStore";
 import type { SnoozePreset } from "../Sidebar.snooze";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarThreadGroup, type SidebarThreadGroupOutline } from "./SidebarThreadGroup";
+import { isMasterGroupFinished, resolveMasterGroupTopStatus } from "./sidebarThreadStatus";
 
 const DEFAULT_MASTER_TITLES = new Set(["", "master", "new thread", "新建会话"]);
 
@@ -30,7 +30,6 @@ interface SidebarMasterSlotProps {
   readonly routeRowThreadKey: string | null;
   readonly isMasterDraftRouteActive: boolean;
   readonly isOpening: boolean;
-  readonly collapsedGroupIds: ReadonlySet<string>;
   readonly logicalProjectKeys: ReadonlyMap<string, string>;
   readonly timestampFormat: TimestampFormat;
   readonly snoozeNow: string;
@@ -42,7 +41,6 @@ interface SidebarMasterSlotProps {
   ) => boolean;
   readonly onOpenMaster: (thread?: EnvironmentThreadShell | null) => void;
   readonly onNewMaster: () => void;
-  readonly onToggleGroup: (groupId: string) => void;
   readonly onSettleThreads: (threadKeys: ReadonlyArray<string>) => void;
   readonly onSnoozeThreads: (
     threads: ReadonlyArray<EnvironmentThreadShell>,
@@ -72,7 +70,6 @@ export function SidebarMasterSlot({
   routeRowThreadKey,
   isMasterDraftRouteActive,
   isOpening,
-  collapsedGroupIds,
   logicalProjectKeys,
   timestampFormat,
   snoozeNow,
@@ -81,7 +78,6 @@ export function SidebarMasterSlot({
   canOperateThreads,
   onOpenMaster,
   onNewMaster,
-  onToggleGroup,
   onSettleThreads,
   onSnoozeThreads,
   onUngroupThreads,
@@ -93,6 +89,14 @@ export function SidebarMasterSlot({
   renderChildRow,
 }: SidebarMasterSlotProps) {
   const gt = useGT();
+  const localLastVisitedByKey = useUiStateStore((state) => state.threadLastVisitedAtById);
+  // Master groups default to collapsed, auto-expand when focused, and auto-collapse when focus leaves.
+  // A manual chevron toggle overrides only while staying on the same route.
+  const [manualToggle, setManualToggle] = useState<{
+    readonly routeKey: string | null;
+    readonly groupId: string;
+    readonly expanded: boolean;
+  } | null>(null);
 
   const newMasterButton = (
     <SharedTooltipTrigger
@@ -219,6 +223,7 @@ export function SidebarMasterSlot({
             id: groupId,
             name: master.title || gt`Master`,
           };
+          const isPrimaryMaster = index === 0;
           const isMasterActive = routeRowThreadKey === masterKey;
           const isChildActive =
             routeRowThreadKey !== null &&
@@ -227,7 +232,16 @@ export function SidebarMasterSlot({
                 scopedThreadKey(scopeThreadRef(child.environmentId, child.id)) ===
                 routeRowThreadKey,
             );
-          const collapsed = children.length > 0 && collapsedGroupIds.has(groupId);
+          const isGroupFocused = isMasterActive || isChildActive;
+          const hasMatchingManualOverride =
+            manualToggle !== null &&
+            manualToggle.routeKey === routeRowThreadKey &&
+            manualToggle.groupId === groupId;
+          const expanded =
+            children.length > 0 &&
+            (hasMatchingManualOverride ? manualToggle.expanded : isGroupFocused);
+          const collapsed = children.length > 0 && !expanded;
+
           const outline: SidebarThreadGroupOutline = {
             id: `group:active:${groupId}`,
             group,
@@ -235,7 +249,7 @@ export function SidebarMasterSlot({
             partial: false,
             section: "active",
             differences: groupDifferences(members, projectKeyFor),
-            active: isMasterActive || isChildActive,
+            active: isGroupFocused,
             collapsed,
             sharedWakeAt: null,
           };
@@ -258,19 +272,20 @@ export function SidebarMasterSlot({
               ) : null}
             </>
           ) : (
-            <>
-              <span className="shrink-0 text-2xs font-normal text-sidebar-muted-foreground/70">
-                {gt`Master`}
-              </span>
-              <span className="shrink-0 text-sidebar-muted-foreground/40" aria-hidden>
-                ·
-              </span>
-              <span className="min-w-0 flex-1 truncate">{trimmedTitle}</span>
-            </>
+            <span className="min-w-0 flex-1 truncate">{trimmedTitle}</span>
           );
 
-          const masterWorking = isThreadWorking(master);
-          const masterUnread = !isMasterActive && hasUnseenCompletion(master);
+          const statusBadge = resolveMasterGroupTopStatus(
+            {
+              master,
+              children,
+              collapsed,
+              activeThreadKey: routeRowThreadKey,
+              localLastVisitedByKey,
+            },
+            gt,
+          );
+          const canOneClickSettle = !isPrimaryMaster && isMasterGroupFinished(members);
 
           return (
             <Fragment key={masterKey}>
@@ -284,7 +299,13 @@ export function SidebarMasterSlot({
                 contextDrag={false}
                 timestampFormat={timestampFormat}
                 snoozeNow={snoozeNow}
-                onToggle={() => onToggleGroup(groupId)}
+                onToggle={() =>
+                  setManualToggle({
+                    routeKey: routeRowThreadKey,
+                    groupId,
+                    expanded: !expanded,
+                  })
+                }
                 onSettle={() =>
                   onSettleThreads(
                     members.map((member) =>
@@ -309,12 +330,15 @@ export function SidebarMasterSlot({
                   childCount: children.length,
                   reserveToggleSlot: hasAnyGroupedMaster,
                   isActive: isMasterActive,
-                  isWorking: masterWorking,
-                  hasUnread: masterUnread,
+                  statusBadge,
+                  canOneClickSettle,
                   isRenaming: renamingThreadKey === masterKey,
                   renamingTitle: renamingThreadKey === masterKey ? renamingTitle : "",
                   hasExplicitGroup: master.group != null,
-                  onSelect: () => onOpenMaster(master),
+                  onSelect: () => {
+                    setManualToggle(null);
+                    onOpenMaster(master);
+                  },
                   onRenameTitleChange,
                   onCommitRename: () => onCommitRename(masterRef, renamingTitle),
                   onCancelRename,
@@ -335,7 +359,7 @@ export function SidebarMasterSlot({
         {isMasterDraftRouteActive ? (
           <li className="flex h-8 shrink-0 list-none items-center gap-0.5">
             <div className="flex h-7 min-w-0 flex-1 items-center gap-0.5">
-              {hasAnyGroupedMaster ? <span className="h-6 w-6 shrink-0" aria-hidden /> : null}
+              {hasAnyGroupedMaster ? <span className="h-6 w-5 shrink-0" aria-hidden /> : null}
               <div
                 data-testid="sidebar-master-draft-row"
                 aria-current="page"

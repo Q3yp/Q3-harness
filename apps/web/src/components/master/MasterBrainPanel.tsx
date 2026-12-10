@@ -1,6 +1,5 @@
-import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { masterSectionForRelativePath } from "@t3tools/shared/masterPaths";
-import { useGT } from "gt-react";
 import { useState } from "react";
 
 import {
@@ -8,13 +7,10 @@ import {
   type MasterBrainSection,
   type MasterInlineDiffPayload,
 } from "~/rightPanelStore";
-import { useMasterProjectDreamShells, useProjects } from "~/state/entities";
 import { useEnvironmentMasterCatalog, useEnvironmentMasterChangeHistory } from "~/state/master";
-import { ScrollArea } from "../ui/scroll-area";
 import { MasterBrainToolbar } from "./MasterBrainToolbar";
 import { MasterCatalogSection, type MasterCatalogKind } from "./MasterCatalogSection";
 import { MasterDiffSection } from "./MasterDiffSection";
-import { MasterDreamSection } from "./MasterDreamSection";
 import { MasterMemoriesSection } from "./MasterMemoriesSection";
 import {
   MasterConstitutionSection,
@@ -27,7 +23,6 @@ import {
   useMasterChangeBadgeStore,
   type MasterChangeBadgeBucket,
 } from "./masterChangeBadgeStore";
-import { deriveMasterDreamSessions } from "./masterDreamSessions";
 import { formatIsoDateToday, slugifyMasterNoteFileName } from "./masterMemoryFrontmatter";
 import { useMasterBrainFiles } from "./useMasterBrainFiles";
 
@@ -61,7 +56,6 @@ export function MasterBrainPanel(props: {
   readonly revealRequestId?: number | undefined;
   readonly onTriggerDream: () => void;
 }) {
-  const gt = useGT();
   const { entries: changeHistory, refresh: refreshChangeHistory } =
     useEnvironmentMasterChangeHistory(props.environmentId);
   const {
@@ -69,12 +63,6 @@ export function MasterBrainPanel(props: {
     workflows,
     refresh: refreshCatalog,
   } = useEnvironmentMasterCatalog(props.environmentId);
-  const projects = useProjects();
-  const masterProjectId =
-    projects.find(
-      (project) => project.environmentId === props.environmentId && project.isMaster === true,
-    )?.id ?? null;
-  const dreamShells = useMasterProjectDreamShells(props.environmentId, masterProjectId);
   const markBucketSeen = useMasterChangeBadgeStore((state) => state.markSeen);
 
   const [activeSection, setActiveSection] = useState<MasterBrainSection>(
@@ -95,32 +83,18 @@ export function MasterBrainPanel(props: {
 
   const [activePrinciplePath, setActivePrinciplePath] =
     useState<CorePrincipleRelativePath>("AGENT.md");
-  const [editingPrinciple, setEditingPrinciple] = useState(false);
-  const [principleDraft, setPrincipleDraft] = useState("");
 
   const [selectedMemoryPath, setSelectedMemoryPath] = useState<string | null>(null);
-  const [editingMemory, setEditingMemory] = useState(false);
   const [creatingMemory, setCreatingMemory] = useState(false);
   const [memoryDraftSlug, setMemoryDraftSlug] = useState("");
-  const [memoryDraftContents, setMemoryDraftContents] = useState("");
 
   const [selectedSubagentPath, setSelectedSubagentPath] = useState<string | null>(null);
   const [selectedWorkflowPath, setSelectedWorkflowPath] = useState<string | null>(null);
-  const [editingCatalogFile, setEditingCatalogFile] = useState(false);
   const [creatingCatalogKind, setCreatingCatalogKind] = useState<MasterCatalogKind | null>(null);
   const [catalogDraftSlug, setCatalogDraftSlug] = useState("");
-  const [catalogDraftContents, setCatalogDraftContents] = useState("");
+  const [autoEditPath, setAutoEditPath] = useState<string | null>(null);
 
-  const {
-    saving,
-    principleContents,
-    constitutionContents,
-    memoryEntries,
-    memoryIndexContents,
-    readFileText,
-    saveFile,
-    removeFile,
-  } = useMasterBrainFiles({
+  const { saving, memoryEntries, notifySaved, createFile, removeFile } = useMasterBrainFiles({
     environmentId: props.environmentId,
     masterRoot: props.masterRoot,
     onAfterMutation: () => {
@@ -129,12 +103,10 @@ export function MasterBrainPanel(props: {
     },
   });
 
-  const resetEditors = () => {
-    setEditingPrinciple(false);
-    setEditingMemory(false);
+  const resetCreators = () => {
     setCreatingMemory(false);
-    setEditingCatalogFile(false);
     setCreatingCatalogKind(null);
+    setAutoEditPath(null);
   };
 
   // Apply deep-link reveal requests during render (avoids setState inside useEffect)
@@ -145,12 +117,12 @@ export function MasterBrainPanel(props: {
       (props.initialFilePath && props.initialFilePath !== "__new__"
         ? masterSectionForRelativePath(props.initialFilePath)
         : activeSection);
-    const nextShowChanges = props.initialShowChanges === true;
+    const nextShowChanges = props.initialShowChanges === true || nextSection === "dream";
     setActiveSection(nextSection);
     setShowingChanges(nextShowChanges);
-    resetEditors();
+    resetCreators();
 
-    if (nextSection === "diff" || nextShowChanges) {
+    if (nextSection === "diff" || nextSection === "dream" || nextShowChanges) {
       setSelectedChangeId(props.initialChangeId ?? null);
       setSelectedDiffFilePath(props.initialFilePath ?? props.initialInlineDiff?.filePath ?? null);
       setActiveInlineDiff(props.initialInlineDiff ?? null);
@@ -162,7 +134,6 @@ export function MasterBrainPanel(props: {
         setSelectedMemoryPath(null);
         setCreatingMemory(true);
         setMemoryDraftSlug("");
-        setMemoryDraftContents(MEMORY_NOTE_TEMPLATE());
       } else {
         setSelectedMemoryPath(props.initialFilePath ?? null);
       }
@@ -173,9 +144,6 @@ export function MasterBrainPanel(props: {
         setSelected(null);
         setCreatingCatalogKind(nextSection);
         setCatalogDraftSlug("");
-        setCatalogDraftContents(
-          nextSection === "subagents" ? SUBAGENT_TEMPLATE : WORKFLOW_TEMPLATE,
-        );
       } else {
         setSelected(props.initialFilePath ?? null);
       }
@@ -186,21 +154,11 @@ export function MasterBrainPanel(props: {
     ? filterChangeHistoryForBucket(changeHistory, activeSection)
     : changeHistory;
 
-  const dreamSessions = deriveMasterDreamSessions({
-    dreamShells,
-    changeHistory,
-    fallbackTitle: gt`Dream consolidation`,
-  });
-
-  const openDreamSession = (dreamThreadId: ThreadId) => {
-    useRightPanelStore.getState().openThread(props.masterThreadRef, dreamThreadId);
-  };
-
   const jumpToFile = (relativePath: string) => {
     const targetSection = masterSectionForRelativePath(relativePath);
     setActiveSection(targetSection);
     setShowingChanges(false);
-    resetEditors();
+    resetCreators();
     if (targetSection === "principles") {
       const upper = relativePath.toUpperCase();
       if (isCorePrinciplePath(upper)) setActivePrinciplePath(upper);
@@ -217,21 +175,12 @@ export function MasterBrainPanel(props: {
     });
   };
 
-  const openCatalogEditor = (relativePath: string) => {
-    void readFileText(relativePath).then((contents) => {
-      if (contents === null) return;
-      setCatalogDraftContents(contents);
-      setEditingCatalogFile(true);
-    });
-  };
-
   const startCreatingCatalog = (kind: MasterCatalogKind) => {
     if (kind === "subagents") setSelectedSubagentPath(null);
     else setSelectedWorkflowPath(null);
-    setEditingCatalogFile(false);
+    setAutoEditPath(null);
     setCreatingCatalogKind(kind);
     setCatalogDraftSlug("");
-    setCatalogDraftContents(kind === "subagents" ? SUBAGENT_TEMPLATE : WORKFLOW_TEMPLATE);
   };
 
   const openScopedChanges = () => {
@@ -247,7 +196,7 @@ export function MasterBrainPanel(props: {
     setShowingChanges(true);
   };
 
-  const renderDiffView = activeSection === "diff" || showingChanges;
+  const renderDiffView = activeSection === "diff" || activeSection === "dream" || showingChanges;
   const masterRoot = props.masterRoot;
 
   return (
@@ -257,11 +206,11 @@ export function MasterBrainPanel(props: {
     >
       <MasterBrainToolbar
         activeSection={activeSection}
-        showBackButton={showingChanges && activeSection !== "diff"}
+        showBackButton={showingChanges && activeSection !== "diff" && activeSection !== "dream"}
         showChangesAction={
           !renderDiffView && isChangeBadgeBucket(activeSection) && scopedChangeHistory.length > 0
         }
-        showRunDreamAction={!renderDiffView && activeSection === "dream"}
+        showRunDreamAction={activeSection === "dream"}
         showNewMemoryAction={!renderDiffView && activeSection === "memory"}
         showNewCatalogAction={
           !renderDiffView && (activeSection === "subagents" || activeSection === "workflows")
@@ -271,10 +220,9 @@ export function MasterBrainPanel(props: {
         onTriggerDream={props.onTriggerDream}
         onNewMemory={() => {
           setSelectedMemoryPath(null);
-          setEditingMemory(false);
+          setAutoEditPath(null);
           setCreatingMemory(true);
           setMemoryDraftSlug("");
-          setMemoryDraftContents(MEMORY_NOTE_TEMPLATE());
         }}
         onNewCatalog={startCreatingCatalog}
       />
@@ -295,157 +243,112 @@ export function MasterBrainPanel(props: {
           onOpenFile={jumpToFile}
         />
       ) : (
-        <ScrollArea className="min-h-0 flex-1">
-          <div className="p-4">
-            {activeSection === "constitution" ? (
-              <MasterConstitutionSection
-                masterRoot={masterRoot}
-                masterThreadRef={props.masterThreadRef}
-                contents={constitutionContents}
-              />
-            ) : null}
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {activeSection === "constitution" ? (
+            <MasterConstitutionSection
+              environmentId={props.environmentId}
+              masterRoot={masterRoot}
+              masterThreadRef={props.masterThreadRef}
+            />
+          ) : null}
 
-            {activeSection === "principles" ? (
-              <MasterPrinciplesSection
-                masterRoot={masterRoot}
-                masterThreadRef={props.masterThreadRef}
-                contentsByPath={principleContents}
-                activePath={activePrinciplePath}
-                editing={editingPrinciple}
-                draft={principleDraft}
-                saving={saving}
-                onSelectPath={(path) => {
-                  setActivePrinciplePath(path);
-                  setEditingPrinciple(false);
-                }}
-                onStartEdit={() => {
-                  setPrincipleDraft(principleContents[activePrinciplePath] ?? "");
-                  setEditingPrinciple(true);
-                }}
-                onChangeDraft={setPrincipleDraft}
-                onCancelEdit={() => setEditingPrinciple(false)}
-                onSaveEdit={() =>
-                  saveFile(activePrinciplePath, principleDraft, {
-                    reassembleAgents: true,
-                    onDone: () => setEditingPrinciple(false),
-                  })
-                }
-              />
-            ) : null}
+          {activeSection === "principles" ? (
+            <MasterPrinciplesSection
+              environmentId={props.environmentId}
+              masterRoot={masterRoot}
+              masterThreadRef={props.masterThreadRef}
+              activePath={activePrinciplePath}
+              onSelectPath={setActivePrinciplePath}
+              onSaved={notifySaved}
+            />
+          ) : null}
 
-            {activeSection === "memory" ? (
-              <MasterMemoriesSection
-                masterRoot={masterRoot}
-                masterThreadRef={props.masterThreadRef}
-                memoryIndexContents={memoryIndexContents}
-                memoryEntries={memoryEntries}
-                selectedPath={selectedMemoryPath}
-                editing={editingMemory}
-                creating={creatingMemory}
-                draftSlug={memoryDraftSlug}
-                draftContents={memoryDraftContents}
-                saving={saving}
-                onSelectPath={(path) => {
-                  setSelectedMemoryPath(path);
-                  setEditingMemory(false);
-                }}
-                onChangeDraftSlug={setMemoryDraftSlug}
-                onChangeDraftContents={setMemoryDraftContents}
-                onStartEdit={(contents) => {
-                  setMemoryDraftContents(contents);
-                  setEditingMemory(true);
-                }}
-                onCancelEdit={() => setEditingMemory(false)}
-                onSaveEdit={(relativePath, reassembleAgents) =>
-                  saveFile(relativePath, memoryDraftContents, {
-                    reassembleAgents,
-                    onDone: () => setEditingMemory(false),
-                  })
-                }
-                onCancelCreate={() => setCreatingMemory(false)}
-                onSubmitCreate={() => {
-                  const fileName = slugifyMasterNoteFileName(memoryDraftSlug, "note");
-                  const relativePath = `memory/${fileName}`;
-                  saveFile(relativePath, memoryDraftContents, {
-                    reassembleAgents: false,
-                    onDone: () => {
-                      setCreatingMemory(false);
-                      setSelectedMemoryPath(relativePath);
-                    },
-                  });
-                }}
-                onDelete={(entry) =>
-                  removeFile(entry.relativePath, entry.parsed.name, {
-                    reassembleAgents: false,
-                    onDone: () => setSelectedMemoryPath(null),
-                  })
-                }
-              />
-            ) : null}
+          {activeSection === "memory" ? (
+            <MasterMemoriesSection
+              environmentId={props.environmentId}
+              masterRoot={masterRoot}
+              masterThreadRef={props.masterThreadRef}
+              memoryEntries={memoryEntries}
+              selectedPath={selectedMemoryPath}
+              autoEditPath={autoEditPath}
+              creating={creatingMemory}
+              draftSlug={memoryDraftSlug}
+              saving={saving}
+              onSelectPath={(path) => {
+                setSelectedMemoryPath(path);
+                setAutoEditPath(null);
+              }}
+              onChangeDraftSlug={setMemoryDraftSlug}
+              onCancelCreate={() => setCreatingMemory(false)}
+              onSubmitCreate={() => {
+                const fileName = slugifyMasterNoteFileName(memoryDraftSlug, "note");
+                const relativePath = `memory/${fileName}`;
+                createFile(relativePath, MEMORY_NOTE_TEMPLATE(), () => {
+                  setCreatingMemory(false);
+                  setAutoEditPath(relativePath);
+                  setSelectedMemoryPath(relativePath);
+                });
+              }}
+              onDelete={(entry) =>
+                removeFile(entry.relativePath, entry.parsed.name, () => {
+                  setSelectedMemoryPath(null);
+                  setAutoEditPath(null);
+                })
+              }
+              onSaved={notifySaved}
+            />
+          ) : null}
 
-            {activeSection === "dream" ? (
-              <MasterDreamSection sessions={dreamSessions} onOpenSession={openDreamSession} />
-            ) : null}
-
-            {activeSection === "subagents" || activeSection === "workflows" ? (
-              <MasterCatalogSection
-                {...(activeSection === "subagents"
-                  ? { kind: "subagents" as const, entries: subagents }
-                  : { kind: "workflows" as const, entries: workflows })}
-                masterRoot={masterRoot}
-                masterThreadRef={props.masterThreadRef}
-                selectedPath={
-                  activeSection === "subagents" ? selectedSubagentPath : selectedWorkflowPath
-                }
-                creating={creatingCatalogKind === activeSection}
-                editing={editingCatalogFile}
-                draftSlug={catalogDraftSlug}
-                draftContents={catalogDraftContents}
-                saving={saving}
-                onSelectPath={(path) => {
-                  if (activeSection === "subagents") setSelectedSubagentPath(path);
-                  else setSelectedWorkflowPath(path);
-                  setEditingCatalogFile(false);
-                }}
-                onChangeDraftSlug={setCatalogDraftSlug}
-                onChangeDraftContents={setCatalogDraftContents}
-                onStartEdit={openCatalogEditor}
-                onCancelEdit={() => setEditingCatalogFile(false)}
-                onSaveEdit={(relativePath) =>
-                  saveFile(relativePath, catalogDraftContents, {
-                    reassembleAgents: false,
-                    onDone: () => setEditingCatalogFile(false),
-                  })
-                }
-                onCancelCreate={() => setCreatingCatalogKind(null)}
-                onSubmitCreate={() => {
-                  const fileName = slugifyMasterNoteFileName(
-                    catalogDraftSlug,
-                    activeSection === "subagents" ? "agent" : "workflow",
-                  );
-                  const relativePath = `${activeSection}/${fileName}`;
-                  saveFile(relativePath, catalogDraftContents, {
-                    reassembleAgents: false,
-                    onDone: () => {
-                      setCreatingCatalogKind(null);
-                      if (activeSection === "subagents") setSelectedSubagentPath(relativePath);
-                      else setSelectedWorkflowPath(relativePath);
-                    },
-                  });
-                }}
-                onDelete={(entry) =>
-                  removeFile(entry.relativePath, entry.name, {
-                    reassembleAgents: false,
-                    onDone: () => {
-                      if (activeSection === "subagents") setSelectedSubagentPath(null);
-                      else setSelectedWorkflowPath(null);
-                    },
-                  })
-                }
-              />
-            ) : null}
-          </div>
-        </ScrollArea>
+          {activeSection === "subagents" || activeSection === "workflows" ? (
+            <MasterCatalogSection
+              {...(activeSection === "subagents"
+                ? { kind: "subagents" as const, entries: subagents }
+                : { kind: "workflows" as const, entries: workflows })}
+              environmentId={props.environmentId}
+              masterRoot={masterRoot}
+              masterThreadRef={props.masterThreadRef}
+              selectedPath={
+                activeSection === "subagents" ? selectedSubagentPath : selectedWorkflowPath
+              }
+              autoEditPath={autoEditPath}
+              creating={creatingCatalogKind === activeSection}
+              draftSlug={catalogDraftSlug}
+              saving={saving}
+              onSelectPath={(path) => {
+                if (activeSection === "subagents") setSelectedSubagentPath(path);
+                else setSelectedWorkflowPath(path);
+                setAutoEditPath(null);
+              }}
+              onChangeDraftSlug={setCatalogDraftSlug}
+              onCancelCreate={() => setCreatingCatalogKind(null)}
+              onSubmitCreate={() => {
+                const fileName = slugifyMasterNoteFileName(
+                  catalogDraftSlug,
+                  activeSection === "subagents" ? "agent" : "workflow",
+                );
+                const relativePath = `${activeSection}/${fileName}`;
+                createFile(
+                  relativePath,
+                  activeSection === "subagents" ? SUBAGENT_TEMPLATE : WORKFLOW_TEMPLATE,
+                  () => {
+                    setCreatingCatalogKind(null);
+                    setAutoEditPath(relativePath);
+                    if (activeSection === "subagents") setSelectedSubagentPath(relativePath);
+                    else setSelectedWorkflowPath(relativePath);
+                  },
+                );
+              }}
+              onDelete={(entry) =>
+                removeFile(entry.relativePath, entry.name, () => {
+                  setAutoEditPath(null);
+                  if (activeSection === "subagents") setSelectedSubagentPath(null);
+                  else setSelectedWorkflowPath(null);
+                })
+              }
+              onSaved={notifySaved}
+            />
+          ) : null}
+        </div>
       )}
     </div>
   );

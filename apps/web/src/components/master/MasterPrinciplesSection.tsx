@@ -1,11 +1,9 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { T } from "gt-react";
-import { LockIcon, PencilIcon } from "lucide-react";
+import { LockIcon } from "lucide-react";
 
-import { Button } from "../ui/button";
+import { EditableMarkdownSurface } from "../files/EditableMarkdownSurface";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
-import { MasterMarkdownEditor } from "./MasterMarkdownEditor";
-import { MasterReadOnlyMarkdown } from "./MasterReadOnlyMarkdown";
 
 export type CorePrincipleRelativePath = "AGENT.md" | "USER.md" | "SOUL.md";
 
@@ -34,35 +32,41 @@ function principleLabel(id: CorePrincipleSpec["id"]) {
 }
 
 export function MasterConstitutionSection(props: {
+  readonly environmentId: EnvironmentId;
   readonly masterRoot: string | undefined;
   readonly masterThreadRef: ScopedThreadRef;
-  readonly contents: string;
 }) {
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between gap-2 border-b border-border/65 pb-3">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/65 px-4 py-2.5">
         <div className="min-w-0">
           <div className="flex items-center gap-2 text-sm font-medium">
             <LockIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-            <span>
+            <span className="truncate">
               <T>Master Constitution</T>
             </span>
           </div>
-          <div className="mt-0.5 font-mono text-2xs text-muted-foreground">{CONSTITUTION_PATH}</div>
+          <div className="mt-0.5 truncate font-mono text-2xs text-muted-foreground">
+            {CONSTITUTION_PATH}
+          </div>
         </div>
         <span className="shrink-0 rounded-md border border-border/70 bg-muted/40 px-2 py-0.5 text-2xs text-muted-foreground">
           <T>Read-only</T>
         </span>
       </div>
-      {props.contents.trim().length > 0 ? (
-        <MasterReadOnlyMarkdown
-          masterRoot={props.masterRoot}
-          masterThreadRef={props.masterThreadRef}
+
+      {props.masterRoot ? (
+        <EditableMarkdownSurface
+          environmentId={props.environmentId}
+          cwd={props.masterRoot}
           relativePath={CONSTITUTION_PATH}
-          text={props.contents}
+          threadRef={props.masterThreadRef}
+          workspaceMutationId={null}
+          readOnly
+          emptyPlaceholder={<T>Constitution file not found.</T>}
         />
       ) : (
-        <div className="py-8 text-sm text-muted-foreground">
+        <div className="flex min-h-0 flex-1 items-center justify-center px-6 text-sm text-muted-foreground">
           <T>Constitution file not found.</T>
         </div>
       )}
@@ -71,26 +75,18 @@ export function MasterConstitutionSection(props: {
 }
 
 export function MasterPrinciplesSection(props: {
+  readonly environmentId: EnvironmentId;
   readonly masterRoot: string | undefined;
   readonly masterThreadRef: ScopedThreadRef;
-  readonly contentsByPath: Readonly<Record<string, string>>;
   readonly activePath: CorePrincipleRelativePath;
-  readonly editing: boolean;
-  readonly draft: string;
-  readonly saving: boolean;
   readonly onSelectPath: (path: CorePrincipleRelativePath) => void;
-  readonly onStartEdit: () => void;
-  readonly onChangeDraft: (draft: string) => void;
-  readonly onCancelEdit: () => void;
-  readonly onSaveEdit: () => void;
+  readonly onSaved: () => void;
 }) {
-  const currentContents = props.contentsByPath[props.activePath] ?? "";
-
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/65 pb-3">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/65 px-4 py-2">
         <ToggleGroup
-          className="max-w-full flex-wrap"
+          className="min-w-0"
           value={[props.activePath]}
           onValueChange={(values) => {
             const next = values[0];
@@ -105,42 +101,25 @@ export function MasterPrinciplesSection(props: {
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
-
-        {!props.editing ? (
-          <Button variant="outline" size="xs" onClick={props.onStartEdit}>
-            <PencilIcon aria-hidden />
-            <span>
-              <T>Edit</T>
-            </span>
-          </Button>
-        ) : null}
+        <span className="hidden shrink-0 font-mono text-2xs text-muted-foreground sm:inline">
+          {props.activePath}
+        </span>
       </div>
 
-      {props.editing ? (
-        <MasterMarkdownEditor
-          pathLabel={props.activePath}
-          rows={18}
-          value={props.draft}
-          saving={props.saving}
-          onChange={props.onChangeDraft}
-          onCancel={props.onCancelEdit}
-          onSubmit={props.onSaveEdit}
+      {props.masterRoot ? (
+        <EditableMarkdownSurface
+          environmentId={props.environmentId}
+          cwd={props.masterRoot}
+          relativePath={props.activePath}
+          threadRef={props.masterThreadRef}
+          workspaceMutationId={null}
+          allowEmptyWhenMissing
+          emptyPlaceholder={<T>No instructions written yet. Double-click to edit.</T>}
+          onSaved={props.onSaved}
         />
       ) : (
-        <div className="space-y-3">
-          <div className="font-mono text-2xs text-muted-foreground">{props.activePath}</div>
-          {currentContents.trim().length > 0 ? (
-            <MasterReadOnlyMarkdown
-              masterRoot={props.masterRoot}
-              masterThreadRef={props.masterThreadRef}
-              relativePath={props.activePath}
-              text={currentContents}
-            />
-          ) : (
-            <div className="py-8 text-sm text-muted-foreground">
-              <T>No instructions written yet.</T>
-            </div>
-          )}
+        <div className="flex min-h-0 flex-1 items-center justify-center px-6 text-sm text-muted-foreground">
+          <T>No instructions written yet.</T>
         </div>
       )}
     </div>
