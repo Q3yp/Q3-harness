@@ -6691,6 +6691,56 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 },
               );
               const artifacts = yield* buildCommandExecutionArtifacts(context, payload.item);
+              // Offer the continuation before emitting the terminal command item so listeners see
+              // the pending continuation when the background command settles.
+              if (
+                settled &&
+                context.subagent === null &&
+                continuationRequests !== undefined &&
+                !userStopped &&
+                !(yield* Ref.get(interruptingNativeTurns)).has(payload.turnId)
+              ) {
+                const alreadyOffered = yield* Ref.modify(
+                  offeredContinuationItemsByTurn,
+                  (current) => {
+                    const items = current.get(payload.turnId);
+                    if (items !== undefined && items.has(payload.item.id)) {
+                      return [true, current] as const;
+                    }
+                    const updated = new Map(current);
+                    const updatedItems = new Set(items ?? []);
+                    updatedItems.add(payload.item.id);
+                    updated.set(payload.turnId, updatedItems);
+                    return [false, updated] as const;
+                  },
+                );
+                if (!alreadyOffered) {
+                  yield* continuationRequests.offer({
+                    threadId: context.projectionThreadId,
+                    providerThreadId: context.providerThread.id,
+                    driver: CODEX_PROVIDER,
+                    // Codex starts a new turn from this text, so nothing is buffered.
+                    delivery: "message_text",
+                    detail: codexBackgroundCommandDetail(payload.item),
+                    notification: {
+                      ...backgroundWorkNotification([
+                        {
+                          kind: "command",
+                          label: payload.item.command,
+                          outcome:
+                            payload.item.exitCode === 0
+                              ? "completed"
+                              : payload.item.exitCode == null
+                                ? "unknown"
+                                : "failed",
+                          exitCode: payload.item.exitCode ?? undefined,
+                        },
+                      ]),
+                      detail: payload.item.command,
+                    },
+                  });
+                }
+              }
               yield* emitProviderEvent({
                 type: "node.updated",
                 driver: CODEX_PROVIDER,
@@ -6702,57 +6752,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 turnItem: artifacts.turnItem,
                 ...(settledUnknown ? { sessionScoped: true } : {}),
               });
-              if (settled) {
-                if (
-                  context.subagent === null &&
-                  continuationRequests !== undefined &&
-                  !userStopped &&
-                  !(yield* Ref.get(interruptingNativeTurns)).has(payload.turnId)
-                ) {
-                  const alreadyOffered = yield* Ref.modify(
-                    offeredContinuationItemsByTurn,
-                    (current) => {
-                      const items = current.get(payload.turnId);
-                      if (items !== undefined && items.has(payload.item.id)) {
-                        return [true, current] as const;
-                      }
-                      const updated = new Map(current);
-                      const updatedItems = new Set(items ?? []);
-                      updatedItems.add(payload.item.id);
-                      updated.set(payload.turnId, updatedItems);
-                      return [false, updated] as const;
-                    },
-                  );
-                  if (!alreadyOffered) {
-                    yield* continuationRequests.offer({
-                      threadId: context.projectionThreadId,
-                      providerThreadId: context.providerThread.id,
-                      driver: CODEX_PROVIDER,
-                      // Codex starts a new turn from this text, so nothing is buffered.
-                      delivery: "message_text",
-                      detail: codexBackgroundCommandDetail(payload.item),
-                      notification: {
-                        ...backgroundWorkNotification([
-                          {
-                            kind: "command",
-                            label: payload.item.command,
-                            outcome:
-                              payload.item.exitCode === 0
-                                ? "completed"
-                                : payload.item.exitCode == null
-                                  ? "unknown"
-                                  : "failed",
-                            exitCode: payload.item.exitCode ?? undefined,
-                          },
-                        ]),
-                        detail: payload.item.command,
-                      },
-                    });
-                  }
-                }
-                if (turnDrained) {
-                  yield* releaseSettledTurnIfIdle(payload.turnId);
-                }
+              if (settled && turnDrained) {
+                yield* releaseSettledTurnIfIdle(payload.turnId);
               }
               return;
             }
@@ -8189,14 +8190,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     completedAt: input.completedAt,
                   },
                 });
-                yield* emitSubagentTaskUpdate({
-                  subagent: input.context.subagent,
-                  status: input.status,
-                  completedAt: input.completedAt,
-                });
                 // Codex does not wake a completed parent turn, leaving child results unread.
-                // Only direct children wake an idle root turn; grandchildren report to their
-                // own parent, and running root turns receive results natively.
+                // Offer the continuation before emitting the terminal subagent update so listeners
+                // never see the child settled without a pending wake.
                 const parent = input.context.subagent.parentContext;
                 const parentNativeThreadId = parent.providerThread.nativeThreadRef?.nativeId;
                 if (
@@ -8211,7 +8207,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       active.providerThread.id === parent.providerThread.id,
                   )
                 ) {
-                  const task = input.context.subagent.task;
+                  const task = {
+                    ...input.context.subagent.task,
+                    status: input.status,
+                    completedAt: input.completedAt,
+                  };
                   yield* continuationRequests.offer({
                     threadId: parent.projectionThreadId,
                     providerThreadId: parent.providerThread.id,
@@ -8229,6 +8229,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     ]),
                   });
                 }
+                yield* emitSubagentTaskUpdate({
+                  subagent: input.context.subagent,
+                  status: input.status,
+                  completedAt: input.completedAt,
+                });
               }
               if (input.status === "interrupted" || input.status === "failed") {
                 yield* terminalizeRunningCommandItems(

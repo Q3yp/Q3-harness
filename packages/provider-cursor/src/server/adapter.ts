@@ -1283,47 +1283,48 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           }
           const started = backgroundShells.get(shell.id);
           if (started === undefined) return;
+          // Offer the wake before clearing the roster so listeners do not see an empty roster
+          // before the continuation is queued.
+          const turn = yield* Ref.get(activeTurn);
+          const shouldWake =
+            !shell.stopped &&
+            !(
+              turn !== null &&
+              !turn.finalized &&
+              !turn.turnEnded &&
+              turn.input.runId === started.runId
+            );
+          if (shouldWake) {
+            const generation = wakeGeneration;
+            yield* continuationRequests.offer({
+              threadId: turnInput.threadId,
+              providerThreadId,
+              driver: CursorAgentSdk.CURSOR_PROVIDER,
+              dispatchIfCurrent: (dispatch) =>
+                generation === wakeGeneration ? Effect.asSome(dispatch) : Effect.succeedNone,
+              // Cursor starts a new run from this text, so nothing is buffered.
+              delivery: "message_text",
+              detail: cursorBackgroundShellDetail(shell),
+              notification: {
+                ...backgroundWorkNotification([
+                  {
+                    kind: "command",
+                    label: shell.command,
+                    outcome:
+                      shell.exitCode === 0
+                        ? "completed"
+                        : shell.exitCode === undefined
+                          ? "unknown"
+                          : "failed",
+                    exitCode: shell.exitCode,
+                  },
+                ]),
+                detail: shell.command,
+              },
+            });
+          }
           backgroundShells.delete(shell.id);
           yield* publishBackgroundShells(providerThreadId);
-          // Nobody waits to hear about a shell the agent or a Stop killed.
-          if (shell.stopped) return;
-          // The run that started it is still working, so the agent can read the result itself.
-          const turn = yield* Ref.get(activeTurn);
-          if (
-            turn !== null &&
-            !turn.finalized &&
-            !turn.turnEnded &&
-            turn.input.runId === started.runId
-          ) {
-            return;
-          }
-          const generation = wakeGeneration;
-          yield* continuationRequests.offer({
-            threadId: turnInput.threadId,
-            providerThreadId,
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
-            dispatchIfCurrent: (dispatch) =>
-              generation === wakeGeneration ? Effect.asSome(dispatch) : Effect.succeedNone,
-            // Cursor starts a new run from this text, so nothing is buffered.
-            delivery: "message_text",
-            detail: cursorBackgroundShellDetail(shell),
-            notification: {
-              ...backgroundWorkNotification([
-                {
-                  kind: "command",
-                  label: shell.command,
-                  outcome:
-                    shell.exitCode === 0
-                      ? "completed"
-                      : shell.exitCode === undefined
-                        ? "unknown"
-                        : "failed",
-                  exitCode: shell.exitCode,
-                },
-              ]),
-              detail: shell.command,
-            },
-          });
         });
 
         const stopBackgroundShells = (providerThreadId?: OrchestrationV2ProviderThread["id"]) =>

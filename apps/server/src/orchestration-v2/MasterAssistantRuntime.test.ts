@@ -133,6 +133,7 @@ function makeHarness(input: {
               threadId: "threadId" in command ? command.threadId : null,
             } as never;
           }),
+        restartContinuationPending: () => Effect.succeed(false),
         streamDomainEvents: Stream.fromPubSub(pubsub),
       }),
       Layer.mock(ProjectionStore.ProjectionStoreV2)({
@@ -509,6 +510,7 @@ it.effect(
                 threadId: "threadId" in command ? command.threadId : null,
               } as never;
             }),
+          restartContinuationPending: () => Effect.succeed(false),
           streamDomainEvents: Stream.fromPubSub(pubsub),
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
@@ -893,6 +895,7 @@ it.effect(
                 threadId: "threadId" in command ? command.threadId : null,
               } as never;
             }),
+          restartContinuationPending: () => Effect.succeed(false),
           streamDomainEvents: Stream.fromPubSub(pubsub),
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
@@ -1169,6 +1172,7 @@ it.effect(
       const layer = Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({
           streamDomainEvents: Stream.fromPubSub(pubsub),
+          restartContinuationPending: () => Effect.succeed(false),
           dispatch: (command) =>
             Effect.sync(() => {
               dispatched.push(command);

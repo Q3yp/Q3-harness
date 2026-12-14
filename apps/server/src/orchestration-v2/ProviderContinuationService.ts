@@ -344,10 +344,11 @@ export const layer = Layer.effectDiscard(
             }),
           ),
           // A dispatch can wait on its parent's lock, so only its own thread's later requests queue behind it.
+          // Release only once dispatchContinuation settles so waiters see the queued run before idle.
           (handled) =>
             continuations
-              .run(request.threadId, handled)
-              .pipe(Effect.ensuring(Effect.sync(release))),
+              .run(request.threadId, handled.pipe(Effect.ensuring(Effect.sync(release))))
+              .pipe(Effect.onInterrupt(() => Effect.sync(release))),
         ),
       ),
       Effect.forever,

@@ -2,6 +2,7 @@ import {
   CommandId,
   type EnvironmentId,
   GitRefName,
+  isListedThreadLineage,
   linkOriginIsFenced,
   MessageId,
   type ModelSelection,
@@ -272,6 +273,7 @@ const notifyWhenLaunchEnds = Effect.fn("mcp.notifyWhenLaunchEnds")(
       readonly projectId: ProjectId;
       readonly runId: RunId;
       readonly link: string | undefined;
+      readonly suppressMasterHandledOutcomes?: boolean;
     },
     environmentId?: EnvironmentId,
   ) {
@@ -317,6 +319,14 @@ const notifyWhenLaunchEnds = Effect.fn("mcp.notifyWhenLaunchEnds")(
     // An archived or deleted caller is not woken; loadCaller refuses a deleted one.
     const { caller } = yield* loadCaller();
     if (status === undefined || caller === undefined || caller.archivedAt !== null) return;
+    // MasterAssistantRuntime already delivers completed/failed feedback for tracked local
+    // launches; keep cancelled/interrupted notices so explicit notifyOnCompletion does not lose them.
+    if (
+      launched.suppressMasterHandledOutcomes === true &&
+      (status === "completed" || status === "failed")
+    ) {
+      return;
+    }
     const key = `${environmentId ?? "here"}:${launched.threadId}:${launched.runId}`;
     const where = environmentId === undefined ? "" : ` environmentId ${environmentId}`;
     yield* threads.dispatch({
@@ -749,14 +759,20 @@ const launchesThread = McpToolAccess.startsThreads(
           SpawnGroup.joinSpawnGroup(context.threads, thread.id, group),
         );
       const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
-      if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined)
+      if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined) {
+        const trackedByMasterRuntime =
+          launchedByMaster &&
+          isListedThreadLineage(caller.lineage) &&
+          isListedThreadLineage(thread.lineage);
         yield* notifyWhenLaunchEnds({
           callerId: caller.id,
           threadId: thread.id,
           projectId: thread.projectId,
           runId: run.id,
           link,
+          ...(trackedByMasterRuntime ? { suppressMasterHandledOutcomes: true } : {}),
         });
+      }
       return {
         threadId: thread.id,
         link,

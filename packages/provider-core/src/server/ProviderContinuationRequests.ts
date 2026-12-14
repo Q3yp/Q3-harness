@@ -8,7 +8,9 @@ import {
 } from "@t3tools/contracts";
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -45,6 +47,10 @@ export class ProviderContinuationRequests extends Context.Reference<{
   readonly offer: (request: ProviderContinuationRequest) => Effect.Effect<void>;
   readonly take: Effect.Effect<ProviderContinuationRequest>;
   readonly takeTracked?: Effect.Effect<TrackedProviderContinuationRequest>;
+  /** True while at least one offered continuation for `threadId` has not finished dispatching. */
+  readonly hasPendingForThread?: (threadId: ThreadId) => boolean;
+  /** Resolves once every currently pending continuation for `threadId` finishes dispatching. */
+  readonly awaitIdleForThread?: (threadId: ThreadId) => Effect.Effect<void>;
 }>("@t3tools/provider-core/server/ProviderContinuationRequests", {
   defaultValue: () => ({ offer: () => Effect.void, take: Effect.never }),
 }) {}
@@ -54,13 +60,45 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const quiescence = yield* Quiescence;
     const queue = yield* Queue.unbounded<TrackedProviderContinuationRequest>();
+    const pendingByThread = new Map<
+      ThreadId,
+      { count: number; readonly idle: Deferred.Deferred<void> }
+    >();
     const takeTracked = Queue.take(queue);
+    const trackThread = (threadId: ThreadId) => {
+      const existing = pendingByThread.get(threadId);
+      if (existing !== undefined) {
+        existing.count += 1;
+      } else {
+        pendingByThread.set(threadId, { count: 1, idle: Deferred.makeUnsafe<void>() });
+      }
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        const current = pendingByThread.get(threadId);
+        if (current === undefined) return;
+        current.count -= 1;
+        if (current.count <= 0) {
+          pendingByThread.delete(threadId);
+          Deferred.doneUnsafe(current.idle, Exit.void);
+        }
+      };
+    };
     return {
       offer: Effect.fn("ProviderContinuationRequests.offer")(function (
         request: ProviderContinuationRequest,
       ) {
         return Effect.suspend(() => {
-          const release = quiescence.enqueue();
+          const releaseQuiescence = quiescence.enqueue();
+          const releaseThread = trackThread(request.threadId);
+          let released = false;
+          const release = () => {
+            if (released) return;
+            released = true;
+            releaseThread();
+            releaseQuiescence();
+          };
           return Queue.offer(queue, { request, release }).pipe(
             Effect.onInterrupt(() => Effect.sync(release)),
             Effect.asVoid,
@@ -72,6 +110,15 @@ export const layer = Layer.effect(
         return request;
       }),
       takeTracked,
+      hasPendingForThread: (threadId) => pendingByThread.has(threadId),
+      awaitIdleForThread: Effect.fn("ProviderContinuationRequests.awaitIdleForThread")(function* (
+        threadId: ThreadId,
+      ) {
+        const entry = pendingByThread.get(threadId);
+        if (entry !== undefined) {
+          yield* Deferred.await(entry.idle);
+        }
+      }),
     };
   }),
 );

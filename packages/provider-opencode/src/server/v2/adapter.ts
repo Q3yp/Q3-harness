@@ -395,6 +395,7 @@ interface ThreadState {
       readonly childId: string;
       readonly report: BackgroundWorkReport;
       readonly text: string;
+      readonly awaited?: boolean;
     }
   >;
   readonly stoppedChildren: Set<string>;
@@ -2013,6 +2014,29 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             : [],
         ),
       );
+      for (const session of sessionsOf(state)) {
+        for (const entry of session.reports.values()) {
+          if (session.stoppedChildren.has(entry.childId)) continue;
+          if (roster.some((task) => task.taskId === entry.childId)) continue;
+          if (entry.report.kind === "subagent") {
+            roster.push({
+              taskId: entry.childId,
+              kind: "subagent",
+              ...(entry.report.label?.trim() ? { description: entry.report.label.trim() } : {}),
+              ...(entry.report.childThreadId === undefined
+                ? {}
+                : { childThreadId: entry.report.childThreadId }),
+            });
+          } else if (entry.awaited === true) {
+            roster.push({
+              taskId: entry.childId,
+              kind: "command",
+              ...(entry.report.label?.trim() ? { description: entry.report.label.trim() } : {}),
+              awaited: true,
+            });
+          }
+        }
+      }
       const allTasks = roster.concat(imageTasks);
       const current = state.providerThread.pendingBackgroundTasks ?? [];
       if (
@@ -3332,7 +3356,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const onWake = Effect.fnUntraced(function* (state: ThreadState) {
       const { delivered, stopped } = yield* takeReports(state);
-      if (stopped) return;
+      if (stopped) {
+        yield* syncRosterAncestors(state);
+        return;
+      }
       const route = state.providerThread.appThreadId;
       // History begins at whichever OpenCode queued first: a report or another client's prompt.
       // A prompt leads only this wake, so one dropped undelivered cannot move a later boundary.
@@ -3360,6 +3387,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         providerThreadId: state.providerThread.id,
       });
       yield* offerWake(state, wake);
+      yield* syncRosterAncestors(state);
     });
 
     const imageReport = Effect.fn("OpenCode2Adapter.imageReport")(function* (
@@ -3458,6 +3486,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           inboxId,
           childId: id ?? inboxId,
           text: payload.text,
+          ...(shell?.awaited === true ? { awaited: true } : {}),
           report: {
             kind: "command",
             label: shell?.command ?? payload.description,
@@ -3819,6 +3848,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (event.type === "session.inbox.cancelled" || event.type === "session.inbox.delivered") {
         const report = state.reports.get(event.data.inboxID);
         state.reports.delete(event.data.inboxID);
+        if (report !== undefined) yield* syncRosterAncestors(state);
         const external = state.externalPrompts.get(event.data.inboxID);
         state.externalPrompts.delete(event.data.inboxID);
         const turn = state.active;
