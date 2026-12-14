@@ -895,7 +895,10 @@ function OpenCommandPaletteDialog(props: {
   const scratchTargetEnvironmentId = scratchEnvironmentId(currentProjectEnvironmentId);
   const workspaceEnvironmentId =
     currentProjectEnvironmentId ?? scratchTargetEnvironmentId ?? primaryEnvironmentId;
-  const { workspaces: agentWorkspaces } = useEnvironmentAgentWorkspaces(workspaceEnvironmentId);
+  const { workspaces: agentWorkspaces } = useEnvironmentAgentWorkspaces(
+    workspaceEnvironmentId,
+    "command-palette",
+  );
   const supportsTriage = (environmentId: EnvironmentId | null) =>
     environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
       ?.environment.capabilities.triage === true;

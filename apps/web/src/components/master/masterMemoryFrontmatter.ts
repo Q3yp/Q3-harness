@@ -1,11 +1,6 @@
 import type { RunId } from "@t3tools/contracts";
 import { toolGroupAction } from "@t3tools/client-runtime/work-log/presentation";
 import {
-  parseMasterMemoryMarkdown,
-  type MasterMemoryType,
-  type ParsedMasterMemory,
-} from "@t3tools/shared/masterMemoryFrontmatter";
-import {
   classifyMasterManagedPath,
   resolveMasterRelativePath,
   type MasterManagedFileClassification,
@@ -13,8 +8,6 @@ import {
 } from "@t3tools/shared/masterPaths";
 import { collectToolFilePaths } from "@t3tools/shared/toolActivity";
 import type { TimelineEntry, WorkLogEntry } from "~/session-logic";
-
-export { parseMasterMemoryMarkdown, type MasterMemoryType, type ParsedMasterMemory };
 
 export type MasterMemoryUpdateKind = MasterManagedFileKind;
 

@@ -1652,16 +1652,6 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("master assistant bot soul memory dream path folder")],
   },
   {
-    id: "master-memory-selector-model",
-    title: msg("Memory recall selector model"),
-    to: "/settings/workspaces",
-    targetId: "master-memory-selector-model",
-    searchTerms: [
-      msg("master memory recall selector model topic files"),
-      "masterMemorySelectorModelSelection",
-    ],
-  },
-  {
     id: "archive",
     title: msg("Archived threads"),
     to: "/settings/archived",

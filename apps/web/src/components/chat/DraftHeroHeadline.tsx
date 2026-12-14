@@ -174,7 +174,8 @@ export function DraftHeroHeadline({
   const scratchTargetEnvironmentId = scratchEnvironmentId(activeProjectRef?.environmentId ?? null);
   const workspaceEnvironmentId =
     activeProjectRef?.environmentId ?? scratchTargetEnvironmentId ?? primaryEnvironmentId;
-  const { workspaces: agentWorkspaces } = useEnvironmentAgentWorkspaces(workspaceEnvironmentId);
+  const { workspaces: agentWorkspaces, refresh: refreshAgentWorkspaces } =
+    useEnvironmentAgentWorkspaces(workspaceEnvironmentId, "draft-hero");
   const canChooseProject = projectPickerEntries.length > 0 || agentWorkspaces.length > 0;
   const shouldShowProjectMenu = canChooseProject;
   const { items: groupedPickerItems, workspaceByItemValue } = buildDraftHeroWorkspaceGroups({
@@ -327,7 +328,9 @@ export function DraftHeroHeadline({
       onOpenChange={(open) => {
         setPickerOpen(open);
         setPickerQuery("");
-        if (!open) {
+        if (open) {
+          refreshAgentWorkspaces();
+        } else {
           setExpandedWorkspacePaths(new Set());
         }
       }}

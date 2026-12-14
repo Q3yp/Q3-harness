@@ -292,8 +292,6 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         "generateTranscriptionPostProcessing",
         nativeGeneration.generateTranscriptionPostProcessing(value),
       ),
-    selectMasterMemoryPaths: (value) =>
-      protect("selectMasterMemoryPaths", nativeGeneration.selectMasterMemoryPaths(value)),
   };
   return {
     instanceId,

@@ -23,7 +23,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { MEMORY_SCAN_MAX_FILES } from "./masterMemoryRecall.ts";
+const MEMORY_SCAN_MAX_FILES = 200;
 import {
   readSafeMasterRootFile,
   realpathOrNull,
@@ -370,8 +370,9 @@ export function makeMasterMemoryHistory(deps: {
     masterRoot: string,
     effect: Effect.Effect<A, E, R>,
   ) => Effect.Effect<A, E, R>;
+  readonly onStateChanged?: Effect.Effect<void>;
 }) {
-  const { fileSystem, path, withMasterRootLock } = deps;
+  const { fileSystem, path, withMasterRootLock, onStateChanged = Effect.void } = deps;
   // Pre-turn file snapshots keyed by `${rootKey}\0${runId}` for ordinary Master turns.
   const activeTurnSnapshots = new Map<string, Map<string, string>>();
   // Runs already finalized in this process so duplicate terminal `run.updated` events do not re-trigger fallback logging.
@@ -462,19 +463,23 @@ export function makeMasterMemoryHistory(deps: {
       }
       const next = enforceChangeHistoryBudget([...existingOpt.value, entry]);
       const contents = `${next.map((item) => JSON.stringify(item)).join("\n")}\n`;
-      yield* writeFileStringAtomically({
+      const persisted = yield* writeFileStringAtomically({
         filePath: safePathOpt.value,
         contents,
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
+        Effect.as(true),
         Effect.catch((cause) =>
           Effect.logWarning("Failed to persist Master change history", {
             masterRoot,
             cause,
-          }),
+          }).pipe(Effect.as(false)),
         ),
       );
+      if (persisted) {
+        yield* onStateChanged;
+      }
     },
   );
 
@@ -606,7 +611,11 @@ export function makeMasterMemoryHistory(deps: {
         const beforeSnapshot = activeTurnSnapshots.get(key);
         activeTurnSnapshots.delete(key);
         if (beforeSnapshot === undefined) {
-          return { hadSnapshot: finalizedTurnRuns.has(key), recorded: false };
+          const alreadyFinalized = finalizedTurnRuns.has(key);
+          if (!alreadyFinalized && (input.turnFileChanges ?? []).length === 0) {
+            yield* onStateChanged;
+          }
+          return { hadSnapshot: alreadyFinalized, recorded: false };
         }
         finalizedTurnRuns.delete(key);
         finalizedTurnRuns.add(key);
@@ -616,6 +625,7 @@ export function makeMasterMemoryHistory(deps: {
           finalizedTurnRuns.delete(oldest);
         }
         if (!input.commit) {
+          yield* onStateChanged;
           return { hadSnapshot: true, recorded: false };
         }
         const afterSnapshot = yield* snapshotMasterTrackedFiles({ fileSystem, path, masterRoot });
@@ -630,7 +640,9 @@ export function makeMasterMemoryHistory(deps: {
         let files: ReadonlyArray<MasterChangeFileDiff>;
         if (hasConcurrentRuns) {
           if (turnFileChanges.length === 0) {
-            // Another Master turn is still active; avoid stealing its uncommitted disk edits.
+            // Another Master turn is still active; avoid stealing its uncommitted disk edits,
+            // while still refreshing clients for any files already written on disk.
+            yield* onStateChanged;
             return { hadSnapshot: true, recorded: false };
           }
           files = turnFileChanges;

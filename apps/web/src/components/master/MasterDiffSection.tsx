@@ -1,74 +1,120 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { FileDiffMetadata } from "@pierre/diffs/types";
 import type {
   EnvironmentId,
   MasterChangeFileDiff,
   MasterChangeHistoryEntry,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
-import { ArrowUpRightIcon, ChevronLeftIcon, ChevronRightIcon, FileDiffIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, MoonIcon } from "lucide-react";
+import { useEffect, useState } from "react";
 
-import { useClientSettings } from "~/hooks/useSettings";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { buildFileDiffEntries, getRenderablePatch, useDiffThemeName } from "~/lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import type { MasterInlineDiffPayload } from "~/rightPanelStore";
-import { useQuietThreadShell } from "~/state/entities";
-import { formatDateTimeTimestamp, formatDayAwareTimestamp } from "~/timestampFormat";
-import { DiffStatLabel } from "../chat/DiffStatLabel";
+import { projectEnvironment } from "~/state/projects";
+import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
+import { getDiffHeaderClickAction } from "../diffs/diffHeaderClick";
 import { StyledDiffCodeView } from "../diffs/StyledDiffCodeView";
 import { Button } from "../ui/button";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import {
+  selectBucketWindowEntries,
+  type MasterChangeBadgeBucket,
+  type MasterChangeWindow,
+} from "./masterChangeBadgeStore";
+import { computeNetMasterFileDiffs, pathsNeedingCurrentContent } from "./masterNetDiff";
 
-function changeKindLabel(kind: MasterChangeHistoryEntry["kind"]) {
-  switch (kind) {
-    case "dream":
-      return <T>Dream consolidation</T>;
-    case "turn":
-      return <T>Master turn</T>;
-    case "edit":
-      return <T>Manual edit</T>;
-  }
+function applyFileDiffStatus(
+  fileDiff: FileDiffMetadata,
+  source: MasterChangeFileDiff,
+): FileDiffMetadata {
+  const nextName = fileDiff.name && fileDiff.name.length > 0 ? fileDiff.name : source.path;
+  const nextType =
+    source.status === "added" ? "new" : source.status === "deleted" ? "deleted" : fileDiff.type;
+  if (nextName === fileDiff.name && nextType === fileDiff.type) return fileDiff;
+  return {
+    ...fileDiff,
+    name: nextName,
+    type: nextType,
+  };
 }
 
 export function MasterDiffSection(props: {
   readonly environmentId: EnvironmentId;
-  readonly changeHistory: ReadonlyArray<MasterChangeHistoryEntry>;
-  readonly selectedChangeId: string | null;
-  readonly selectedDiffFilePath: string | null;
+  readonly masterRoot: string | undefined;
+  readonly allChangeHistory: ReadonlyArray<MasterChangeHistoryEntry>;
+  readonly bucket: MasterChangeBadgeBucket | null;
+  readonly diffWindow: MasterChangeWindow | null;
   readonly activeInlineDiff: MasterInlineDiffPayload | null;
-  readonly onSelectChange: (changeId: string, firstFilePath: string | null) => void;
-  readonly onSelectFile: (filePath: string) => void;
   readonly onOpenFile: (filePath: string) => void;
+  readonly onTriggerDream?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const timestampFormat = useClientSettings((s) => s.timestampFormat);
   const resolvedTheme = useRenderedAppearance();
   const diffThemeName = useDiffThemeName(resolvedTheme);
 
-  const activeHistoryEntry: MasterChangeHistoryEntry | null =
-    props.selectedChangeId !== null
-      ? (props.changeHistory.find((entry) => entry.id === props.selectedChangeId) ??
-        props.changeHistory[0] ??
-        null)
-      : props.activeInlineDiff !== null
-        ? null
-        : (props.changeHistory[0] ?? null);
+  const readFileRunner = useAtomQueryRunner(projectEnvironment.readFile, {
+    label: "master net diff read file",
+    reportFailure: false,
+    refresh: true,
+  });
+  const readFileStable = useStableCallback(readFileRunner);
 
-  const activeHistoryIndex =
-    activeHistoryEntry !== null
-      ? props.changeHistory.findIndex((entry) => entry.id === activeHistoryEntry.id)
-      : -1;
+  const windowEntries =
+    props.activeInlineDiff === null
+      ? selectBucketWindowEntries(props.allChangeHistory, props.bucket, props.diffWindow)
+      : [];
+  const neededPaths =
+    props.activeInlineDiff === null ? pathsNeedingCurrentContent(windowEntries) : [];
+  const neededPathsKey = neededPaths.join("\0");
+  const windowKey = windowEntries.map((entry) => entry.id).join("\0");
+  const fetchKey = `${props.masterRoot ?? ""}\0${props.environmentId}\0${neededPathsKey}\0${windowKey}`;
 
-  const sourceThreadShell = useQuietThreadShell(
-    activeHistoryEntry?.threadId
-      ? scopeThreadRef(props.environmentId, activeHistoryEntry.threadId)
-      : null,
-  );
+  const [loadedContentsState, setLoadedContentsState] = useState<{
+    readonly key: string;
+    readonly map: ReadonlyMap<string, string | null>;
+  }>({ key: "", map: new Map() });
+  const [collapsedKeys, setCollapsedKeys] = useState<ReadonlySet<string>>(() => new Set());
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads current disk contents for files touched by multiple unseen Master turns to compute a single net diff
+  useEffect(() => {
+    if (!props.masterRoot || neededPathsKey.length === 0) return;
+    let cancelled = false;
+    const paths = neededPathsKey.split("\0");
+    void Promise.all(
+      paths.map((relativePath) =>
+        readFileStable({
+          environmentId: props.environmentId,
+          input: { cwd: props.masterRoot!, relativePath, allowMissing: true },
+        }).then((result): readonly [string, string | null] => {
+          if (result._tag !== "Success" || result.value.exists === false) {
+            return [relativePath.toLowerCase(), null];
+          }
+          return [relativePath.toLowerCase(), result.value.contents];
+        }),
+      ),
+    ).then((entries) => {
+      if (cancelled) return;
+      setLoadedContentsState({
+        key: fetchKey,
+        map: new Map(entries),
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [props.masterRoot, props.environmentId, neededPathsKey, fetchKey, readFileStable]);
+
+  const waitingForContents =
+    props.activeInlineDiff === null &&
+    Boolean(props.masterRoot) &&
+    neededPaths.length > 0 &&
+    loadedContentsState.key !== fetchKey;
 
   const activeDiffFiles: ReadonlyArray<MasterChangeFileDiff> =
-    activeHistoryEntry?.files ??
-    (props.activeInlineDiff
+    props.activeInlineDiff !== null
       ? [
           {
             path: props.activeInlineDiff.filePath as MasterChangeFileDiff["path"],
@@ -78,213 +124,145 @@ export function MasterDiffSection(props: {
             patch: props.activeInlineDiff.patch,
           },
         ]
-      : []);
+      : computeNetMasterFileDiffs({
+          allChangeHistory: props.allChangeHistory,
+          windowEntries,
+          currentContentsByPath:
+            loadedContentsState.key === fetchKey ? loadedContentsState.map : new Map(),
+        });
 
-  const activeDiffFile: MasterChangeFileDiff | null =
-    (props.selectedDiffFilePath !== null
-      ? activeDiffFiles.find(
-          (file) => file.path.toLowerCase() === props.selectedDiffFilePath!.toLowerCase(),
-        )
-      : undefined) ??
-    activeDiffFiles[0] ??
-    null;
+  if (waitingForContents) {
+    return <div className="min-h-0 flex-1" data-master-diff-view="loading" />;
+  }
 
-  if (!activeDiffFile) {
+  if (activeDiffFiles.length === 0) {
     return (
-      <div className="py-10 text-center text-sm text-muted-foreground">
-        <T>No Master file changes recorded yet.</T>
+      <div
+        className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 py-10 text-center text-sm text-muted-foreground"
+        data-master-diff-view="empty"
+      >
+        <span>
+          {props.bucket === "dream" ? (
+            <T>No Dream changes recorded yet.</T>
+          ) : (
+            <T>No Master file changes recorded yet.</T>
+          )}
+        </span>
+        {props.bucket === "dream" && props.onTriggerDream ? (
+          <Button variant="outline" size="xs" onClick={props.onTriggerDream}>
+            <MoonIcon aria-hidden />
+            <span>
+              <T>Run Dream</T>
+            </span>
+          </Button>
+        ) : null}
       </div>
     );
   }
 
-  const cacheScope = `master-diff:${activeHistoryEntry?.id ?? "inline"}:${activeDiffFile.path}`;
-  const renderable = getRenderablePatch(activeDiffFile.patch, cacheScope, {}, messages);
-  const diffItems =
-    renderable?.kind === "files"
-      ? buildFileDiffEntries(renderable.files).map(({ fileDiff, fileKey, fileVersion }) => ({
-          type: "diff" as const,
-          id: fileKey,
-          fileDiff,
-          version: fileVersion,
-        }))
-      : null;
+  const parsedFiles: Array<FileDiffMetadata> = [];
+  const rawFallbacks: Array<string> = [];
+  const deletedPaths = new Set<string>();
+  const scopePrefix =
+    props.activeInlineDiff !== null
+      ? "master-diff:inline"
+      : `master-diff:${props.bucket ?? "all"}:${windowKey}`;
 
-  const showHistorySwitcher = activeHistoryEntry !== null && props.changeHistory.length > 1;
-  const newerEntry = activeHistoryIndex > 0 ? props.changeHistory[activeHistoryIndex - 1] : null;
-  const olderEntry =
-    activeHistoryIndex >= 0 && activeHistoryIndex < props.changeHistory.length - 1
-      ? props.changeHistory[activeHistoryIndex + 1]
-      : null;
+  for (const file of activeDiffFiles) {
+    if (file.status === "deleted") {
+      deletedPaths.add(file.path.toLowerCase());
+    }
+    const renderable = getRenderablePatch(file.patch, `${scopePrefix}:${file.path}`, {}, messages);
+    if (renderable?.kind === "files") {
+      for (const parsed of renderable.files) {
+        if (parsed.hunks.length === 0) continue;
+        parsedFiles.push(applyFileDiffStatus(parsed, file));
+      }
+    } else {
+      rawFallbacks.push(renderable?.kind === "raw" ? renderable.text : file.patch);
+    }
+  }
+
+  const diffEntries = buildFileDiffEntries(parsedFiles);
+  const toggleFile = (fileKey: string) => {
+    setCollapsedKeys((current) => {
+      const next = new Set(current);
+      if (next.has(fileKey)) next.delete(fileKey);
+      else next.add(fileKey);
+      return next;
+    });
+  };
+
+  if (diffEntries.length === 0) {
+    return (
+      <pre
+        className="min-h-0 flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed text-foreground/85 whitespace-pre"
+        data-master-diff-view="true"
+      >
+        {rawFallbacks.join("\n\n")}
+      </pre>
+    );
+  }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-master-diff-view="true">
-      <div className="shrink-0 space-y-2 border-b border-border/60 px-4 py-3">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0 space-y-0.5">
-            <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-              <FileDiffIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-              <span className="truncate">
-                {activeHistoryEntry
-                  ? changeKindLabel(activeHistoryEntry.kind)
-                  : (props.activeInlineDiff?.title ?? activeDiffFile.path)}
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
-              <span className="font-mono">{activeDiffFile.path}</span>
-              {sourceThreadShell ? (
-                <span className="max-w-44 truncate">{sourceThreadShell.title}</span>
-              ) : null}
-              {activeHistoryEntry ? (
-                <span>
-                  {formatDateTimeTimestamp(activeHistoryEntry.createdAt, timestampFormat)}
-                </span>
-              ) : null}
-              <DiffStatLabel
-                additions={activeDiffFile.additions}
-                deletions={activeDiffFile.deletions}
-                layout="inline"
-                hideZero
-              />
-            </div>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1">
-            {showHistorySwitcher ? (
-              <div
-                className="flex shrink-0 items-center gap-0.5"
-                data-master-diff-history-switcher="true"
-              >
-                <Button
-                  variant="ghost-muted"
-                  size="icon-xs"
-                  disabled={newerEntry === null}
-                  aria-label={gt`Newer change`}
-                  onClick={() => {
-                    if (newerEntry) {
-                      props.onSelectChange(newerEntry.id, newerEntry.files[0]?.path ?? null);
-                    }
-                  }}
-                >
-                  <ChevronLeftIcon aria-hidden />
-                </Button>
-                <Select
-                  value={activeHistoryEntry.id}
-                  onValueChange={(nextId) => {
-                    if (!nextId) return;
-                    const match = props.changeHistory.find((entry) => entry.id === nextId);
-                    if (match) {
-                      props.onSelectChange(match.id, match.files[0]?.path ?? null);
-                    }
-                  }}
-                >
-                  <SelectTrigger
-                    variant="ghost"
-                    size="xs"
-                    aria-label={gt`Select change record`}
-                    className="max-w-36"
-                  >
-                    <SelectValue>
-                      <span className="font-mono text-2xs tabular-nums">
-                        {`${activeHistoryIndex + 1} / ${props.changeHistory.length}`}
-                      </span>
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup align="end" matchTriggerWidth={false}>
-                    {props.changeHistory.map((entry) => (
-                      <SelectItem key={entry.id} value={entry.id}>
-                        <span className="flex items-center gap-1.5 whitespace-nowrap text-xs">
-                          <span>{changeKindLabel(entry.kind)}</span>
-                          <span className="text-muted-foreground">·</span>
-                          <span className="text-muted-foreground">
-                            {formatDayAwareTimestamp(
-                              entry.createdAt,
-                              timestampFormat,
-                              undefined,
-                              undefined,
-                              messages,
-                            )}
-                          </span>
-                        </span>
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
-                <Button
-                  variant="ghost-muted"
-                  size="icon-xs"
-                  disabled={olderEntry === null}
-                  aria-label={gt`Older change`}
-                  onClick={() => {
-                    if (olderEntry) {
-                      props.onSelectChange(olderEntry.id, olderEntry.files[0]?.path ?? null);
-                    }
-                  }}
-                >
-                  <ChevronRightIcon aria-hidden />
-                </Button>
-              </div>
-            ) : null}
-
-            {activeDiffFile.status !== "deleted" ? (
-              <Button
-                variant="outline"
-                size="xs"
-                onClick={() => props.onOpenFile(activeDiffFile.path)}
-              >
-                <span>
-                  <T>Open file</T>
-                </span>
-                <ArrowUpRightIcon aria-hidden />
-              </Button>
-            ) : null}
-          </div>
-        </div>
-
-        {activeDiffFiles.length > 1 ? (
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-            {activeDiffFiles.map((file) => {
-              const selected = file.path.toLowerCase() === activeDiffFile.path.toLowerCase();
-              return (
-                <Button
-                  key={file.path}
-                  size="micro"
-                  variant={selected ? "secondary" : "outline"}
-                  className="shrink-0"
-                  onClick={() => props.onSelectFile(file.path)}
-                >
-                  <span className="font-mono">{file.path}</span>
-                  <DiffStatLabel
-                    additions={file.additions}
-                    deletions={file.deletions}
-                    layout="inline"
-                    hideZero
-                  />
-                </Button>
-              );
-            })}
-          </div>
-        ) : null}
-      </div>
-
-      {diffItems && diffItems.length > 0 ? (
-        <StyledDiffCodeView
-          className="min-h-0 flex-1 overflow-auto"
-          items={diffItems}
-          options={{
-            diffStyle: "unified",
-            lineDiffType: "none",
-            overflow: "wrap",
-            theme: diffThemeName,
-            preferredHighlighter: PREFERRED_HIGHLIGHTER,
-            themeType: resolvedTheme,
-            disableFileHeader: true,
-          }}
-        />
-      ) : (
-        <pre className="min-h-0 flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed text-foreground/85 whitespace-pre">
-          {renderable?.kind === "raw" ? renderable.text : activeDiffFile.patch}
-        </pre>
-      )}
+    <div
+      className="flex min-h-0 flex-1 flex-col"
+      data-master-diff-view="true"
+      onClickCapture={(event) => {
+        const action = getDiffHeaderClickAction(event.nativeEvent);
+        if (action?.type === "open") {
+          if (!deletedPaths.has(action.filePath.toLowerCase())) {
+            props.onOpenFile(action.filePath);
+          }
+        } else if (action?.type === "toggle") {
+          toggleFile(action.fileKey);
+        }
+      }}
+    >
+      <StyledDiffCodeView
+        className="min-h-0 flex-1 overflow-auto"
+        items={diffEntries.map(({ fileDiff, fileKey, fileVersion }) => {
+          const collapsed = collapsedKeys.has(fileKey);
+          return {
+            type: "diff" as const,
+            id: fileKey,
+            fileDiff,
+            version: fileVersion + Number(collapsed),
+            collapsed,
+          };
+        })}
+        options={{
+          diffStyle: "unified",
+          lineDiffType: "none",
+          overflow: "wrap",
+          theme: diffThemeName,
+          preferredHighlighter: PREFERRED_HIGHLIGHTER,
+          themeType: resolvedTheme,
+        }}
+        renderHeaderPrefix={(item) => {
+          const collapsed = item.collapsed === true;
+          return (
+            <Button
+              size="icon-micro"
+              variant="ghost-muted"
+              data-diff-file-key={item.id}
+              aria-expanded={!collapsed}
+              aria-label={collapsed ? gt`Expand diff` : gt`Collapse diff`}
+              className="mr-1"
+              onClick={(event) => {
+                event.stopPropagation();
+                toggleFile(item.id);
+              }}
+            >
+              {collapsed ? (
+                <ChevronRightIcon className="size-4" />
+              ) : (
+                <ChevronDownIcon className="size-4" />
+              )}
+            </Button>
+          );
+        }}
+      />
     </div>
   );
 }

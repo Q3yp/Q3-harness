@@ -1,14 +1,14 @@
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { masterSectionForRelativePath } from "@t3tools/shared/masterPaths";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   useRightPanelStore,
+  type MasterBrainDiffWindow,
   type MasterBrainSection,
   type MasterInlineDiffPayload,
 } from "~/rightPanelStore";
 import { useEnvironmentMasterCatalog, useEnvironmentMasterChangeHistory } from "~/state/master";
-import { MasterBrainToolbar } from "./MasterBrainToolbar";
 import { MasterCatalogSection, type MasterCatalogKind } from "./MasterCatalogSection";
 import { MasterDiffSection } from "./MasterDiffSection";
 import { MasterMemoriesSection } from "./MasterMemoriesSection";
@@ -18,16 +18,16 @@ import {
   type CorePrincipleRelativePath,
 } from "./MasterPrinciplesSection";
 import {
-  filterChangeHistoryForBucket,
-  parseChangeTimestampMs,
+  resolveBucketUnreadState,
+  selectBucketLastViewedWindow,
+  selectBucketSeenAtMs,
   useMasterChangeBadgeStore,
   type MasterChangeBadgeBucket,
+  type MasterChangeWindow,
 } from "./masterChangeBadgeStore";
-import { formatIsoDateToday, slugifyMasterNoteFileName } from "./masterMemoryFrontmatter";
+import { slugifyMasterNoteFileName } from "./masterMemoryFrontmatter";
 import { useMasterBrainFiles } from "./useMasterBrainFiles";
 
-const MEMORY_NOTE_TEMPLATE = () =>
-  `---\nname: \ndescription: \ntype: feedback\nmodified: ${formatIsoDateToday()}\n---\n\n`;
 const SUBAGENT_TEMPLATE = `---\nname: \ndescription: \nisolation: shared\nreadOnly: true\n---\n\n`;
 const WORKFLOW_TEMPLATE = `---\nname: \ndescription: \nsubagents: []\n---\n\n1. \n`;
 
@@ -50,51 +50,69 @@ export function MasterBrainPanel(props: {
   readonly masterRoot: string | undefined;
   readonly initialSection?: MasterBrainSection | undefined;
   readonly initialFilePath?: string | undefined;
-  readonly initialChangeId?: string | undefined;
+  readonly initialDiffWindow?: MasterBrainDiffWindow | undefined;
   readonly initialInlineDiff?: MasterInlineDiffPayload | undefined;
   readonly initialShowChanges?: boolean | undefined;
   readonly revealRequestId?: number | undefined;
   readonly onTriggerDream: () => void;
 }) {
   const { entries: changeHistory, refresh: refreshChangeHistory } =
-    useEnvironmentMasterChangeHistory(props.environmentId);
+    useEnvironmentMasterChangeHistory(props.environmentId, "master-brain");
   const {
     subagents,
     workflows,
     refresh: refreshCatalog,
-  } = useEnvironmentMasterCatalog(props.environmentId);
+  } = useEnvironmentMasterCatalog(props.environmentId, "master-brain");
   const markBucketSeen = useMasterChangeBadgeStore((state) => state.markSeen);
 
   const [activeSection, setActiveSection] = useState<MasterBrainSection>(
     props.initialSection ?? "principles",
   );
-  const [showingChanges, setShowingChanges] = useState<boolean>(props.initialShowChanges === true);
-  const [handledRevealId, setHandledRevealId] = useState<number | undefined>(undefined);
-
-  const [selectedChangeId, setSelectedChangeId] = useState<string | null>(
-    props.initialChangeId ?? null,
+  const [showingChanges, setShowingChanges] = useState<boolean>(
+    props.initialShowChanges === true || props.initialSection === "dream",
   );
-  const [selectedDiffFilePath, setSelectedDiffFilePath] = useState<string | null>(
-    props.initialFilePath ?? props.initialInlineDiff?.filePath ?? null,
+  const [handledRevealId, setHandledRevealId] = useState<number | undefined>(props.revealRequestId);
+
+  const [activeDiffWindow, setActiveDiffWindow] = useState<MasterChangeWindow | null>(
+    props.initialDiffWindow ?? null,
   );
   const [activeInlineDiff, setActiveInlineDiff] = useState<MasterInlineDiffPayload | null>(
     props.initialInlineDiff ?? null,
   );
 
-  const [activePrinciplePath, setActivePrinciplePath] =
-    useState<CorePrincipleRelativePath>("SOUL.md");
+  const initialUpperFilePath = props.initialFilePath?.toUpperCase();
+  const [activePrinciplePath, setActivePrinciplePath] = useState<CorePrincipleRelativePath>(
+    props.initialSection === "principles" && isCorePrinciplePath(initialUpperFilePath)
+      ? initialUpperFilePath
+      : "SOUL.md",
+  );
 
-  const [selectedMemoryPath, setSelectedMemoryPath] = useState<string | null>(null);
-  const [creatingMemory, setCreatingMemory] = useState(false);
-  const [memoryDraftSlug, setMemoryDraftSlug] = useState("");
+  const [selectedMemoryPath, setSelectedMemoryPath] = useState<string | null>(
+    props.initialSection === "memory" && props.initialFilePath !== "__new__"
+      ? (props.initialFilePath ?? null)
+      : null,
+  );
 
-  const [selectedSubagentPath, setSelectedSubagentPath] = useState<string | null>(null);
-  const [selectedWorkflowPath, setSelectedWorkflowPath] = useState<string | null>(null);
-  const [creatingCatalogKind, setCreatingCatalogKind] = useState<MasterCatalogKind | null>(null);
+  const [selectedSubagentPath, setSelectedSubagentPath] = useState<string | null>(
+    props.initialSection === "subagents" && props.initialFilePath !== "__new__"
+      ? (props.initialFilePath ?? null)
+      : null,
+  );
+  const [selectedWorkflowPath, setSelectedWorkflowPath] = useState<string | null>(
+    props.initialSection === "workflows" && props.initialFilePath !== "__new__"
+      ? (props.initialFilePath ?? null)
+      : null,
+  );
+  const [creatingCatalogKind, setCreatingCatalogKind] = useState<MasterCatalogKind | null>(
+    (props.initialSection === "subagents" || props.initialSection === "workflows") &&
+      props.initialFilePath === "__new__"
+      ? props.initialSection
+      : null,
+  );
   const [catalogDraftSlug, setCatalogDraftSlug] = useState("");
   const [autoEditPath, setAutoEditPath] = useState<string | null>(null);
 
-  const { saving, memoryEntries, notifySaved, createFile, removeFile } = useMasterBrainFiles({
+  const { saving, notifySaved, createFile, removeFile } = useMasterBrainFiles({
     environmentId: props.environmentId,
     masterRoot: props.masterRoot,
     onAfterMutation: () => {
@@ -104,7 +122,6 @@ export function MasterBrainPanel(props: {
   });
 
   const resetCreators = () => {
-    setCreatingMemory(false);
     setCreatingCatalogKind(null);
     setAutoEditPath(null);
   };
@@ -123,21 +140,19 @@ export function MasterBrainPanel(props: {
     resetCreators();
 
     if (nextSection === "diff" || nextSection === "dream" || nextShowChanges) {
-      setSelectedChangeId(props.initialChangeId ?? null);
-      setSelectedDiffFilePath(props.initialFilePath ?? props.initialInlineDiff?.filePath ?? null);
+      setActiveDiffWindow(props.initialDiffWindow ?? null);
       setActiveInlineDiff(props.initialInlineDiff ?? null);
     } else if (nextSection === "principles") {
       const upper = props.initialFilePath?.toUpperCase();
       if (isCorePrinciplePath(upper)) setActivePrinciplePath(upper);
+      setActiveInlineDiff(null);
     } else if (nextSection === "memory") {
-      if (props.initialFilePath === "__new__") {
-        setSelectedMemoryPath(null);
-        setCreatingMemory(true);
-        setMemoryDraftSlug("");
-      } else {
-        setSelectedMemoryPath(props.initialFilePath ?? null);
-      }
+      setActiveInlineDiff(null);
+      setSelectedMemoryPath(
+        props.initialFilePath === "__new__" ? null : (props.initialFilePath ?? null),
+      );
     } else if (nextSection === "subagents" || nextSection === "workflows") {
+      setActiveInlineDiff(null);
       const setSelected =
         nextSection === "subagents" ? setSelectedSubagentPath : setSelectedWorkflowPath;
       if (props.initialFilePath === "__new__") {
@@ -147,17 +162,61 @@ export function MasterBrainPanel(props: {
       } else {
         setSelected(props.initialFilePath ?? null);
       }
+    } else {
+      setActiveInlineDiff(null);
     }
   }
 
-  const scopedChangeHistory = isChangeBadgeBucket(activeSection)
-    ? filterChangeHistoryForBucket(changeHistory, activeSection)
-    : changeHistory;
+  const activeBucket: MasterChangeBadgeBucket | null = isChangeBadgeBucket(activeSection)
+    ? activeSection
+    : null;
+  const bucketSeenAtMs = useMasterChangeBadgeStore((state) =>
+    activeBucket !== null ? selectBucketSeenAtMs(state, props.environmentId, activeBucket) : 0,
+  );
+  const bucketLastViewedWindow = useMasterChangeBadgeStore((state) =>
+    activeBucket !== null
+      ? selectBucketLastViewedWindow(state, props.environmentId, activeBucket)
+      : null,
+  );
+
+  const bucketUnread =
+    activeBucket !== null
+      ? resolveBucketUnreadState(changeHistory, activeBucket, bucketSeenAtMs)
+      : null;
+  const bucketHasUnread = bucketUnread?.hasUnread === true;
+  const bucketLatestAtMs = bucketUnread?.latestAtMs ?? 0;
+
+  const isDiffActive = activeSection === "diff" || activeSection === "dream" || showingChanges;
+
+  // When a persisted diff tab mounts with unseen changes and no captured window yet, mark seen so
+  // the badge clears while `bucketLastViewedWindow` keeps the active diff anchored to its baseline.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronizes seen timestamp to persisted change-badge store when a persisted diff view opens directly
+  useEffect(() => {
+    if (!isDiffActive || activeInlineDiff !== null || activeDiffWindow !== null) return;
+    if (activeBucket === null || !bucketHasUnread) return;
+    markBucketSeen(props.environmentId, activeBucket, bucketLatestAtMs);
+  }, [
+    isDiffActive,
+    activeInlineDiff,
+    activeDiffWindow,
+    activeBucket,
+    bucketHasUnread,
+    bucketLatestAtMs,
+    props.environmentId,
+    markBucketSeen,
+  ]);
+
+  const effectiveDiffWindow: MasterChangeWindow | null =
+    activeDiffWindow ??
+    (activeBucket !== null && bucketUnread?.hasUnread
+      ? { sinceMs: bucketSeenAtMs, untilMs: bucketUnread.latestAtMs }
+      : bucketLastViewedWindow);
 
   const jumpToFile = (relativePath: string) => {
     const targetSection = masterSectionForRelativePath(relativePath);
     setActiveSection(targetSection);
     setShowingChanges(false);
+    setActiveInlineDiff(null);
     resetCreators();
     if (targetSection === "principles") {
       const upper = relativePath.toUpperCase();
@@ -183,73 +242,56 @@ export function MasterBrainPanel(props: {
     setCatalogDraftSlug("");
   };
 
-  const openScopedChanges = () => {
-    if (isChangeBadgeBucket(activeSection) && scopedChangeHistory[0]) {
-      const latestAtMs = Math.max(
-        ...scopedChangeHistory.map((entry) => parseChangeTimestampMs(entry.createdAt)),
-      );
-      markBucketSeen(props.environmentId, activeSection, latestAtMs);
-      setSelectedChangeId(scopedChangeHistory[0].id);
-      setSelectedDiffFilePath(scopedChangeHistory[0].files[0]?.path ?? null);
-      setActiveInlineDiff(null);
+  const toggleBucketDiff = (bucket: MasterChangeBadgeBucket) => {
+    if (showingChanges) {
+      setShowingChanges(false);
+      return;
     }
+    const storeState = useMasterChangeBadgeStore.getState();
+    const seenAt = selectBucketSeenAtMs(storeState, props.environmentId, bucket);
+    const unread = resolveBucketUnreadState(changeHistory, bucket, seenAt);
+    const window = unread.hasUnread
+      ? markBucketSeen(props.environmentId, bucket, unread.latestAtMs)
+      : selectBucketLastViewedWindow(storeState, props.environmentId, bucket);
+    setActiveDiffWindow(window);
+    setActiveInlineDiff(null);
     setShowingChanges(true);
   };
 
-  const renderDiffView = activeSection === "diff" || activeSection === "dream" || showingChanges;
   const masterRoot = props.masterRoot;
+  const renderDiffElement = (bucket: MasterChangeBadgeBucket | null) => (
+    <MasterDiffSection
+      environmentId={props.environmentId}
+      masterRoot={masterRoot}
+      allChangeHistory={changeHistory}
+      bucket={bucket}
+      diffWindow={effectiveDiffWindow}
+      activeInlineDiff={activeInlineDiff}
+      onOpenFile={jumpToFile}
+      onTriggerDream={bucket === "dream" ? props.onTriggerDream : undefined}
+    />
+  );
 
   return (
     <div
       className="flex h-full min-h-0 flex-col bg-background text-foreground"
       data-master-brain-view={activeSection}
     >
-      <MasterBrainToolbar
-        activeSection={activeSection}
-        showBackButton={showingChanges && activeSection !== "diff" && activeSection !== "dream"}
-        showChangesAction={
-          !renderDiffView && isChangeBadgeBucket(activeSection) && scopedChangeHistory.length > 0
-        }
-        showRunDreamAction={activeSection === "dream"}
-        showNewMemoryAction={!renderDiffView && activeSection === "memory"}
-        showNewCatalogAction={
-          !renderDiffView && (activeSection === "subagents" || activeSection === "workflows")
-        }
-        onBack={() => setShowingChanges(false)}
-        onOpenChanges={openScopedChanges}
-        onTriggerDream={props.onTriggerDream}
-        onNewMemory={() => {
-          setSelectedMemoryPath(null);
-          setAutoEditPath(null);
-          setCreatingMemory(true);
-          setMemoryDraftSlug("");
-        }}
-        onNewCatalog={startCreatingCatalog}
-      />
-
-      {renderDiffView ? (
-        <MasterDiffSection
-          environmentId={props.environmentId}
-          changeHistory={scopedChangeHistory}
-          selectedChangeId={selectedChangeId}
-          selectedDiffFilePath={selectedDiffFilePath}
-          activeInlineDiff={activeInlineDiff}
-          onSelectChange={(changeId, firstFilePath) => {
-            setSelectedChangeId(changeId);
-            setSelectedDiffFilePath(firstFilePath);
-            setActiveInlineDiff(null);
-          }}
-          onSelectFile={setSelectedDiffFilePath}
-          onOpenFile={jumpToFile}
-        />
+      {activeSection === "diff" || activeSection === "dream" ? (
+        renderDiffElement(activeSection === "dream" ? "dream" : null)
       ) : (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {activeSection === "constitution" ? (
-            <MasterConstitutionSection
-              environmentId={props.environmentId}
-              masterRoot={masterRoot}
-              masterThreadRef={props.masterThreadRef}
-            />
+            showingChanges ? (
+              renderDiffElement("constitution")
+            ) : (
+              <MasterConstitutionSection
+                environmentId={props.environmentId}
+                masterRoot={masterRoot}
+                masterThreadRef={props.masterThreadRef}
+                onSaved={notifySaved}
+              />
+            )
           ) : null}
 
           {activeSection === "principles" ? (
@@ -258,7 +300,16 @@ export function MasterBrainPanel(props: {
               masterRoot={masterRoot}
               masterThreadRef={props.masterThreadRef}
               activePath={activePrinciplePath}
-              onSelectPath={setActivePrinciplePath}
+              showingDiff={showingChanges}
+              hasDiff={bucketUnread?.hasHistory === true}
+              hasUnreadDiff={bucketUnread?.hasUnread === true}
+              diffContent={showingChanges ? renderDiffElement("principles") : undefined}
+              onSelectPath={(path) => {
+                setActivePrinciplePath(path);
+                setShowingChanges(false);
+                setActiveInlineDiff(null);
+              }}
+              onToggleDiff={() => toggleBucketDiff("principles")}
               onSaved={notifySaved}
             />
           ) : null}
@@ -268,33 +319,16 @@ export function MasterBrainPanel(props: {
               environmentId={props.environmentId}
               masterRoot={masterRoot}
               masterThreadRef={props.masterThreadRef}
-              memoryEntries={memoryEntries}
               selectedPath={selectedMemoryPath}
-              autoEditPath={autoEditPath}
-              creating={creatingMemory}
-              draftSlug={memoryDraftSlug}
-              saving={saving}
+              showingDiff={showingChanges}
+              hasDiff={bucketUnread?.hasHistory === true}
+              hasUnreadDiff={bucketUnread?.hasUnread === true}
+              diffContent={showingChanges ? renderDiffElement("memory") : undefined}
               onSelectPath={(path) => {
                 setSelectedMemoryPath(path);
-                setAutoEditPath(null);
+                setShowingChanges(false);
               }}
-              onChangeDraftSlug={setMemoryDraftSlug}
-              onCancelCreate={() => setCreatingMemory(false)}
-              onSubmitCreate={() => {
-                const fileName = slugifyMasterNoteFileName(memoryDraftSlug, "note");
-                const relativePath = `memory/${fileName}`;
-                createFile(relativePath, MEMORY_NOTE_TEMPLATE(), () => {
-                  setCreatingMemory(false);
-                  setAutoEditPath(relativePath);
-                  setSelectedMemoryPath(relativePath);
-                });
-              }}
-              onDelete={(entry) =>
-                removeFile(entry.relativePath, entry.parsed.name, () => {
-                  setSelectedMemoryPath(null);
-                  setAutoEditPath(null);
-                })
-              }
+              onToggleDiff={() => toggleBucketDiff("memory")}
               onSaved={notifySaved}
             />
           ) : null}
@@ -319,6 +353,7 @@ export function MasterBrainPanel(props: {
                 else setSelectedWorkflowPath(path);
                 setAutoEditPath(null);
               }}
+              onStartCreate={() => startCreatingCatalog(activeSection)}
               onChangeDraftSlug={setCatalogDraftSlug}
               onCancelCreate={() => setCreatingCatalogKind(null)}
               onSubmitCreate={() => {

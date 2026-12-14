@@ -173,6 +173,7 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
 import { render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useRightPanelStore } from "../../rightPanelStore";
+import { environmentThreadDetails } from "../../state/threads";
 import { PopoverCreateHandle } from "../ui/popover";
 import { ChatCanvasContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
@@ -258,6 +259,7 @@ function Panel({
   fixture,
   draftId,
   draftEnvMode,
+  isMasterThread = false,
   worktreePath,
   isGitRepo = false,
   offersWorkspaceModes = false,
@@ -269,6 +271,7 @@ function Panel({
   draftId?: DraftId;
   /** Renders an unsent draft in this mode instead of a started thread. */
   draftEnvMode?: "local" | "worktree";
+  isMasterThread?: boolean;
   worktreePath?: string | null;
   isGitRepo?: boolean;
   offersWorkspaceModes?: boolean;
@@ -294,6 +297,7 @@ function Panel({
       <ThreadDetailsPanel
         anchor={fixture.anchor}
         handle={fixture.handle}
+        isMasterThread={isMasterThread}
         environmentId={threadRef.environmentId}
         threadId={threadRef.threadId}
         projectId={ProjectId.make("project")}
@@ -406,4 +410,31 @@ it("names the Changes row's line counts in words for screen readers", async () =
 
   const changes = page.getByRole("button", { name: /^Changes/ });
   await expect.element(changes).toHaveAccessibleName(/84 additions, 2 deletions/);
+});
+
+it("does not subscribe to thread detail for an unsent Master draft until it exists on the server", async () => {
+  const draftId = DraftId.make("master-draft");
+  using fixture = setup({
+    workspaceRoot: "/home/user/.t3/master",
+    folder: "/home/user/.t3/master",
+    hasServerThread: false,
+    draftId,
+  });
+  using quietThreadSpy = vi
+    .spyOn(environmentThreadDetails, "quietThreadAtom")
+    .mockReturnValue(Atom.make(null) as never);
+
+  await using screen = await render(
+    <Panel fixture={fixture} isMasterThread draftId={draftId} draftEnvMode="local" />,
+  );
+
+  await expect.element(page.getByText("No Dream sessions yet")).toBeVisible();
+  expect(quietThreadSpy).not.toHaveBeenCalled();
+
+  state.hasServerThread = true;
+  await screen.rerender(<Panel fixture={fixture} isMasterThread />);
+
+  await vi.waitFor(() => {
+    expect(quietThreadSpy).toHaveBeenCalledWith(threadRef);
+  });
 });

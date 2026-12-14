@@ -22,7 +22,6 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
 
@@ -35,7 +34,6 @@ import {
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
-import * as MasterMemoryService from "../workspace/MasterMemoryService.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -260,9 +258,6 @@ export const layer: Layer.Layer<
     const agentScope = yield* AgentScope;
     const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const usageLimitResets = yield* UsageLimitResetFallback;
-    const masterMemory = Option.getOrUndefined(
-      yield* Effect.serviceOption(MasterMemoryService.MasterMemoryService),
-    );
     const scope = yield* Effect.scope;
     const completedTurnAnalytics = new Set<string>();
 
@@ -902,20 +897,6 @@ export const layer: Layer.Layer<
                           }),
                       ),
                     ),
-              ),
-              Effect.tap((storedEvents) =>
-                Effect.gen(function* () {
-                  if (
-                    storedEvents.length === 0 ||
-                    masterMemory === undefined ||
-                    input.event.type !== "turn_item.updated" ||
-                    input.event.turnItem.type !== "compaction" ||
-                    input.event.turnItem.status !== "completed"
-                  ) {
-                    return;
-                  }
-                  yield* masterMemory.clearSurfaced(input.event.turnItem.threadId);
-                }),
               ),
               Effect.tap((storedEvents) =>
                 Effect.gen(function* () {

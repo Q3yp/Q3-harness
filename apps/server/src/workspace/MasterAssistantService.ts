@@ -65,6 +65,16 @@ export class MasterAssistantError extends Schema.TaggedError<MasterAssistantErro
   }
 }
 
+const isNotFoundCause = (cause: unknown): boolean => {
+  if (cause === null || typeof cause !== "object") return false;
+  if ("reason" in cause) {
+    const reason = (cause as { readonly reason?: { readonly _tag?: string } }).reason;
+    if (reason?._tag === "NotFound") return true;
+  }
+  if ("code" in cause && (cause as NodeJS.ErrnoException).code === "ENOENT") return true;
+  return false;
+};
+
 const masterFolderRoot = (baseDir: string, path: Path.Path) =>
   path.resolve(baseDir, MASTER_DEFAULT_DIR_NAME);
 
@@ -155,15 +165,20 @@ const makeWithProjects = Effect.fn("MasterAssistantService.makeWithProjects")(fu
     workspaceRoot: string,
   ) {
     const statePath = path.join(workspaceRoot, MASTER_MANAGED_TEMPLATES_STATE_FILE);
-    const rawState = yield* fileSystem
-      .readFileString(statePath)
-      .pipe(Effect.orElseSucceed(() => ""));
+    const rawState = yield* fileSystem.readFileString(statePath).pipe(
+      Effect.catchIf(isNotFoundCause, () => Effect.succeed("")),
+      Effect.mapError((cause) => new MasterAssistantError({ workspaceRoot, cause })),
+    );
     const storedVersion = parseManagedTemplatesVersion(rawState);
     const needsUpgrade = storedVersion < MASTER_MANAGED_TEMPLATES_VERSION;
 
     for (const file of MANAGED_MASTER_FILES) {
       const fullPath = path.join(workspaceRoot, file.relativePath);
-      const existing = yield* fileSystem.readFileString(fullPath).pipe(Effect.option);
+      const existing = yield* fileSystem.readFileString(fullPath).pipe(
+        Effect.asSome,
+        Effect.catchIf(isNotFoundCause, () => Effect.succeedNone),
+        Effect.mapError((cause) => new MasterAssistantError({ workspaceRoot, cause })),
+      );
       if (Option.isSome(existing) && (!needsUpgrade || existing.value === file.content)) {
         continue;
       }
@@ -218,7 +233,9 @@ const makeWithProjects = Effect.fn("MasterAssistantService.makeWithProjects")(fu
         yield* syncManagedTemplates(workspaceRoot);
         for (const file of MUTABLE_MASTER_FILES) {
           const fullPath = path.join(workspaceRoot, file.relativePath);
-          const exists = yield* fileSystem.exists(fullPath).pipe(Effect.orElseSucceed(() => false));
+          const exists = yield* fileSystem
+            .exists(fullPath)
+            .pipe(Effect.mapError((cause) => new MasterAssistantError({ workspaceRoot, cause })));
           if (exists) continue;
           yield* writeFileStringAtomically({
             filePath: fullPath,

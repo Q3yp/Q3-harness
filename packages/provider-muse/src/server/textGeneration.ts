@@ -26,7 +26,6 @@ import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textG
 import {
   generatedThreadTitle,
   investigationUnsupported,
-  MasterMemorySelectionOutput,
   timeoutResponse,
   TranscriptionPostProcessingOutput,
 } from "@t3tools/provider-core/server/textGenerationOperations";
@@ -396,16 +395,6 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         modelSelection: input.modelSelection,
       });
     });
-  const selectMasterMemoryPaths: ProviderTextGeneration["selectMasterMemoryPaths"] = Effect.fn(
-    "MuseTextGeneration.selectMasterMemoryPaths",
-  )(function* (input) {
-    return yield* runMuseJson({
-      operation: "selectMasterMemoryPaths",
-      prompt: input.prompt,
-      outputSchema: MasterMemorySelectionOutput,
-      modelSelection: input.modelSelection,
-    });
-  });
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
     Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
   return {
@@ -415,6 +404,5 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     generateThreadTitle,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
-    selectMasterMemoryPaths,
   } satisfies ProviderTextGeneration;
 });

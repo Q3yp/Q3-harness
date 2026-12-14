@@ -39,6 +39,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentThreadDetails } from "../state/threads";
+import { resolveThreadSyncPhase } from "../threadSync";
 
 import type { Thread } from "../types";
 import { useComposerDraftStore } from "../composerDraftStore";
@@ -238,6 +239,69 @@ describe("hasServerAcknowledgedLocalDispatch", () => {
         threadError: null,
       }),
     ).toBe(true);
+  });
+
+  it("keeps local dispatch active when shell runtime is running before detail projection loads", () => {
+    const localDispatch = createLocalDispatchSnapshot(
+      makeThread({ latestRun: null, runtime: null }),
+    );
+    const runningRuntime = {
+      ...readySession,
+      status: "running" as const,
+      activeRunId: RunId.make("turn-1"),
+    };
+
+    expect(
+      hasServerAcknowledgedLocalDispatch({
+        localDispatch,
+        phase: "idle",
+        latestRun: null,
+        latestUserMessageId: null,
+        runtime: runningRuntime,
+        hasPendingApproval: false,
+        hasPendingUserInput: false,
+        threadError: null,
+      }),
+    ).toBe(false);
+
+    expect(
+      hasServerAcknowledgedLocalDispatch({
+        localDispatch,
+        phase: "running",
+        latestRun: {
+          ...completedTurn,
+          runId: RunId.make("turn-1"),
+          status: "running",
+          completedAt: null,
+        },
+        latestUserMessageId: MessageId.make("message-1"),
+        runtime: runningRuntime,
+        hasPendingApproval: false,
+        hasPendingUserInput: false,
+        threadError: null,
+      }),
+    ).toBe(true);
+  });
+});
+
+describe("resolveThreadSyncPhase", () => {
+  it("keeps a thread in loading phase when shell exists without detail projection", () => {
+    expect(
+      resolveThreadSyncPhase({
+        detailExists: false,
+        shellExists: true,
+        status: "deleted",
+        hasError: false,
+      }),
+    ).toBe("loading");
+    expect(
+      resolveThreadSyncPhase({
+        detailExists: false,
+        shellExists: false,
+        status: "deleted",
+        hasError: false,
+      }),
+    ).toBeNull();
   });
 });
 

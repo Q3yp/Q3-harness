@@ -184,6 +184,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           <MasterDetailsCards
             environmentId={props.environmentId}
             threadId={props.threadId}
+            isServerThread={props.isServerThread}
             onOpenMasterInspector={props.onOpenMasterInspector ?? (() => {})}
             onTriggerMasterDream={props.onTriggerMasterDream ?? (() => {})}
           />

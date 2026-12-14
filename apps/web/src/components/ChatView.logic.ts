@@ -1187,6 +1187,11 @@ export function hasServerAcknowledgedLocalDispatch(input: {
     return true;
   }
 
+  // Shell runtime can report running before thread detail catches up; wait until detail reflects it.
+  if (derivePhase(runtime) === "running" && !latestRunChanged && !latestUserMessageChanged) {
+    return false;
+  }
+
   return (
     latestRunChanged ||
     input.localDispatch.runtimeStatus !== (runtime?.status ?? null) ||

@@ -488,3 +488,53 @@ describe("applyServerConfigProjection checkStampsUpdated", () => {
     expect(Option.getOrThrow(unchanged).config).toBe(config);
   });
 });
+
+describe("applyServerConfigProjection agentWorkspacesUpdated", () => {
+  it("preserves config identity while recording the live event", () => {
+    const config = {
+      providers: [],
+      settings: DEFAULT_SERVER_SETTINGS,
+    } as unknown as ServerConfig;
+    const initial = Option.some({
+      config,
+      latestEvent: {} as ServerConfigStreamEvent,
+      source: "live" as const,
+    });
+    const updated = applyServerConfigProjection(initial, {
+      version: 1,
+      type: "agentWorkspacesUpdated",
+    });
+    const projection = Option.getOrThrow(updated);
+    expect(projection.config).toBe(config);
+    expect(projection.latestEvent).toEqual({
+      version: 1,
+      type: "agentWorkspacesUpdated",
+    });
+    expect(projection.source).toBe("live");
+  });
+});
+
+describe("applyServerConfigProjection masterStateUpdated", () => {
+  it("preserves config identity while recording the live event", () => {
+    const config = {
+      providers: [],
+      settings: DEFAULT_SERVER_SETTINGS,
+    } as unknown as ServerConfig;
+    const initial = Option.some({
+      config,
+      latestEvent: {} as ServerConfigStreamEvent,
+      source: "live" as const,
+    });
+    const updated = applyServerConfigProjection(initial, {
+      version: 1,
+      type: "masterStateUpdated",
+    });
+    const projection = Option.getOrThrow(updated);
+    expect(projection.config).toBe(config);
+    expect(projection.latestEvent).toEqual({
+      version: 1,
+      type: "masterStateUpdated",
+    });
+    expect(projection.source).toBe("live");
+  });
+});

@@ -11,14 +11,26 @@ const EMPTY_CATALOG: AgentWorkspaceCatalog = {
 
 const EMPTY_LIST_INPUT = {} as const;
 
-export function useEnvironmentAgentWorkspaces(environmentId: EnvironmentId | null) {
+export type AgentWorkspacesMountScope =
+  | "draft-hero"
+  | "command-palette"
+  | "thread-workspace-switcher"
+  | "settings";
+
+export function useEnvironmentAgentWorkspaces(
+  environmentId: EnvironmentId | null,
+  mountScope?: AgentWorkspacesMountScope,
+) {
   const query = useEnvironmentQuery(
     environmentId === null
       ? null
-      : filesystemEnvironment.listAgentWorkspaces({
-          environmentId,
-          input: EMPTY_LIST_INPUT,
-        }),
+      : filesystemEnvironment.listAgentWorkspaces(
+          {
+            environmentId,
+            input: EMPTY_LIST_INPUT,
+          },
+          mountScope,
+        ),
   );
   return {
     catalog: query.data ?? EMPTY_CATALOG,

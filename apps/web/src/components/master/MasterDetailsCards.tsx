@@ -34,6 +34,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   filterChangeHistoryForBucket,
   resolveBucketUnreadState,
+  selectBucketLastViewedWindow,
   selectBucketSeenAtMs,
   useMasterChangeBadgeStore,
   type MasterChangeBadgeBucket,
@@ -153,6 +154,7 @@ function MasterCatalogCardSection(props: {
 export const MasterDetailsCards = memo(function MasterDetailsCards(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  readonly isServerThread: boolean;
   readonly onOpenMasterInspector: (target?: MasterBrainTarget) => void;
   readonly onTriggerMasterDream: () => void;
 }) {
@@ -213,25 +215,24 @@ export const MasterDetailsCards = memo(function MasterDetailsCards(props: {
     if (bucket === "dream") {
       const unread = unreadByBucket.dream;
       if (unread.hasUnread && unread.latestEntry !== null) {
-        markBucketSeen(props.environmentId, "dream", unread.latestAtMs);
+        const diffWindow = markBucketSeen(props.environmentId, "dream", unread.latestAtMs);
         props.onOpenMasterInspector({
           section: "dream",
           showChanges: true,
-          changeId: unread.latestEntry.id,
-          ...(unread.latestEntry.files[0]?.path !== undefined
-            ? { filePath: unread.latestEntry.files[0].path }
-            : {}),
+          ...(diffWindow !== null ? { diffWindow } : {}),
         });
         return;
       }
       if (latestDreamChange !== null) {
+        const lastWindow = selectBucketLastViewedWindow(
+          useMasterChangeBadgeStore.getState(),
+          props.environmentId,
+          "dream",
+        );
         props.onOpenMasterInspector({
           section: "dream",
           showChanges: true,
-          changeId: latestDreamChange.id,
-          ...(latestDreamChange.files[0]?.path !== undefined
-            ? { filePath: latestDreamChange.files[0].path }
-            : {}),
+          ...(lastWindow !== null ? { diffWindow: lastWindow } : {}),
         });
         return;
       }
@@ -241,14 +242,11 @@ export const MasterDetailsCards = memo(function MasterDetailsCards(props: {
 
     const unread = unreadByBucket[bucket];
     if (unread.hasUnread && unread.latestEntry !== null) {
-      markBucketSeen(props.environmentId, bucket, unread.latestAtMs);
+      const diffWindow = markBucketSeen(props.environmentId, bucket, unread.latestAtMs);
       props.onOpenMasterInspector({
         section: bucket,
         showChanges: true,
-        changeId: unread.latestEntry.id,
-        ...(unread.latestEntry.files[0]?.path !== undefined
-          ? { filePath: unread.latestEntry.files[0].path }
-          : {}),
+        ...(diffWindow !== null ? { diffWindow } : {}),
       });
       return;
     }
@@ -427,12 +425,14 @@ export const MasterDetailsCards = memo(function MasterDetailsCards(props: {
           </div>
         </ThreadDetailsSection>
 
-        <ThreadRelationshipsPanel
-          environmentId={props.environmentId}
-          threadId={props.threadId}
-          showLineage
-          showSideChats={false}
-        />
+        {props.isServerThread ? (
+          <ThreadRelationshipsPanel
+            environmentId={props.environmentId}
+            threadId={props.threadId}
+            showLineage
+            showSideChats={false}
+          />
+        ) : null}
 
         <div className="border-t border-border/65 px-2 py-1.5" data-master-footer-actions>
           <div className="grid grid-cols-4 gap-1">

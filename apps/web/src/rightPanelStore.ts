@@ -53,10 +53,16 @@ export interface MasterInlineDiffPayload {
   readonly patch: string;
 }
 
+export interface MasterBrainDiffWindow {
+  readonly sinceMs: number;
+  readonly untilMs: number;
+}
+
 export interface MasterBrainTarget {
   readonly section?: MasterBrainSection;
   readonly filePath?: string;
   readonly changeId?: string;
+  readonly diffWindow?: MasterBrainDiffWindow;
   readonly inlineDiff?: MasterInlineDiffPayload;
   readonly showChanges?: boolean;
 }
@@ -153,6 +159,7 @@ export type RightPanelSurface =
       section?: MasterBrainSection;
       filePath?: string;
       changeId?: string;
+      diffWindow?: MasterBrainDiffWindow;
       inlineDiff?: MasterInlineDiffPayload;
       showChanges?: boolean;
       revealRequestId?: number;
@@ -882,6 +889,16 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                         typeof surface.changeId === "string" && surface.changeId.length > 0
                           ? surface.changeId
                           : undefined;
+                      const rawDiffWindow = surface.diffWindow;
+                      const diffWindow: MasterBrainDiffWindow | undefined =
+                        rawDiffWindow &&
+                        typeof rawDiffWindow === "object" &&
+                        typeof rawDiffWindow.sinceMs === "number" &&
+                        Number.isFinite(rawDiffWindow.sinceMs) &&
+                        typeof rawDiffWindow.untilMs === "number" &&
+                        Number.isFinite(rawDiffWindow.untilMs)
+                          ? { sinceMs: rawDiffWindow.sinceMs, untilMs: rawDiffWindow.untilMs }
+                          : undefined;
                       const showChanges = surface.showChanges === true ? true : undefined;
                       return [
                         {
@@ -890,6 +907,7 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                           ...(section !== undefined ? { section } : {}),
                           ...(filePath !== undefined ? { filePath } : {}),
                           ...(changeId !== undefined ? { changeId } : {}),
+                          ...(diffWindow !== undefined ? { diffWindow } : {}),
                           ...(showChanges !== undefined ? { showChanges } : {}),
                         },
                       ];
@@ -1096,13 +1114,22 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       openMasterBrain: (ref, target) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
-            const revealRequestId = ++lastMasterBrainRevealRequestId;
+            const existingMasterBrain = current.surfaces.find(
+              (entry): entry is Extract<RightPanelSurface, { kind: "master-brain" }> =>
+                entry.kind === "master-brain",
+            );
+            const revealRequestId = Math.max(
+              ++lastMasterBrainRevealRequestId,
+              (existingMasterBrain?.revealRequestId ?? 0) + 1,
+            );
+            lastMasterBrainRevealRequestId = revealRequestId;
             const nextSurface: RightPanelSurface = {
               id: "master-brain",
               kind: "master-brain",
               ...(target?.section !== undefined ? { section: target.section } : {}),
               ...(target?.filePath !== undefined ? { filePath: target.filePath } : {}),
               ...(target?.changeId !== undefined ? { changeId: target.changeId } : {}),
+              ...(target?.diffWindow !== undefined ? { diffWindow: target.diffWindow } : {}),
               ...(target?.inlineDiff !== undefined ? { inlineDiff: target.inlineDiff } : {}),
               ...(target?.showChanges !== undefined ? { showChanges: target.showChanges } : {}),
               revealRequestId,

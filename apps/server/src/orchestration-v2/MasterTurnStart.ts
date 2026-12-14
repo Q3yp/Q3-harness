@@ -1,12 +1,10 @@
 import type { RunId, ThreadId } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { parseMasterDreamCommand, parseMasterInitCommand } from "@t3tools/shared/composerTrigger";
-import { resolveMasterMemorySelectorModelSelection } from "@t3tools/shared/serverSettings";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
 
-import type * as ServerSettings from "../serverSettings.ts";
 import { DEFAULT_MASTER_INIT_GUIDE } from "../workspace/MasterAssistantService.ts";
 import type * as MasterMemoryService from "../workspace/MasterMemoryService.ts";
 
@@ -70,7 +68,6 @@ export const prepareMasterTurnContext = Effect.fn("MasterTurnStart.prepareContex
     readonly fileSystem: FileSystem.FileSystem;
     readonly path: Path.Path;
     readonly masterMemory: MasterMemoryService.MasterMemoryService["Service"] | undefined;
-    readonly serverSettings: ServerSettings.ServerSettingsService["Service"] | undefined;
     readonly threadId: ThreadId;
     readonly runId: RunId;
     readonly sideChatKind: string | undefined;
@@ -80,12 +77,10 @@ export const prepareMasterTurnContext = Effect.fn("MasterTurnStart.prepareContex
       "cwd" | "masterAssistant"
     >;
     readonly compact: boolean;
-    readonly slashCommand: boolean;
     readonly isMasterDream: boolean;
     readonly isMasterInit: boolean;
-    readonly userText: string;
   }): Effect.fn.Return<ReadonlyArray<string>> {
-    const { fileSystem, path, masterMemory, serverSettings, runtimePolicy } = input;
+    const { fileSystem, path, masterMemory, runtimePolicy } = input;
     const isDreamSideChat = input.sideChatKind === "dream";
     const isDreamTurn = input.isMasterDream || (isDreamSideChat && input.sideChatContext !== "");
     const masterAssistant = runtimePolicy.masterAssistant;
@@ -122,9 +117,6 @@ export const prepareMasterTurnContext = Effect.fn("MasterTurnStart.prepareContex
       yield* masterMemory.beginDreamPass(masterAssistant.path, input.threadId).pipe(Effect.ignore);
     }
 
-    if (input.compact && masterMemory !== undefined && masterAssistant !== undefined) {
-      yield* masterMemory.clearSurfaced(input.threadId);
-    }
     if (
       !input.compact &&
       !isDreamSideChat &&
@@ -135,45 +127,6 @@ export const prepareMasterTurnContext = Effect.fn("MasterTurnStart.prepareContex
       yield* masterMemory.beginTurnSnapshot(masterAssistant.path, input.runId).pipe(Effect.ignore);
     }
 
-    // SOUL.md, AGENT.md, USER.md, and MEMORY.md are auto-assembled into AGENTS.md and loaded
-    // persistently across compaction; per-turn memory injection only recalls relevant memory/*.md topic files
-    // when an explicit memory recall selector model is configured.
-    const masterMemoryContext =
-      !input.compact &&
-      !input.slashCommand &&
-      !isDreamSideChat &&
-      !input.isMasterDream &&
-      !input.isMasterInit &&
-      masterMemory !== undefined &&
-      masterAssistant !== undefined
-        ? yield* Effect.gen(function* () {
-            if (input.userText.trim().length === 0) return "";
-            const selectorModel =
-              serverSettings === undefined
-                ? null
-                : yield* serverSettings.getSettings.pipe(
-                    Effect.map((settings) => resolveMasterMemorySelectorModelSelection(settings)),
-                    Effect.orElseSucceed(() => null),
-                  );
-            if (selectorModel === null) {
-              return "";
-            }
-            const masterRoot = masterAssistant.path;
-            const scanned = yield* masterMemory
-              .readMemoryContext(masterRoot)
-              .pipe(Effect.orElseSucceed(() => null));
-            if (scanned === null) return "";
-            const recall = yield* masterMemory.recallForTurn({
-              threadId: input.threadId,
-              masterRoot,
-              query: input.userText,
-              modelSelection: selectorModel,
-              headers: scanned.headers,
-            });
-            return recall.status === "recalled" ? recall.text : "";
-          })
-        : "";
-
-    return [dreamInstructions, initInstructions, masterMemoryContext].filter((part) => part !== "");
+    return [dreamInstructions, initInstructions].filter((part) => part !== "");
   },
 );

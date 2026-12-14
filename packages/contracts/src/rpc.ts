@@ -2600,6 +2600,10 @@ export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerCon
     discoveryDeltas: Schema.optional(Schema.Boolean),
     /** Send checkedAt-only provider and usage-limit polls as `checkStampsUpdated`; older clients reject the event type. */
     checkStampDeltas: Schema.optional(Schema.Boolean),
+    /** Emit `agentWorkspacesUpdated` when the workspace registry changes; older clients reject the event type. */
+    agentWorkspaces: Schema.optional(Schema.Boolean),
+    /** Emit `masterStateUpdated` when Master catalog or managed change history updates; older clients reject the event type. */
+    masterState: Schema.optional(Schema.Boolean),
   }),
   success: ServerConfigStreamEvent,
   error: Schema.Union([KeybindingsConfigError, ServerSettingsError, EnvironmentAuthorizationError]),

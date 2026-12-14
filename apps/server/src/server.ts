@@ -775,7 +775,7 @@ const layerServerRestart = Layer.effect(
 );
 
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
-  // Built above layerOrchestrationApplication so it shares the single TextGeneration-backed MasterMemoryService instance.
+  // Built above layerOrchestrationApplication so it shares the single MasterMemoryService instance.
   layerWorkspaceFileSystem,
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),

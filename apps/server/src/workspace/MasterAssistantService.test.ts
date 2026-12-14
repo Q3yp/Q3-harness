@@ -160,7 +160,7 @@ it.effect("scaffolds master assistant files once without overwriting user edits"
       yield* fs.writeFileString(unrelatedUserBackup, "user file must survive");
       yield* fs.writeFileString(
         statePath,
-        JSON.stringify({ version: 1, updatedAt: "2026-01-01T00:00:00Z" }),
+        JSON.stringify({ version: 4, updatedAt: "2026-01-01T00:00:00Z" }),
       );
 
       yield* master.ensureMasterProject;
@@ -178,8 +178,11 @@ it.effect("scaffolds master assistant files once without overwriting user edits"
       if (Option.isSome(readConstitution)) {
         assert.include(readConstitution.value.content, "# Master Constitution");
         assert.include(readConstitution.value.content, "## 7. What and How to Update");
+        assert.include(readConstitution.value.content, "always-on distilled memory");
       }
-      assert.include(yield* fs.readFileString(dreamPath), "## 1. Realign and cleanse first");
+      const upgradedDream = yield* fs.readFileString(dreamPath);
+      assert.include(upgradedDream, "## 1. Realign and cleanse first");
+      assert.include(upgradedDream, "## 3. Distill MEMORY.md and close");
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(NodeServices.layer)),
 );

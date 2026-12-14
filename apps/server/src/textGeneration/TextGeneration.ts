@@ -27,8 +27,6 @@ export type {
   BranchNameGenerationResult,
   CommitMessageGenerationInput,
   CommitMessageGenerationResult,
-  MasterMemorySelectionInput,
-  MasterMemorySelectionResult,
   PrContentGenerationInput,
   PrContentGenerationResult,
   ReviewGuideGenerationInput,
@@ -49,8 +47,7 @@ type TextGenerationOp =
   | "generateBranchName"
   | "generateThreadTitle"
   | "generateReviewGuide"
-  | "generateTranscriptionPostProcessing"
-  | "selectMasterMemoryPaths";
+  | "generateTranscriptionPostProcessing";
 
 const resolveInstance = (
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
@@ -218,14 +215,6 @@ export const make = Effect.gen(function* () {
         null,
         (service, modelSelection) =>
           service.generateTranscriptionPostProcessing({ ...input, modelSelection }),
-      );
-    }),
-    selectMasterMemoryPaths: Effect.fn("TextGeneration.selectMasterMemoryPaths")(function (input) {
-      return generate(
-        "selectMasterMemoryPaths",
-        input.modelSelection,
-        input.projectId,
-        (service, modelSelection) => service.selectMasterMemoryPaths({ ...input, modelSelection }),
       );
     }),
     generateThreadTitle: Effect.fn("TextGeneration.generateThreadTitle")(function (input) {

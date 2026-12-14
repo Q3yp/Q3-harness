@@ -1,5 +1,6 @@
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { parseMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { truncateUtf8Bytes, utf8ByteLength } from "@t3tools/shared/utf8";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -10,12 +11,70 @@ import {
   MASTER_AGENTS_AUTO_GENERATED_HEADER,
   MASTER_AGENTS_AUTO_GENERATED_PREFIX,
 } from "./masterAssistantTemplates.ts";
-import { truncateMemoryIndex } from "./MasterMemoryService.ts";
 import { normalizeWorkspacePathKey } from "./workspacePathUtils.ts";
 
 const MASTER_CORE_SOURCE_FILES = ["SOUL.md", "AGENT.md", "USER.md"] as const;
 const MASTER_CORE_FILE_SAFETY_MAX_BYTES = 32 * 1024;
 const MASTER_AGENTS_TOTAL_MAX_BYTES = 64 * 1024;
+const MEMORY_ALWAYS_ON_MAX_LINES = 200;
+const MEMORY_ALWAYS_ON_MAX_BYTES = 25 * 1024;
+
+export interface MasterMemoryCapResult {
+  readonly text: string;
+  readonly truncated: boolean;
+  readonly lineCount: number;
+  readonly byteLength: number;
+}
+
+function stripLeadingFrontmatterAndHtmlComments(raw: string): string {
+  return parseMarkdownFrontmatter(raw).body.replace(/<!--[\s\S]*?-->/g, "");
+}
+
+/**
+ * Enforces the independent 200-line / 25 KB MEMORY.md cap during AGENTS.md assembly
+ * without modifying or truncating the source file on disk.
+ */
+export function truncateMasterMemory(
+  raw: string,
+  limits: { readonly maxLines?: number; readonly maxBytes?: number } = {},
+): MasterMemoryCapResult {
+  const maxLines = limits.maxLines ?? MEMORY_ALWAYS_ON_MAX_LINES;
+  const maxBytes = limits.maxBytes ?? MEMORY_ALWAYS_ON_MAX_BYTES;
+  const cleaned = stripLeadingFrontmatterAndHtmlComments(raw).trim();
+  if (cleaned.length === 0) {
+    return { text: "", truncated: false, lineCount: 0, byteLength: 0 };
+  }
+  const lines = cleaned.split(/\r?\n/);
+  const kept: Array<string> = [];
+  let bytes = 0;
+  let truncated = false;
+
+  for (const line of lines) {
+    if (kept.length >= maxLines) {
+      truncated = true;
+      break;
+    }
+    const lineBytes = utf8ByteLength(kept.length === 0 ? line : `\n${line}`);
+    if (bytes + lineBytes > maxBytes) {
+      truncated = true;
+      break;
+    }
+    kept.push(line);
+    bytes += lineBytes;
+  }
+
+  const body = kept.join("\n");
+  if (!truncated) {
+    return { text: body, truncated: false, lineCount: kept.length, byteLength: bytes };
+  }
+  const warning = `\n\n[WARNING: MEMORY.md exceeded the ${maxLines}-line / ${Math.round(maxBytes / 1024)} KB always-on cap and was truncated in AGENTS.md assembly (the file on disk was not modified). Distill, merge, or drop outdated entries directly in MEMORY.md or during /dream to keep it within the cap.]`;
+  return {
+    text: `${body}${warning}`,
+    truncated: true,
+    lineCount: kept.length,
+    byteLength: bytes,
+  };
+}
 
 export interface AssembleMasterAgentsResult {
   readonly path: string;
@@ -92,7 +151,7 @@ const assembleMasterAgentsUnlocked = Effect.fn(
   const rawMemory = yield* fileSystem
     .readFileString(path.join(masterDir, "MEMORY.md"))
     .pipe(Effect.orElseSucceed(() => ""));
-  const truncatedMemory = truncateMemoryIndex(rawMemory).text;
+  const truncatedMemory = truncateMasterMemory(rawMemory).text;
   if (truncatedMemory.length > 0) {
     sections.push(truncatedMemory);
   }
@@ -104,7 +163,7 @@ const assembleMasterAgentsUnlocked = Effect.fn(
       : `${MASTER_AGENTS_AUTO_GENERATED_HEADER}\n`;
 
   if (utf8ByteLength(assembled) > MASTER_AGENTS_TOTAL_MAX_BYTES) {
-    const totalWarning = `\n\n[WARNING: Assembled AGENTS.md exceeded the ${Math.round(MASTER_AGENTS_TOTAL_MAX_BYTES / 1024)} KB total safety cap and was truncated. Keep SOUL.md, AGENT.md, USER.md concise and move details into memory/*.md or workflows/*.md.]\n`;
+    const totalWarning = `\n\n[WARNING: Assembled AGENTS.md exceeded the ${Math.round(MASTER_AGENTS_TOTAL_MAX_BYTES / 1024)} KB total safety cap and was truncated. Keep SOUL.md, AGENT.md, USER.md, and MEMORY.md concise and move repeatable procedures into workflows/*.md.]\n`;
     assembled = truncateUtf8Bytes(assembled.trimEnd(), MASTER_AGENTS_TOTAL_MAX_BYTES, {
       suffix: totalWarning,
       preserveLines: true,

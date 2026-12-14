@@ -4600,6 +4600,14 @@ export const layerWsRpc = (
                 ? Stream.empty
                 : yield* keybindings.subscribeChanges;
               const settingsChanges = yield* serverSettings.subscribeChanges;
+              const agentWorkspaceChanges =
+                input.agentWorkspaces === true
+                  ? yield* agentWorkspaces.subscribeChanges
+                  : Stream.empty;
+              const masterStateChanges =
+                input.masterState === true && masterMemory !== undefined
+                  ? yield* masterMemory.subscribeChanges
+                  : Stream.empty;
               const remoteTargets = yield* Effect.forkScoped(remoteOpenTargets.resolveTargets(), {
                 startImmediately: true,
               });
@@ -4710,6 +4718,19 @@ export const layerWsRpc = (
                 })),
               );
 
+              const agentWorkspaceUpdates = agentWorkspaceChanges.pipe(
+                Stream.map(() => ({
+                  version: 1 as const,
+                  type: "agentWorkspacesUpdated" as const,
+                })),
+              );
+              const masterStateUpdates = masterStateChanges.pipe(
+                Stream.map(() => ({
+                  version: 1 as const,
+                  type: "masterStateUpdated" as const,
+                })),
+              );
+
               const liveUpdates = Stream.merge(
                 keybindingsUpdates,
                 Stream.merge(
@@ -4718,7 +4739,13 @@ export const layerWsRpc = (
                     settingsUpdates,
                     Stream.merge(
                       environmentThemeUpdates,
-                      Stream.merge(usageLimitSourceUpdates, hostPressureUpdates),
+                      Stream.merge(
+                        usageLimitSourceUpdates,
+                        Stream.merge(
+                          hostPressureUpdates,
+                          Stream.merge(agentWorkspaceUpdates, masterStateUpdates),
+                        ),
+                      ),
                     ),
                   ),
                 ),

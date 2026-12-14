@@ -1,14 +1,12 @@
 import {
   NodeId,
   NonNegativeInt,
-  ProviderInstanceId,
   RunId,
   ThreadId,
   TrimmedNonEmptyString,
   TurnItemId,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
-import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -16,12 +14,12 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
-import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as MasterAssistantService from "./MasterAssistantService.ts";
 import * as MasterMemoryService from "./MasterMemoryService.ts";
@@ -30,49 +28,15 @@ import * as WorkspaceFileSystem from "./WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 
 it("truncates MEMORY.md at 200 lines and excludes frontmatter/comments from the count", () => {
-  const header = "---\nname: index\n---\n<!-- comment line 1\ncomment line 2 -->\n";
-  const lines = Array.from({ length: 210 }, (_, i) => `- [topic-${i}.md](memory/topic-${i}.md)`);
-  const result = MasterMemoryService.truncateMemoryIndex(`${header}${lines.join("\n")}`);
+  const header = "---\nname: memory\n---\n<!-- comment line 1\ncomment line 2 -->\n";
+  const lines = Array.from({ length: 210 }, (_, i) => `- insight-${i}`);
+  const result = MasterMemoryService.truncateMasterMemory(`${header}${lines.join("\n")}`);
   assert.isTrue(result.truncated);
   assert.equal(result.lineCount, 200);
-  assert.include(result.text, "topic-0.md");
-  assert.include(result.text, "topic-199.md");
-  assert.notInclude(result.text, "topic-200.md");
-  assert.include(result.text, "exceeded the 200-line / 25 KB index cap");
-});
-
-it("parses YAML frontmatter including multiline folded scalars and validates selected paths strictly", () => {
-  const parsed = MasterMemoryService.parseMemoryFrontmatter(
-    [
-      "---",
-      "name: real-db-tests",
-      "description: >",
-      "  Prefer real sqlite over mocks",
-      "  for integration tests",
-      "type: feedback",
-      "modified: 2026-11-20T00:00:00Z",
-      "---",
-      "Rule body here.",
-    ].join("\n"),
-    {
-      relativePath: "memory/real-db-tests.md",
-      fullPath: "/tmp/master/memory/real-db-tests.md",
-      mtimeMs: 0,
-    },
-  );
-  assert.equal(parsed.name, "real-db-tests");
-  assert.equal(parsed.type, "feedback");
-  assert.equal(parsed.description, "Prefer real sqlite over mocks for integration tests");
-  assert.equal(parsed.modifiedAtMs, Date.parse("2026-11-20T00:00:00Z"));
-
-  const allowed = new Set(["memory/a.md", "memory/b.md"]);
-  assert.deepStrictEqual(
-    MasterMemoryService.validateSelectedMemoryPaths(
-      ["memory/a.md", "memory/hallucinated.md", "memory/a.md", "memory/b.md"],
-      allowed,
-    ),
-    ["memory/a.md", "memory/b.md"],
-  );
+  assert.include(result.text, "insight-0");
+  assert.include(result.text, "insight-199");
+  assert.notInclude(result.text, "insight-200");
+  assert.include(result.text, "exceeded the 200-line / 25 KB always-on cap");
 });
 
 it("enforces AutoDream 3 gates (volume, 24h interval, lock)", () => {
@@ -182,120 +146,6 @@ it.effect(
 );
 
 it.effect(
-  "runs side-query recall through the real TextGeneration structured decoder and distinguishes empty vs unavailable",
-  () =>
-    Effect.gen(function* () {
-      yield* TestClock.setTime(Date.parse("2026-12-02T12:00:00Z"));
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped();
-      yield* fs.makeDirectory(path.join(root, "memory"), { recursive: true });
-      yield* fs.writeFileString(
-        path.join(root, "MEMORY.md"),
-        "- [feedback-tests.md](memory/feedback-tests.md) - Use real DB in integration tests\n",
-      );
-      yield* fs.writeFileString(
-        path.join(root, "memory", "feedback-tests.md"),
-        [
-          "---",
-          "name: feedback-tests",
-          "description: >",
-          "  Always run integration tests",
-          "  against real SQLite",
-          "type: feedback",
-          "modified: 2026-11-20T00:00:00Z",
-          "---",
-          "Never mock SQLite in integration tests.",
-          "Why: Mocks hid a real migration regression.",
-          "How to apply: Use temp SQLite files in server tests.",
-        ].join("\n"),
-      );
-
-      let selectorCalls = 0;
-      let nextRawReply = '{"paths": ["memory/feedback-tests.md"]}';
-      // Exercise the real TextGenerationOperations.fromRunner + decodeJsonReply contract.
-      const realTextGen = TextGenerationOperations.fromRunner("TestRunner", (request) => {
-        selectorCalls += 1;
-        return TextGenerationOperations.decodeJsonReply(request, "TestRunner", nextRawReply);
-      });
-      const textGenLayer = Layer.succeed(TextGeneration.TextGeneration, realTextGen);
-
-      const serviceLayer = MasterMemoryService.layer.pipe(
-        Layer.provide(textGenLayer),
-        Layer.provide(NodeServices.layer),
-      );
-
-      yield* Effect.gen(function* () {
-        const memory = yield* MasterMemoryService.MasterMemoryService;
-        const ctx = yield* memory.readMemoryContext(root);
-        assert.include(ctx.memoryIndex, "feedback-tests.md");
-        assert.equal(ctx.headers.length, 1);
-        assert.equal(
-          ctx.headers[0]?.description,
-          "Always run integration tests against real SQLite",
-        );
-        assert.include(ctx.memoryManifest, "memory/feedback-tests.md [feedback");
-
-        const threadId = ThreadId.make("thread-master-1");
-        const modelSelection = {
-          instanceId: ProviderInstanceId.make("codex"),
-          model: "gpt-5.4-mini",
-        };
-        const firstRecall = yield* memory.recallForTurn({
-          threadId,
-          masterRoot: root,
-          query: "Write integration tests for the new migration",
-          modelSelection,
-          headers: ctx.headers,
-        });
-        assert.equal(firstRecall.status, "recalled");
-        if (firstRecall.status === "recalled") {
-          assert.include(firstRecall.text, "<recalled_memories>");
-          assert.include(firstRecall.text, "Never mock SQLite in integration tests.");
-          assert.include(firstRecall.text, "verify named files, symbols, or state before acting");
-        }
-        assert.equal(selectorCalls, 1);
-
-        // Already surfaced in this thread: should not call selector again when no unseen files exist.
-        const secondRecall = yield* memory.recallForTurn({
-          threadId,
-          masterRoot: root,
-          query: "Another test question",
-          modelSelection,
-          headers: ctx.headers,
-        });
-        assert.equal(secondRecall.status, "empty");
-        assert.equal(selectorCalls, 1);
-
-        // Clearing surfaced (e.g. after /compact) allows recall again; test valid empty JSON reply.
-        yield* memory.clearSurfaced(threadId);
-        nextRawReply = '{"paths": []}';
-        const emptyReply = yield* memory.recallForTurn({
-          threadId,
-          masterRoot: root,
-          query: "Unrelated question",
-          modelSelection,
-          headers: ctx.headers,
-        });
-        assert.equal(emptyReply.status, "empty");
-        assert.equal(selectorCalls, 2);
-
-        // Invalid structured output must report "unavailable" so caller can fall back to manifest.
-        nextRawReply = "not valid json at all";
-        const unavailableReply = yield* memory.recallForTurn({
-          threadId,
-          masterRoot: root,
-          query: "Another question",
-          modelSelection,
-          headers: ctx.headers,
-        });
-        assert.equal(unavailableReply.status, "unavailable");
-        assert.equal(selectorCalls, 3);
-      }).pipe(Effect.provide(serviceLayer));
-    }).pipe(Effect.provide(NodeServices.layer)),
-);
-
-it.effect(
   "records dream file changes in .change-history.jsonl and strips legacy lastDreamDiff from .dream-state.json",
   () =>
     Effect.gen(function* () {
@@ -388,7 +238,7 @@ it.effect("records managed file edits and deletes in .change-history.jsonl", () 
 );
 
 it.effect(
-  "shares one TextGeneration-backed MasterMemoryService across WorkspaceFileSystem and recallForTurn",
+  "shares one MasterMemoryService across WorkspaceFileSystem edits and change history",
   () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse("2026-12-04T09:00:00Z"));
@@ -397,21 +247,8 @@ it.effect(
       const root = yield* fs.makeTempDirectoryScoped();
       yield* fs.makeDirectory(path.join(root, "memory"), { recursive: true });
       yield* fs.writeFileString(path.join(root, "MEMORY.md"), "# Memory\n- initial\n");
-      yield* fs.writeFileString(
-        path.join(root, "memory", "prefs.md"),
-        "---\nname: prefs\ndescription: User preferences\ntype: user\n---\nPrefer concise replies.\n",
-      );
 
-      const realTextGen = TextGenerationOperations.fromRunner("TestRunner", (request) =>
-        TextGenerationOperations.decodeJsonReply(
-          request,
-          "TestRunner",
-          '{"paths": ["memory/prefs.md"]}',
-        ),
-      );
-      const layerMasterMemory = MasterMemoryService.layer.pipe(
-        Layer.provide(Layer.succeed(TextGeneration.TextGeneration, realTextGen)),
-      );
+      const layerMasterMemory = MasterMemoryService.layer;
       const layerWorkspaceEntries = WorkspaceEntries.layer.pipe(
         Layer.provide(WorkspacePaths.layer),
       );
@@ -427,11 +264,10 @@ it.effect(
           Layer.mock(MasterAssistantService.MasterAssistantService)({
             isMasterPath: (candidate) =>
               Effect.succeed(path.resolve(candidate) === path.resolve(root)),
-            assembleAgentsMd: Effect.succeed(Option.none()),
+            assembleAgentsMd: Effect.succeedNone,
           }),
         ),
       );
-      // Mirrors server.ts: WorkspaceFileSystem is constructed above the TextGeneration-backed MasterMemoryService.
       const composedLayer = layerWorkspaceFileSystem.pipe(
         Layer.provideMerge(layerMasterMemory),
         Layer.provideMerge(ServerConfig.ServerConfig.layerTest(root, { prefix: "t3-master-di-" })),
@@ -441,17 +277,6 @@ it.effect(
       yield* Effect.gen(function* () {
         const memory = yield* MasterMemoryService.MasterMemoryService;
         const workspaceFs = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-
-        const recall = yield* memory.recallForTurn({
-          threadId: ThreadId.make("thread:master-di-check"),
-          masterRoot: root,
-          query: "How should replies be formatted?",
-          modelSelection: {
-            instanceId: ProviderInstanceId.make("codex"),
-            model: "gpt-5.4-mini",
-          },
-        });
-        assert.equal(recall.status, "recalled");
 
         yield* workspaceFs.writeFile({
           cwd: root,
@@ -775,5 +600,83 @@ it.effect(
       yield* memory.releaseDreamLock(root, dreamOwner);
       const unlocked = yield* memory.readDreamState(root);
       assert.isNull(unlocked.lock);
+    }).pipe(Effect.provide(Layer.provideMerge(MasterMemoryService.layer, NodeServices.layer))),
+);
+
+it.effect(
+  "subscribeChanges emits when Master catalog/files change via turn, edit, or dream, and stays quiet on no-op turns",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const memory = yield* MasterMemoryService.MasterMemoryService;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-master-subscribe-" });
+      yield* fs.makeDirectory(path.join(root, "memory"), { recursive: true });
+      yield* fs.makeDirectory(path.join(root, "subagents"), { recursive: true });
+
+      const changes = yield* memory.subscribeChanges;
+      const received = yield* Queue.unbounded<void>();
+      yield* Stream.runForEach(changes, () => Queue.offer(received, undefined)).pipe(
+        Effect.forkScoped,
+      );
+      yield* Effect.yieldNow;
+
+      const threadId = ThreadId.make("thread:master-subscribe");
+      // 1. No-op Master turn (no tracked files changed) does not emit.
+      const noopRun = RunId.make("run:master-noop");
+      yield* memory.beginTurnSnapshot(root, noopRun);
+      const noopRes = yield* memory.completeTurnSnapshot(root, {
+        threadId,
+        runId: noopRun,
+        commit: true,
+      });
+      assert.isFalse(noopRes.recorded);
+      yield* Effect.yieldNow;
+      assert.equal(yield* Queue.size(received), 0);
+
+      // 2. Master turn that creates subagents/browser-qa.md on disk emits.
+      const addRun = RunId.make("run:master-add-subagent");
+      yield* memory.beginTurnSnapshot(root, addRun);
+      yield* fs.writeFileString(
+        path.join(root, "subagents", "browser-qa.md"),
+        "---\nname: Browser QA\n---\n\nCheck UI.\n",
+      );
+      const addRes = yield* memory.completeTurnSnapshot(root, {
+        threadId,
+        runId: addRun,
+        commit: true,
+      });
+      assert.isTrue(addRes.recorded);
+      yield* Queue.take(received);
+
+      // 3. Direct managed file edit emits.
+      yield* memory.recordManagedFileChange({
+        masterRoot: root,
+        kind: "edit",
+        relativePath: "subagents/browser-qa.md",
+        before: "---\nname: Browser QA\n---\n\nCheck UI.\n",
+        after: null,
+      });
+      yield* Queue.take(received);
+
+      // 4. Interrupted Master turn still emits in case files were written before aborting.
+      const abortedRun = RunId.make("run:master-aborted");
+      yield* memory.beginTurnSnapshot(root, abortedRun);
+      const abortedRes = yield* memory.completeTurnSnapshot(root, {
+        threadId,
+        runId: abortedRun,
+        commit: false,
+      });
+      assert.isFalse(abortedRes.recorded);
+      yield* Queue.take(received);
+
+      // 5. Dream consolidation that modifies a tracked file emits.
+      yield* memory.beginDreamPass(root, threadId);
+      yield* fs.writeFileString(path.join(root, "MEMORY.md"), "# Memory\n- consolidated\n");
+      yield* memory.completeDreamPass(root, {
+        threadId,
+        runId: RunId.make("run:master-dream-sub"),
+      });
+      yield* Queue.take(received);
     }).pipe(Effect.provide(Layer.provideMerge(MasterMemoryService.layer, NodeServices.layer))),
 );

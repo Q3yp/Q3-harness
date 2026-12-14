@@ -18,8 +18,11 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import { stringify as stringifyYaml } from "yaml";
 
 import * as ServerConfig from "../config.ts";
@@ -79,6 +82,7 @@ export class AgentWorkspaceService extends Context.Service<
     readonly verifyActiveWorkspace: (
       activeWorkspace: ThreadActiveWorkspace,
     ) => Effect.Effect<ThreadActiveWorkspace, AgentWorkspaceError>;
+    readonly subscribeChanges: Effect.Effect<Stream.Stream<void>, never, Scope.Scope>;
   }
 >()("t3/workspace/AgentWorkspaceService") {}
 
@@ -194,6 +198,7 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;
   const mutationLock = yield* Semaphore.make(1);
+  const changesPubSub = yield* PubSub.unbounded<void>();
 
   const registryPath = path.join(config.stateDir, "workspaces.json");
 
@@ -405,6 +410,7 @@ const make = Effect.gen(function* () {
         const alreadyRegistered = entries.some((entry) => pathsMatch(entry, canonicalPath));
         if (!alreadyRegistered) {
           yield* writeRegistryPaths([...entries, canonicalPath]);
+          yield* PubSub.publish(changesPubSub, undefined);
         }
 
         const catalog: AgentWorkspaceCatalog = {
@@ -510,6 +516,7 @@ const make = Effect.gen(function* () {
         if (!alreadyRegistered) {
           yield* writeRegistryPaths([...entries, canonicalPath]);
         }
+        yield* PubSub.publish(changesPubSub, undefined);
 
         const catalog: AgentWorkspaceCatalog = alreadyRegistered
           ? yield* list()
@@ -555,6 +562,7 @@ const make = Effect.gen(function* () {
         const removedPath = entries[matchIndex]!;
         const nextEntries = entries.filter((_, index) => index !== matchIndex);
         yield* writeRegistryPaths(nextEntries);
+        yield* PubSub.publish(changesPubSub, undefined);
         const catalog = yield* list();
         return { removedPath, catalog };
       }),
@@ -657,6 +665,9 @@ const make = Effect.gen(function* () {
     matchForPath,
     resolveRuntimeCatalog,
     verifyActiveWorkspace,
+    get subscribeChanges() {
+      return PubSub.subscribe(changesPubSub).pipe(Effect.map(Stream.fromSubscription));
+    },
   });
 });
 

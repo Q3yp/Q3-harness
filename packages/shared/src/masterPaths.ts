@@ -128,7 +128,7 @@ export function isMasterManagedRelativePath(relativePath: string): boolean {
   return classifyMasterManagedPath(relativePath) !== null;
 }
 
-/** Returns true when `relativePath` points to the read-only Master Constitution file. */
+/** Returns true when `relativePath` points to the Master Constitution file. */
 export function isMasterConstitutionRelativePath(relativePath: string): boolean {
   return resolveMasterRelativePath(relativePath)?.toLowerCase() === "constitution/constitution.md";
 }

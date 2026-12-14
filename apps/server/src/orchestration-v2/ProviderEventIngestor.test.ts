@@ -48,7 +48,6 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
-import * as MasterMemoryService from "../workspace/MasterMemoryService.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import {
@@ -2069,76 +2068,3 @@ it.effect.each([
     assert.deepEqual(persisted, route === "write" ? [providerTurnId] : []);
   }).pipe(Effect.provide(layerFailingWrites([lockTimeout, lockTimeout]))),
 );
-
-it.effect("clears Master surfaced memory deduplication when compaction completes", () => {
-  const cleared: Array<string> = [];
-  const baseDeps = Layer.mergeAll(
-    layerEmptyInstances,
-    layerTestStores,
-    layerTestEventSink,
-    IdAllocator.layer,
-    ThreadCommandExecutor.layer,
-    layerGit,
-  );
-  const layerWithMasterMemory = Layer.mergeAll(
-    layerTestDatabase,
-    baseDeps,
-    ProviderEventIngestor.layer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          baseDeps,
-          Layer.mock(MasterMemoryService.MasterMemoryService)({
-            clearSurfaced: (threadId) => Effect.sync(() => void cleared.push(threadId)),
-          }),
-        ),
-      ),
-    ),
-  );
-  return Effect.gen(function* () {
-    const now = yield* DateTime.now;
-    const eventSink = yield* EventSink.EventSinkV2;
-    const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
-    const idAllocator = yield* IdAllocator.IdAllocatorV2;
-    const threadEvent = yield* threadCreatedEvent(now);
-    yield* eventSink.write({ events: [threadEvent] });
-
-    const ingest = (itemId: string, status: "running" | "completed") =>
-      Effect.gen(function* () {
-        yield* ingestor.ingestNormalized({
-          providerSessionId: yield* idAllocator.allocate.providerSession({
-            providerInstanceId: modelSelection.instanceId,
-            threadId: threadEvent.threadId,
-          }),
-          providerInstanceId: modelSelection.instanceId,
-          threadId: threadEvent.threadId,
-          event: {
-            type: "turn_item.updated",
-            driver: CODEX_DRIVER,
-            turnItem: {
-              id: TurnItemId.make(itemId),
-              threadId: threadEvent.threadId,
-              runId: null,
-              nodeId: null,
-              providerThreadId: null,
-              providerTurnId: null,
-              nativeItemRef: null,
-              parentItemId: null,
-              ordinal: 1,
-              status,
-              startedAt: now,
-              completedAt: status === "running" ? null : now,
-              updatedAt: now,
-              type: "compaction",
-              title: "Context compacted",
-              driver: CODEX_DRIVER,
-            },
-          },
-        });
-      });
-
-    yield* ingest("item:compaction-running", "running");
-    assert.deepEqual(cleared, []);
-    yield* ingest("item:compaction-completed", "completed");
-    assert.deepEqual(cleared, [threadEvent.threadId]);
-  }).pipe(Effect.provide(layerWithMasterMemory));
-});

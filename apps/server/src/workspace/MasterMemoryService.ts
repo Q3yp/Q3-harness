@@ -2,7 +2,6 @@ import type {
   MasterChangeFileDiff,
   MasterChangeHistoryEntry,
   MasterChangeHistoryKind,
-  ModelSelection,
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -11,10 +10,12 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 
-import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import { truncateMasterMemory, type MasterMemoryCapResult } from "./masterAgentsAssembler.ts";
 import {
   makeMasterMemoryDream,
   shouldTriggerAutoDream,
@@ -30,16 +31,6 @@ import {
   extractCompletedTurnFileChanges,
   makeMasterMemoryHistory,
 } from "./masterMemoryHistory.ts";
-import {
-  makeMasterMemoryRecall,
-  parseMemoryFrontmatter,
-  truncateMemoryIndex,
-  validateSelectedMemoryPaths,
-  type MasterMemoryRecallResult,
-  type MasterMemoryType,
-  type MemoryFileHeader,
-  type MemoryIndexResult,
-} from "./masterMemoryRecall.ts";
 import { normalizeWorkspacePathKey } from "./workspacePathUtils.ts";
 
 export {
@@ -49,34 +40,16 @@ export {
   CHANGE_HISTORY_MAX_TOTAL_BYTES,
   countUnifiedPatchLines,
   extractCompletedTurnFileChanges,
-  parseMemoryFrontmatter,
   shouldTriggerAutoDream,
-  truncateMemoryIndex,
-  validateSelectedMemoryPaths,
+  truncateMasterMemory,
   type MasterDreamLock,
   type MasterDreamState,
-  type MasterMemoryRecallResult,
-  type MasterMemoryType,
-  type MemoryFileHeader,
-  type MemoryIndexResult,
+  type MasterMemoryCapResult,
 };
 
 export class MasterMemoryService extends Context.Service<
   MasterMemoryService,
   {
-    readonly readMemoryContext: (masterRoot: string) => Effect.Effect<{
-      readonly memoryIndex: string;
-      readonly headers: ReadonlyArray<MemoryFileHeader>;
-      readonly memoryManifest: string;
-    }>;
-    readonly recallForTurn: (input: {
-      readonly threadId: ThreadId;
-      readonly masterRoot: string;
-      readonly query: string;
-      readonly modelSelection: ModelSelection;
-      readonly headers?: ReadonlyArray<MemoryFileHeader>;
-    }) => Effect.Effect<MasterMemoryRecallResult>;
-    readonly clearSurfaced: (threadId: ThreadId) => Effect.Effect<void>;
     readonly readDreamState: (masterRoot: string) => Effect.Effect<MasterDreamState>;
     readonly recordDreamSignal: (
       masterRoot: string,
@@ -131,34 +104,36 @@ export class MasterMemoryService extends Context.Service<
       masterRoot: string,
       limit?: number,
     ) => Effect.Effect<ReadonlyArray<MasterChangeHistoryEntry>>;
+    readonly subscribeChanges: Effect.Effect<Stream.Stream<void>, never, Scope.Scope>;
   }
 >()("t3/workspace/MasterMemoryService") {}
 
 const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const textGeneration = Option.getOrUndefined(
-    yield* Effect.serviceOption(TextGeneration.TextGeneration),
-  );
   // Serializes .dream-state.json and .change-history.jsonl read-modify-write operations per masterRoot.
   const dreamStateLocks = yield* KeyedLock.make<string>();
+  const changesPubSub = yield* PubSub.unbounded<void>();
+  const notifyStateChanged = PubSub.publish(changesPubSub, undefined).pipe(Effect.asVoid);
   const withMasterRootLock = <A, E, R>(masterRoot: string, effect: Effect.Effect<A, E, R>) =>
     dreamStateLocks.withLock(normalizeWorkspacePathKey(masterRoot, path), effect);
 
-  const recall = makeMasterMemoryRecall({ fileSystem, path, textGeneration });
-  const history = makeMasterMemoryHistory({ fileSystem, path, withMasterRootLock });
+  const history = makeMasterMemoryHistory({
+    fileSystem,
+    path,
+    withMasterRootLock,
+    onStateChanged: notifyStateChanged,
+  });
   const dream = makeMasterMemoryDream({
     fileSystem,
     path,
     withMasterRootLock,
     appendChangeHistoryUnlocked: history.appendChangeHistoryUnlocked,
     advanceInFlightSnapshotsUnlocked: history.advanceInFlightSnapshotsUnlocked,
+    onStateChanged: notifyStateChanged,
   });
 
   return MasterMemoryService.of({
-    readMemoryContext: recall.readMemoryContext,
-    recallForTurn: recall.recallForTurn,
-    clearSurfaced: recall.clearSurfaced,
     readDreamState: dream.readDreamState,
     recordDreamSignal: dream.recordDreamSignal,
     tryAcquireDreamLock: dream.tryAcquireDreamLock,
@@ -170,6 +145,9 @@ const make = Effect.gen(function* () {
     recordManagedFileChange: history.recordManagedFileChange,
     recordChangeFiles: history.recordChangeFiles,
     listChangeHistory: history.listChangeHistory,
+    get subscribeChanges() {
+      return PubSub.subscribe(changesPubSub).pipe(Effect.map(Stream.fromSubscription));
+    },
   });
 });
 

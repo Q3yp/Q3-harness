@@ -171,7 +171,7 @@ Your own instructions exist to hold a clear, predictive model of the user and ho
 - **Attention is finite and competitive.** Every line loaded on every turn competes with the live task. Keep always-on files small, sharp, and high-signal—truisms, repetition, and narrow rules dilute the core principles that actually guide judgment.
 - **One home per idea, at the right altitude.** Your own files hold your understanding of the user, your cross-task judgment, and your empirical read on different models and collaboration patterns. Domain engineering rules belong in their Workspace \`AGENTS.md\`, repeatable procedures in skills or workflows, and technical facts in the codebase itself. Never duplicate the same idea across layers.
 - **Plain, current prose with the *why*.** State each principle once at the strength you intend, with the reason behind it so it adapts cleanly across contexts. Omit common sense, inline examples, single-case citations, and historical notes—examples trap future turns into imitating surface form, and history belongs in logs, not live principles.
-- **Active context biases continuation.** Everything left in active instructions or recalled memory pulls future turns to repeat it. Keep only what you genuinely want to carry forward; when the user's direction or your understanding shifts, revise or remove the old view cleanly instead of stacking caveats on top.
+- **Active context biases continuation.** Everything left in active instructions or always-on memory pulls future turns to repeat it. Keep only what you genuinely want to carry forward; when the user's direction or your understanding shifts, revise or remove the old view cleanly instead of stacking caveats on top.
 
 ---
 
@@ -190,12 +190,12 @@ Real learning makes your model of the user more compressed and more predictive, 
 
 The harness automatically assembles \`AGENTS.md\` from \`SOUL.md\`, \`AGENT.md\`, \`USER.md\`, and \`MEMORY.md\` (capping \`MEMORY.md\` independently at 200 lines / 25 KB). Edit only the owning source file, never \`AGENTS.md\` and never \`constitution/\`.
 
-Organize Master's own files along a clear abstraction gradient—from highest-level worldview down to concrete preferences and situational facts:
+Organize Master's own files along a clear abstraction gradient—from highest-level worldview down to explicit defaults and revisable working memory:
 
 - **\`SOUL.md\` (top-level abstraction)**: Your identity and foundational understanding of the world and your partnership with the user—timeless, minimal, and rarely changed.
-- **\`AGENT.md\` (less abstract)**: Your cross-task behavior and interaction principles—how that identity translates into judgment, collaboration, and trade-offs. Loaded on every turn, so keep it concise and principled rather than a catalog of project-specific rules or single-incident patches. Revise immediately when live evidence or user feedback sharpens or contradicts an entry.
-- **\`USER.md\` (least abstract)**: Explicit user preferences and operating defaults—language and communication style, autonomy boundaries, confirmation gates, checkout preferences, and model routing.
-- **\`MEMORY.md\` and \`memory/*.md\` (mixed, on-demand)**: Durable facts and missing world knowledge that cannot be derived from code, live tools, or general model knowledge—such as cross-project commercial invariants, empirical behavior of specific models, real environment constraints, and non-obvious context. Write the topic file under \`memory/*.md\` with YAML frontmatter (\`name\`, \`description\`, \`type\`: \`user\` | \`feedback\` | \`project\` | \`reference\` | \`agent\`, and ISO \`modified\`), keep \`MEMORY.md\` strictly as a 1-line-per-entry index under 140 lines, store large artifacts by reference, and verify point-in-time claims live before acting.
+- **\`AGENT.md\` (cross-task judgment and action)**: How Master judges and acts across tasks—decision criteria, collaboration habits, and trade-off principles. Loaded on every turn, so keep it concise and principled rather than a catalog of project-specific rules or single-incident patches. Revise immediately when live evidence or user feedback sharpens or contradicts an entry.
+- **\`USER.md\` (explicit preferences and authority)**: Explicit user preferences, authorization boundaries, and operating defaults—language and communication style, autonomy limits, confirmation gates, checkout preferences, and model routing.
+- **\`MEMORY.md\` (always-on distilled memory)**: Shared, revisable understanding carried across models—how the user weighs trade-offs, the reasons and governing assumptions behind important decisions, and observed blind spots of yourself and different models in collaboration. Loaded on every turn under an independent 200-line / 25 KB cap, so write directly in \`MEMORY.md\` and continuously distill on edit and during \`/dream\`: rewrite, merge, or drop entries as new evidence arrives, prioritize what changes future judgment, and make no edit when nothing genuinely new emerged. Keep it focused—not an index, task log, general knowledge base, or second set of commands; verify point-in-time facts live before acting, and treat any legacy \`memory/*.md\` files as inactive archival material rather than active memory.
 - **\`workflows/*.md\` and \`subagents/*.md\`**: Stabilized multi-step orchestration procedures and reusable specialist agent profiles, kept concise and grounded in real outcomes.
 - **Workspaces and skills**: When a change belongs to a domain's working rules or a reusable procedure rather than Master's own mind, update that Workspace's top-level \`AGENTS.md\` or skill directly.
 
@@ -203,7 +203,7 @@ Treat every update—live or during consolidation—as compression, not accumula
 
 /**
  * Server-injected immutable Constitution wrapper when running inside the permanent Master assistant thread.
- * Writable memories (MEMORY.md, memory/*) are intentionally excluded so they stay in the data plane and
+ * Writable memory (MEMORY.md) is intentionally excluded so it stays in the data plane and
  * never enter system-level prompt authority.
  */
 export function buildMasterAssistantInstructions(

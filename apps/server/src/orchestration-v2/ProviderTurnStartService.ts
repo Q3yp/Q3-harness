@@ -49,7 +49,7 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
-import * as ServerSettings from "../serverSettings.ts";
+import type * as ServerSettings from "../serverSettings.ts";
 import * as MasterMemoryService from "../workspace/MasterMemoryService.ts";
 import {
   makeRestoreMissingWorktree,
@@ -447,9 +447,6 @@ export const layer: Layer.Layer<
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const masterMemory = Option.getOrUndefined(
       yield* Effect.serviceOption(MasterMemoryService.MasterMemoryService),
-    );
-    const serverSettings = Option.getOrUndefined(
-      yield* Effect.serviceOption(ServerSettings.ServerSettingsService),
     );
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
@@ -2672,17 +2669,14 @@ export const layer: Layer.Layer<
             fileSystem,
             path,
             masterMemory,
-            serverSettings,
             threadId: projection.thread.id,
             runId: run.id,
             sideChatKind: projection.thread.lineage.sideChatKind,
             sideChatContext,
             runtimePolicy: turnInput.runtimePolicy,
             compact,
-            slashCommand,
             isMasterDream,
             isMasterInit,
-            userText,
           });
           // Record inline handoffs before startTurn so an immediate dropped terminal can restore them.
           inlineDeliveredHandoffs = [

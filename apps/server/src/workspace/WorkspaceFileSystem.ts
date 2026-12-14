@@ -550,16 +550,12 @@ export const make = Effect.gen(function* () {
               new TextDecoder("utf-8", { fatal: true }).decode(fileBytes, { stream: truncated }),
             catch: binaryFileError,
           });
-          const isReadOnlyConstitution = yield* isMasterConstitutionFile(
-            input.cwd,
-            target.relativePath,
-          );
           return {
             relativePath: target.relativePath,
             contents,
             byteLength: truncated ? stat.size : offset,
             truncated,
-            ...(target.outsideRoot || isReadOnlyConstitution ? { readOnly: true } : {}),
+            ...(target.outsideRoot ? { readOnly: true } : {}),
           };
         }),
       (handle) =>
@@ -669,16 +665,6 @@ export const make = Effect.gen(function* () {
     yield* knownWorkspaces.assertContains(input.cwd);
     const target = yield* resolveWriteTarget(input);
     const realTargetPath = target.realTargetPath;
-    if (yield* isMasterConstitutionFile(input.cwd, target.relativePath)) {
-      return yield* new WorkspaceFileSystemOperationError({
-        workspaceRoot: input.cwd,
-        relativePath: input.relativePath,
-        resolvedPath: realTargetPath,
-        operationPath: realTargetPath,
-        operation: "write-file",
-        cause: new Error("Master constitution is read-only and cannot be modified."),
-      });
-    }
     const trackMasterChange = yield* isMasterManagedWrite(input.cwd, target.relativePath);
     const shouldReassembleAgents =
       masterAssistant !== undefined &&
@@ -886,7 +872,7 @@ export const make = Effect.gen(function* () {
         resolvedPath: directTargetPath,
         operationPath: directTargetPath,
         operation: "unlink",
-        cause: new Error("Master constitution is read-only and cannot be deleted."),
+        cause: new Error("Master constitution cannot be deleted."),
       });
     }
     const stat = yield* Effect.tryPromise({

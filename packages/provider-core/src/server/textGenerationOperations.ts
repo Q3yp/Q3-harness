@@ -21,7 +21,6 @@ import {
 } from "./textGenerationUtils.ts";
 
 export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: Schema.String });
-export const MasterMemorySelectionOutput = Schema.Struct({ paths: Schema.Array(Schema.String) });
 
 export type Operation = keyof ProviderTextGeneration;
 
@@ -222,18 +221,6 @@ export function fromRunner(
       });
     });
 
-  const selectMasterMemoryPaths: ProviderTextGeneration["selectMasterMemoryPaths"] = Effect.fn(
-    `${name}.selectMasterMemoryPaths`,
-  )(function* (input) {
-    return yield* run({
-      operation: "selectMasterMemoryPaths",
-      cwd: input.cwd,
-      prompt: input.prompt,
-      outputSchema: MasterMemorySelectionOutput,
-      modelSelection: input.modelSelection,
-    });
-  });
-
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = Effect.fn(
     `${name}.generateReviewGuide`,
   )(function* (input) {
@@ -253,6 +240,5 @@ export function fromRunner(
     generateThreadTitle,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
-    selectMasterMemoryPaths,
   } satisfies ProviderTextGeneration;
 }

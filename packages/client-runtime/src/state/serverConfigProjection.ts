@@ -366,5 +366,12 @@ export function applyServerConfigProjection(
           source: "live",
         };
       });
+    case "agentWorkspacesUpdated":
+    case "masterStateUpdated":
+      return Option.map(current, (projection) => ({
+        config: projection.config,
+        latestEvent: event,
+        source: "live",
+      }));
   }
 }

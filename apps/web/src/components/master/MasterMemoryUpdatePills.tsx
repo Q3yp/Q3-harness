@@ -12,7 +12,7 @@ function updateLabel(update: MasterMemoryUpdate) {
     case "persona":
       return <T>Updated identity & worldview</T>;
     case "index":
-      return <T>Updated memory index</T>;
+      return <T>Updated memory</T>;
     case "workflow":
       return <T>Updated workflow</T>;
     case "subagent":

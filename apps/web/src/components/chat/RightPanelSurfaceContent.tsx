@@ -309,7 +309,7 @@ export function RightPanelSurfaceContent(props: {
             masterRoot={props.master?.workspaceRoot ?? props.files.workspaceRoot}
             initialSection={surface.section}
             initialFilePath={surface.filePath}
-            initialChangeId={surface.changeId}
+            initialDiffWindow={surface.diffWindow}
             initialInlineDiff={surface.inlineDiff}
             initialShowChanges={surface.showChanges}
             revealRequestId={surface.revealRequestId}

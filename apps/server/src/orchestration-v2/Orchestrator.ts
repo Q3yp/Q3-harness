@@ -194,7 +194,6 @@ import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as MasterAssistantService from "../workspace/MasterAssistantService.ts";
-import * as MasterMemoryService from "../workspace/MasterMemoryService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import {
   DispatchModeLimit,
@@ -1840,9 +1839,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
   const masterAssistant = Option.getOrUndefined(
     yield* Effect.serviceOption(MasterAssistantService.MasterAssistantService),
-  );
-  const masterMemory = Option.getOrUndefined(
-    yield* Effect.serviceOption(MasterMemoryService.MasterMemoryService),
   );
   const nextTurnItemOrdinal = (
     projection: Pick<OrchestrationV2ThreadProjection, "thread"> &
@@ -6528,9 +6524,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection.thread.activeProviderThreadId === null &&
       (projection.thread.contextResetAtOrdinal ?? 0) >= nextBoundary
     ) {
-      if (masterMemory !== undefined) {
-        yield* masterMemory.clearSurfaced(command.threadId).pipe(Effect.ignore);
-      }
       return;
     }
     const now = yield* DateTime.now;
@@ -6603,9 +6596,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         } satisfies PendingOrchestrationEffectV2,
       ]);
-    }
-    if (masterMemory !== undefined) {
-      yield* masterMemory.clearSurfaced(command.threadId).pipe(Effect.ignore);
     }
   });
 

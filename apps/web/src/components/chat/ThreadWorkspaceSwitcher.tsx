@@ -54,7 +54,10 @@ export const ThreadWorkspaceSwitcher = memo(function ThreadWorkspaceSwitcher({
 }: ThreadWorkspaceSwitcherProps) {
   const gt = useGT();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const { workspaces } = useEnvironmentAgentWorkspaces(environmentId);
+  const { workspaces, refresh } = useEnvironmentAgentWorkspaces(
+    environmentId,
+    "thread-workspace-switcher",
+  );
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
@@ -105,7 +108,11 @@ export const ThreadWorkspaceSwitcher = memo(function ThreadWorkspaceSwitcher({
   );
 
   return (
-    <Menu>
+    <Menu
+      onOpenChange={(open) => {
+        if (open) refresh();
+      }}
+    >
       {activeWorkspace ? (
         <SharedTooltipTrigger
           side="left"

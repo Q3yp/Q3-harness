@@ -1,5 +1,6 @@
 import {
   AuthFilesystemReadScope,
+  type EnvironmentId,
   type FilesystemBrowseEntry,
   WS_METHODS,
   sessionGrantsScope,
@@ -8,7 +9,11 @@ import {
 import { request } from "../rpc/client.ts";
 import { scoreQueryMatch } from "@t3tools/shared/searchRanking";
 import { graphemeCutIndex } from "@t3tools/shared/String";
-import { Atom } from "effect/reactivity";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -19,6 +24,7 @@ import {
   type EnvironmentConnectionPresentation,
 } from "../connection/presentation.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import {
   canNavigateUp,
   collapsePosixRoot,
@@ -32,6 +38,7 @@ import {
   createEnvironmentQueryAtomFamily,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
+  followStreamInEnvironment,
 } from "./runtime.ts";
 
 const BROWSE_IDLE_TTL_MS = 5_000;
@@ -259,6 +266,55 @@ export function canPreloadBrowsePath(
 export function createFilesystemEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
+  // Reuse the session's shared config stream (no args) so live invalidations open no extra WS subscription.
+  const createServerConfigEventRevision = (
+    eventType: "agentWorkspacesUpdated" | "masterStateUpdated",
+    labelPrefix: string,
+  ) => {
+    const updates = Atom.family((environmentId: EnvironmentId) => {
+      let revision = 0;
+      return runtime
+        .atom(
+          followStreamInEnvironment(
+            environmentId,
+            Stream.unwrap(
+              EnvironmentSupervisor.EnvironmentSupervisor.pipe(
+                Effect.map((supervisor) =>
+                  SubscriptionRef.changes(supervisor.session).pipe(
+                    Stream.switchMap(
+                      Option.match({
+                        onNone: () => Stream.empty,
+                        onSome: (session) =>
+                          session.subscribeServerConfig().pipe(
+                            Stream.filter((event) => event.type === eventType),
+                            Stream.catchCause(() => Stream.empty),
+                          ),
+                      }),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ).pipe(Stream.map(() => ++revision)),
+          { initialValue: 0 },
+        )
+        .pipe(Atom.withLabel(`${labelPrefix}:updates:${environmentId}`));
+    });
+    return Atom.family((environmentId: EnvironmentId) =>
+      Atom.make((get) => AsyncResult.getOrElse(get(updates(environmentId)), () => 0)).pipe(
+        Atom.withLabel(`${labelPrefix}:revision:${environmentId}`),
+      ),
+    );
+  };
+  const agentWorkspacesRevision = createServerConfigEventRevision(
+    "agentWorkspacesUpdated",
+    "environment-data:agent-workspaces",
+  );
+  const masterStateRevision = createServerConfigEventRevision(
+    "masterStateUpdated",
+    "environment-data:master-state",
+  );
+
   return {
     getMetadata: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:filesystem:get-metadata",
@@ -304,6 +360,7 @@ export function createFilesystemEnvironmentAtoms<R, E>(
       label: "environment-data:agent-workspaces:list",
       tag: WS_METHODS.agentWorkspacesList,
       staleTimeMs: 0,
+      refreshTrigger: ({ environmentId }) => agentWorkspacesRevision(environmentId),
     }),
     registerAgentWorkspace: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:agent-workspaces:register",
@@ -318,12 +375,14 @@ export function createFilesystemEnvironmentAtoms<R, E>(
       label: "environment-data:master:list-change-history",
       tag: WS_METHODS.masterListChangeHistory,
       staleTimeMs: 0,
+      refreshTrigger: ({ environmentId }) => masterStateRevision(environmentId),
     }),
     /** Live Master custom subagents (`subagents/*.md`) and workflows (`workflows/*.md`) catalog. */
     listMasterCatalog: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:master:list-catalog",
       tag: WS_METHODS.masterListCatalog,
       staleTimeMs: 0,
+      refreshTrigger: ({ environmentId }) => masterStateRevision(environmentId),
     }),
     /** A project's `worktreeLayout` commands as its `t3.json` holds them now, and whether each is approved. */
     layoutCommands: createEnvironmentRpcQueryAtomFamily(runtime, {

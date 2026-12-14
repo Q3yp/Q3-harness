@@ -2905,7 +2905,7 @@ effectIt.effect.each([
   }),
 );
 
-it("routes Master /dream, /init, and Turn 2+ memory recall through handoff delivery even with zero pending handoffs", () => {
+it("routes Master /dream, /init, and Turn 2+ turn snapshots through handoff delivery even with zero pending handoffs", () => {
   expect(
     ProviderTurnStart.shouldDeliverTurnThroughHandoffs({
       carriesPendingContext: false,

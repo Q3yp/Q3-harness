@@ -4,8 +4,8 @@ import type {
   MasterWorkflowEntry,
   ScopedThreadRef,
 } from "@t3tools/contracts";
-import { T, useGT, Var } from "gt-react";
-import { ArrowLeftIcon, BotIcon, CheckIcon, Trash2Icon, WorkflowIcon } from "lucide-react";
+import { part, plural, T, useGT } from "gt-react";
+import { ArrowLeftIcon, CheckIcon, PlusIcon, Trash2Icon } from "lucide-react";
 
 import { EditableMarkdownSurface } from "../files/EditableMarkdownSurface";
 import { Button } from "../ui/button";
@@ -26,6 +26,7 @@ interface MasterCatalogSectionBaseProps {
   readonly draftSlug: string;
   readonly saving: boolean;
   readonly onSelectPath: (relativePath: string | null) => void;
+  readonly onStartCreate: () => void;
   readonly onChangeDraftSlug: (slug: string) => void;
   readonly onCancelCreate: () => void;
   readonly onSubmitCreate: () => void;
@@ -49,25 +50,16 @@ export function MasterCatalogSection(props: MasterCatalogSectionProps) {
   const gt = useGT();
   const isSubagents = props.kind === "subagents";
   const selectedKey = (props.selectedPath ?? "").toLowerCase();
-  const activeSubagent =
-    props.kind === "subagents"
-      ? (props.entries.find((entry) => entry.relativePath.toLowerCase() === selectedKey) ?? null)
-      : null;
-  const activeWorkflow =
-    props.kind === "workflows"
-      ? (props.entries.find((entry) => entry.relativePath.toLowerCase() === selectedKey) ?? null)
-      : null;
-  const activeEntry = activeSubagent ?? activeWorkflow;
+  const activeEntry: CatalogEntry | null =
+    props.entries.find((entry) => entry.relativePath.toLowerCase() === selectedKey) ?? null;
 
   if (props.creating) {
     return (
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/65 px-4 py-2">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/65 px-3 py-1.5">
           <Button variant="ghost-muted" size="xs" onClick={props.onCancelCreate}>
             <ArrowLeftIcon aria-hidden />
-            <span>
-              <T>Back</T>
-            </span>
+            <span>{isSubagents ? <T>All agents</T> : <T>All workflows</T>}</span>
           </Button>
         </div>
 
@@ -121,61 +113,33 @@ export function MasterCatalogSection(props: MasterCatalogSectionProps) {
 
   if (activeEntry || props.selectedPath !== null) {
     const activeRelativePath = activeEntry?.relativePath ?? props.selectedPath!;
-    const Icon = isSubagents ? BotIcon : WorkflowIcon;
 
     return (
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="shrink-0 space-y-1.5 border-b border-border/65 px-4 py-2.5">
-          <div className="flex items-center justify-between gap-2">
+        <div
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-border/65 px-3 py-1.5"
+          data-master-catalog-detail-header="true"
+        >
+          <div className="flex min-w-0 items-center gap-2">
             <Button variant="ghost-muted" size="xs" onClick={() => props.onSelectPath(null)}>
               <ArrowLeftIcon aria-hidden />
               <span>{isSubagents ? <T>All agents</T> : <T>All workflows</T>}</span>
             </Button>
-
-            {activeEntry ? (
-              <Button
-                variant="ghost-destructive"
-                size="icon-xs"
-                onClick={() => props.onDelete(activeEntry)}
-                aria-label={isSubagents ? gt`Delete custom agent` : gt`Delete workflow`}
-              >
-                <Trash2Icon aria-hidden />
-              </Button>
-            ) : null}
+            <span className="truncate font-mono text-2xs text-muted-foreground">
+              {activeRelativePath}
+            </span>
           </div>
 
           {activeEntry ? (
-            <div className="space-y-1 pt-0.5">
-              <div className="flex items-center gap-2 text-sm font-medium">
-                <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                <span className="truncate">{activeEntry.name}</span>
-              </div>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-2xs text-muted-foreground">
-                <span>{activeEntry.relativePath}</span>
-                {activeSubagent?.model ? <span>model: {activeSubagent.model}</span> : null}
-                {activeSubagent?.isolation ? (
-                  <span>isolation: {activeSubagent.isolation}</span>
-                ) : null}
-                {activeSubagent?.runtimeMode ? (
-                  <span>mode: {activeSubagent.runtimeMode}</span>
-                ) : null}
-                {activeSubagent?.readOnly ? (
-                  <span>
-                    <T>read-only</T>
-                  </span>
-                ) : null}
-                {activeWorkflow?.subagents && activeWorkflow.subagents.length > 0 ? (
-                  <span>
-                    <T>
-                      agents: <Var>{activeWorkflow.subagents.join(", ")}</Var>
-                    </T>
-                  </span>
-                ) : null}
-              </div>
-            </div>
-          ) : (
-            <div className="font-mono text-2xs text-muted-foreground">{activeRelativePath}</div>
-          )}
+            <Button
+              variant="ghost-destructive"
+              size="icon-xs"
+              onClick={() => props.onDelete(activeEntry)}
+              aria-label={isSubagents ? gt`Delete custom agent` : gt`Delete workflow`}
+            >
+              <Trash2Icon aria-hidden />
+            </Button>
+          ) : null}
         </div>
 
         {props.masterRoot ? (
@@ -197,41 +161,84 @@ export function MasterCatalogSection(props: MasterCatalogSectionProps) {
   return (
     <ScrollArea className="min-h-0 flex-1">
       <div className="divide-y divide-border/60 px-4 py-2">
-        {props.entries.map((entry) => {
-          const secondaryLabel =
-            props.kind === "subagents"
-              ? ((entry as MasterSubagentEntry).model ?? entry.slug)
-              : entry.slug;
-          return (
-            <button
-              key={entry.slug}
-              type="button"
-              onClick={() => props.onSelectPath(entry.relativePath)}
-              className="block w-full cursor-pointer py-3 text-left transition-colors hover:opacity-85"
+        {props.entries.length > 0 ? (
+          <>
+            <div
+              className="flex items-center justify-between gap-2 py-1.5"
+              data-master-catalog-list-actions="true"
             >
-              <div className="flex items-baseline justify-between gap-3">
-                <span className="truncate text-sm font-medium text-foreground">{entry.name}</span>
-                <span className="shrink-0 font-mono text-2xs text-muted-foreground">
-                  {secondaryLabel}
-                </span>
-              </div>
-              {entry.description ? (
-                <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-                  {entry.description}
-                </p>
-              ) : null}
-            </button>
-          );
-        })}
-        {props.entries.length === 0 ? (
-          <div className="py-10 text-center text-sm text-muted-foreground">
-            {isSubagents ? (
-              <T>No custom agents defined under subagents/ yet.</T>
-            ) : (
-              <T>No workflows defined under workflows/ yet.</T>
-            )}
+              <span className="text-xs text-muted-foreground">
+                {isSubagents
+                  ? gt`${plural(
+                      { count: props.entries.length },
+                      {
+                        one: part`${{ count: props.entries.length }} custom agent`,
+                        other: part`${{ count: props.entries.length }} custom agents`,
+                      },
+                    )}`
+                  : gt`${plural(
+                      { count: props.entries.length },
+                      {
+                        one: part`${{ count: props.entries.length }} workflow`,
+                        other: part`${{ count: props.entries.length }} workflows`,
+                      },
+                    )}`}
+              </span>
+
+              <Button
+                variant="ghost-muted"
+                size="icon-xs"
+                onClick={props.onStartCreate}
+                aria-label={isSubagents ? gt`New custom agent` : gt`New workflow`}
+              >
+                <PlusIcon aria-hidden />
+              </Button>
+            </div>
+
+            {props.entries.map((entry) => {
+              const secondaryLabel =
+                props.kind === "subagents"
+                  ? ((entry as MasterSubagentEntry).model ?? entry.slug)
+                  : entry.slug;
+              return (
+                <button
+                  key={entry.slug}
+                  type="button"
+                  onClick={() => props.onSelectPath(entry.relativePath)}
+                  className="block w-full cursor-pointer py-3 text-left transition-colors hover:opacity-85"
+                >
+                  <div className="flex items-baseline justify-between gap-3">
+                    <span className="truncate text-sm font-medium text-foreground">
+                      {entry.name}
+                    </span>
+                    <span className="shrink-0 font-mono text-2xs text-muted-foreground">
+                      {secondaryLabel}
+                    </span>
+                  </div>
+                  {entry.description ? (
+                    <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                      {entry.description}
+                    </p>
+                  ) : null}
+                </button>
+              );
+            })}
+          </>
+        ) : (
+          <div className="flex flex-col items-center justify-center gap-3 py-10 text-center text-sm text-muted-foreground">
+            <span>
+              {isSubagents ? (
+                <T>No custom agents defined under subagents/ yet.</T>
+              ) : (
+                <T>No workflows defined under workflows/ yet.</T>
+              )}
+            </span>
+            <Button variant="outline" size="xs" onClick={props.onStartCreate}>
+              <PlusIcon aria-hidden />
+              <span>{isSubagents ? <T>New custom agent</T> : <T>New workflow</T>}</span>
+            </Button>
           </div>
-        ) : null}
+        )}
       </div>
     </ScrollArea>
   );

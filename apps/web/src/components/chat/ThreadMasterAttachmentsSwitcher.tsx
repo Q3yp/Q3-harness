@@ -55,7 +55,10 @@ export const ThreadMasterAttachmentsSwitcher = memo(function ThreadMasterAttachm
 }: ThreadMasterAttachmentsSwitcherProps) {
   const gt = useGT();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const { workflows, subagents } = useEnvironmentMasterCatalog(environmentId);
+  const { workflows, subagents } = useEnvironmentMasterCatalog(
+    environmentId,
+    "attachments-switcher",
+  );
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,

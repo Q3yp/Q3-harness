@@ -134,6 +134,7 @@ export function makeMasterMemoryDream(deps: {
     excludeRunKey: string | null,
     updates: ReadonlyArray<readonly [string, string | null]>,
   ) => void;
+  readonly onStateChanged?: Effect.Effect<void>;
 }) {
   const {
     fileSystem,
@@ -141,6 +142,7 @@ export function makeMasterMemoryDream(deps: {
     withMasterRootLock,
     appendChangeHistoryUnlocked,
     advanceInFlightSnapshotsUnlocked,
+    onStateChanged = Effect.void,
   } = deps;
   // Pre-dream file snapshots keyed by normalized masterRoot for recording Dream change history.
   const activeDreamSnapshots = new Map<string, ReadonlyMap<string, string>>();
@@ -355,6 +357,8 @@ export function makeMasterMemoryDream(deps: {
               files.map((file) => [file.path, afterSnapshot.get(file.path) ?? null] as const),
             );
           }
+        } else if (beforeSnapshot === undefined) {
+          yield* onStateChanged;
         }
         const claimed = new Set(current.lock?.claimedThreadIds ?? []);
         // Consume only tasks claimed when this dream started; keep tasks completed while /dream ran.
@@ -385,6 +389,7 @@ export function makeMasterMemoryDream(deps: {
         if (lockHeldByOther(current.lock, ownerThreadId, nowMs)) return;
         activeDreamSnapshots.delete(normalizeWorkspacePathKey(masterRoot, path));
         yield* writeDreamStateUnlocked(masterRoot, { ...current, lock: null });
+        yield* onStateChanged;
       }),
     );
   });

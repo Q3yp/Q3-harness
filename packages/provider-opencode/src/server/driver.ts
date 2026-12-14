@@ -241,11 +241,6 @@ function selectOpenCodeRuntimeTextGeneration(
         v1: v1.generateTranscriptionPostProcessing(input),
         v2: v2.generateTranscriptionPostProcessing(input),
       }),
-    selectMasterMemoryPaths: (input) =>
-      byOpenCodeRuntime(resolve, {
-        v1: v1.selectMasterMemoryPaths(input),
-        v2: v2.selectMasterMemoryPaths(input),
-      }),
   };
 }
 

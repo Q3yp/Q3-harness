@@ -1,9 +1,12 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import * as AgentWorkspaceService from "./AgentWorkspaceService.ts";
@@ -312,5 +315,56 @@ it.layer(makeTestLayer("t3-agent-workspace-test-"))("AgentWorkspaceService", (it
         yield* service.unregister(nestedWebDir);
         yield* service.unregister(codingDir);
       }),
+  );
+
+  it.effect("emits catalog change notifications on create, register, and unregister", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const service = yield* AgentWorkspaceService.AgentWorkspaceService;
+
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ws-notify-" });
+      const createdDir = path.join(root, "created-ws");
+      const registeredDir = path.join(root, "registered-ws");
+      yield* fs.makeDirectory(registeredDir, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(registeredDir, "AGENTS.md"),
+        "---\nname: registered-ws\ndescription: Registered workspace.\n---\n# Registered\n",
+      );
+
+      const events = yield* Queue.unbounded<void>();
+      const changes = yield* service.subscribeChanges;
+      const collector = yield* changes.pipe(
+        Stream.runForEach(() => Queue.offer(events, undefined)),
+        Effect.forkScoped,
+      );
+
+      // 1. create emits a notification
+      yield* service.create({
+        path: createdDir,
+        name: "created-ws",
+        description: "Created workspace.",
+        instructions: "# Created",
+      });
+      yield* Queue.take(events);
+
+      // 2. register emits a notification
+      yield* service.register(registeredDir);
+      yield* Queue.take(events);
+
+      // 3. idempotent repeat register does not emit a duplicate notification
+      yield* service.register(registeredDir);
+      yield* Effect.yieldNow;
+      assert.equal(yield* Queue.size(events), 0);
+
+      // 4. unregister emits a notification
+      yield* service.unregister(registeredDir);
+      yield* Queue.take(events);
+
+      yield* service.unregister(createdDir);
+      yield* Queue.take(events);
+
+      yield* Fiber.interrupt(collector);
+    }),
   );
 });

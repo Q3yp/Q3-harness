@@ -7,8 +7,6 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
-import { resolveMasterMemorySelectorModelSelection } from "@t3tools/shared/serverSettings";
 import { T, useGT } from "gt-react";
 import {
   AlertTriangleIcon,
@@ -22,34 +20,20 @@ import {
 import { useState } from "react";
 
 import { readLocalApi } from "~/localApi";
-import {
-  getTextGenerationModelOptionsByInstance,
-  resolveAppModelSelectionState,
-} from "~/modelSelection";
 import { useAgentWorkspaceCommands, useEnvironmentAgentWorkspaces } from "~/state/agentWorkspaces";
-import {
-  useEnvironmentProviders,
-  useEnvironments,
-  usePrimaryEnvironmentId,
-} from "~/state/environments";
-import { EMPTY_SERVER_PROVIDERS } from "~/state/server";
+import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { useEnvironmentScope } from "~/state/session";
-import { useTextGenerationTargets } from "~/textGenerators";
-import { ProviderModelPicker } from "../chat/ProviderModelPicker";
-import { TraitsPicker } from "../chat/TraitsPicker";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { useSettingsScope } from "./SettingsScopeContext";
-import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import {
   useScopedSettings,
   useScopedSettingsMixed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
 import {
-  SETTINGS_PICKER_TRIGGER_CLASSNAME,
   SettingResetButton,
   SettingsPageContainer,
   SettingsRow,
@@ -65,8 +49,10 @@ function EnvironmentWorkspacesSection({
 }) {
   const gt = useGT();
   const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
-  const { workspaces, errors, error, isPending, refresh } =
-    useEnvironmentAgentWorkspaces(environmentId);
+  const { workspaces, errors, error, isPending, refresh } = useEnvironmentAgentWorkspaces(
+    environmentId,
+    "settings",
+  );
   const { register, unregister } = useAgentWorkspaceCommands();
   const [pathInput, setPathInput] = useState("");
   const [isMutating, setIsMutating] = useState(false);
@@ -339,135 +325,8 @@ function MasterAssistantFolderSection({ resolvedRoot }: { readonly resolvedRoot:
           </p>
         ) : null}
       </SettingsRow>
-      <MasterMemorySelectorModelRow />
       <MasterAutoDreamRow />
     </SettingsSection>
-  );
-}
-
-function MasterMemorySelectorModelRow() {
-  const gt = useGT();
-  const { environment, connectedEnvironments } = useSettingsScope();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
-  const providersByEnvironment = useEnvironmentProviders();
-  const providers =
-    (environment?.serverConfig
-      ? providersByEnvironment.get(environment.environmentId)
-      : undefined) ?? EMPTY_SERVER_PROVIDERS;
-  const targets = useTextGenerationTargets({
-    environmentId: environment?.environmentId ?? null,
-    settings,
-    providers: providers.filter((provider) => provider.supportsTextGeneration !== false),
-    projectId: null,
-    selections: [
-      settings.masterMemorySelectorModelSelection,
-      settings.textGenerationModelSelection,
-    ],
-  });
-  const textGenerationProviders = targets.providers;
-  const instanceEntries = targets.entries;
-  const hasProvider = instanceEntries.some((entry) => entry.enabled && entry.isAvailable);
-  const enabled = settings.masterMemorySelectorModelSelection !== null;
-  const effectiveSelection =
-    resolveMasterMemorySelectorModelSelection(settings, textGenerationProviders) ??
-    settings.textGenerationModelSelection;
-  const selection = resolveAppModelSelectionState(
-    {
-      ...settings,
-      textGenerationModelSelection: effectiveSelection,
-    },
-    textGenerationProviders,
-  );
-  const modelOptionsByInstance = getTextGenerationModelOptionsByInstance(
-    settings,
-    textGenerationProviders,
-    selection.instanceId,
-    selection.model,
-  );
-  const instanceEntry = instanceEntries.find((entry) => entry.instanceId === selection.instanceId);
-  const modelDisabledReason = useScopedModelDisabledReason(settings, instanceEntries, true);
-
-  const setModel = (next: ReturnType<typeof createModelSelection>) => {
-    const reason = modelDisabledReason(next.instanceId, next.model);
-    if (reason) {
-      toastManager.add({
-        type: "error",
-        title: gt`Memory selector model not saved`,
-        description: reason,
-      });
-      return;
-    }
-    updateSettings({ masterMemorySelectorModelSelection: next });
-  };
-
-  return (
-    <SettingsRow
-      id="master-memory-selector-model"
-      serverScoped
-      settingKeys={["masterMemorySelectorModelSelection"]}
-      title={gt`Memory recall selector model`}
-      description={gt`Optional lightweight model that selects up to 5 relevant memory files per Master turn. When off, Master reads the MEMORY.md index from AGENTS.md directly.`}
-      control={
-        connectedEnvironments.length === 0 ? (
-          <span className="text-sm text-muted-foreground">
-            <T>Connect an environment first.</T>
-          </span>
-        ) : (
-          <div className="flex min-w-0 flex-wrap items-center gap-2 @min-[32rem]/settings-row:justify-end">
-            {enabled && (!hasProvider || !instanceEntry) ? (
-              <span className="text-sm text-muted-foreground">
-                <T>No text generation providers available.</T>
-              </span>
-            ) : null}
-            {enabled && hasProvider && instanceEntry ? (
-              <>
-                <ProviderModelPicker
-                  environmentId={environment?.environmentId ?? null}
-                  activeInstanceId={selection.instanceId}
-                  model={selection.model}
-                  lockedProvider={null}
-                  instanceEntries={instanceEntries}
-                  modelOptionsByInstance={modelOptionsByInstance}
-                  triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                  getModelDisabledReason={modelDisabledReason}
-                  onInstanceModelChange={(instanceId, model) =>
-                    setModel(pickModelSelection(selection, instanceId, model))
-                  }
-                />
-                <TraitsPicker
-                  provider={instanceEntry.driverKind}
-                  models={instanceEntry.models}
-                  model={selection.model}
-                  modelOptions={selection.options ?? []}
-                  allowPromptInjectedEffort={false}
-                  triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                  onModelOptionsChange={(options) =>
-                    setModel(createModelSelection(selection.instanceId, selection.model, options))
-                  }
-                />
-              </>
-            ) : null}
-            <Switch
-              checked={enabled}
-              disabled={!enabled && !hasProvider}
-              onCheckedChange={(checked) =>
-                updateSettings({
-                  masterMemorySelectorModelSelection: checked
-                    ? createModelSelection(
-                        settings.textGenerationModelSelection.instanceId,
-                        settings.textGenerationModelSelection.model,
-                        settings.textGenerationModelSelection.options,
-                      )
-                    : null,
-                })
-              }
-              aria-label={gt`Enable Master memory recall selector model`}
-            />
-          </div>
-        )
-      }
-    />
   );
 }
 
@@ -481,7 +340,7 @@ function MasterAutoDreamRow() {
       serverScoped
       settingKeys={["masterAutoDreamEnabled"]}
       title={gt`Automatic memory consolidation`}
-      description={gt`Automatically run a background 4-phase /dream pass when Master is idle after 24 hours and 5 completed dispatched tasks.`}
+      description={gt`Automatically run a background /dream consolidation pass when Master is idle after 24 hours and 5 completed dispatched tasks.`}
       control={
         <Switch
           checked={settings.masterAutoDreamEnabled}

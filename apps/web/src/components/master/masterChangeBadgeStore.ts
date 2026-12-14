@@ -5,6 +5,11 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 export type MasterChangeBadgeBucket = "constitution" | "principles" | "memory" | "dream";
 
+export interface MasterChangeWindow {
+  readonly sinceMs: number;
+  readonly untilMs: number;
+}
+
 const STORAGE_KEY = "t3code:master-change-badges:v1";
 
 function bucketKey(environmentId: EnvironmentId, bucket: MasterChangeBadgeBucket): string {
@@ -43,6 +48,7 @@ export function resolveBucketUnreadState(
   seenAtMs: number,
 ): {
   readonly hasUnread: boolean;
+  readonly hasHistory: boolean;
   readonly latestAtMs: number;
   readonly latestEntry: MasterChangeHistoryEntry | null;
 } {
@@ -59,37 +65,73 @@ export function resolveBucketUnreadState(
   }
   return {
     hasUnread: latestEntry !== null && latestAtMs > seenAtMs,
+    hasHistory: latestEntry !== null,
     latestAtMs,
     latestEntry,
   };
 }
 
+/**
+ * Selects the chronological entries (oldest -> newest) belonging to a bucket's change window.
+ * Excludes manual UI edits (`kind === "edit"`) and falls back to the latest non-edit entry when
+ * no window is recorded or all entries in the saved window have rotated out of history.
+ */
+export function selectBucketWindowEntries(
+  entries: ReadonlyArray<MasterChangeHistoryEntry>,
+  bucket: MasterChangeBadgeBucket | null,
+  window: MasterChangeWindow | null,
+): ReadonlyArray<MasterChangeHistoryEntry> {
+  const scoped = bucket !== null ? filterChangeHistoryForBucket(entries, bucket) : entries;
+  const nonEdit = scoped.filter((entry) => entry.kind !== "edit");
+  if (nonEdit.length === 0) return [];
+
+  const chronological = nonEdit.toReversed();
+  if (window !== null) {
+    const matched = chronological.filter((entry) => {
+      const ts = parseChangeTimestampMs(entry.createdAt);
+      return ts > window.sinceMs && ts <= window.untilMs;
+    });
+    if (matched.length > 0) return matched;
+  }
+
+  return [chronological[chronological.length - 1]!];
+}
+
 interface MasterChangeBadgeStoreState {
   readonly seenAtMsByKey: Readonly<Record<string, number>>;
+  readonly lastViewedWindowByKey: Readonly<Record<string, MasterChangeWindow>>;
   readonly markSeen: (
     environmentId: EnvironmentId,
     bucket: MasterChangeBadgeBucket,
     atMs: number,
-  ) => void;
+  ) => MasterChangeWindow | null;
 }
 
 export const useMasterChangeBadgeStore = create<MasterChangeBadgeStoreState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       seenAtMsByKey: {},
+      lastViewedWindowByKey: {},
       markSeen: (environmentId, bucket, atMs) => {
-        if (atMs <= 0) return;
+        if (atMs <= 0) return null;
         const key = bucketKey(environmentId, bucket);
-        set((state) => {
-          const current = state.seenAtMsByKey[key] ?? 0;
-          if (current >= atMs) return state;
-          return {
-            seenAtMsByKey: {
-              ...state.seenAtMsByKey,
-              [key]: atMs,
-            },
-          };
+        const state = get();
+        const current = state.seenAtMsByKey[key] ?? 0;
+        if (current >= atMs) {
+          return state.lastViewedWindowByKey[key] ?? null;
+        }
+        const window: MasterChangeWindow = { sinceMs: current, untilMs: atMs };
+        set({
+          seenAtMsByKey: {
+            ...state.seenAtMsByKey,
+            [key]: atMs,
+          },
+          lastViewedWindowByKey: {
+            ...state.lastViewedWindowByKey,
+            [key]: window,
+          },
         });
+        return window;
       },
     }),
     {
@@ -105,4 +147,12 @@ export function selectBucketSeenAtMs(
   bucket: MasterChangeBadgeBucket,
 ): number {
   return state.seenAtMsByKey[bucketKey(environmentId, bucket)] ?? 0;
+}
+
+export function selectBucketLastViewedWindow(
+  state: MasterChangeBadgeStoreState,
+  environmentId: EnvironmentId,
+  bucket: MasterChangeBadgeBucket,
+): MasterChangeWindow | null {
+  return state.lastViewedWindowByKey[bucketKey(environmentId, bucket)] ?? null;
 }
