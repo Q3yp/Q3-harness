@@ -1077,25 +1077,38 @@ export const layer: Layer.Layer<
                     // Slash command turns defer history to the next turn.
                     slashCommandMessageIds.has(source.userMessageId))),
             )));
+      const subagentSpawnTransfers = new Set(
+        projection.contextTransfers
+          .filter((transfer) => transfer.type === "subagent_spawn")
+          .map((transfer) => transfer.id),
+      );
       const isSideChatHandoff = (handoff: OrchestrationV2ContextHandoff) =>
         projection.thread.lineage.sideChat === true &&
         ContextHandoffService.isSideChatContextHandoff(handoff);
+      const isSubagentSpawnHandoff = (handoff: OrchestrationV2ContextHandoff) =>
+        projection.thread.lineage.relationshipToParent === "subagent" &&
+        handoff.strategy === "manual_context" &&
+        handoff.transferId != null &&
+        subagentSpawnTransfers.has(handoff.transferId);
+      const isInlineContextHandoff = (handoff: OrchestrationV2ContextHandoff) =>
+        isSideChatHandoff(handoff) || isSubagentSpawnHandoff(handoff);
       const handoffs = projection.contextHandoffs.filter(
         (handoff) =>
-          !isSideChatHandoff(handoff) &&
+          !isInlineContextHandoff(handoff) &&
           (handoff.transferId == null || !subagentResultTransfers.has(handoff.transferId)) &&
           isPendingForRun(handoff),
       );
       // Carried forward until a provider turn accepts them, also after a provider switch. A fresh
       // session starts without them, and an unscheduled fresh run retires them. A schedule's fresh
       // run is a side conversation, so the thread's next turn still gets them.
-      const carriedSideChatHandoffs = projection.contextHandoffs.filter(
+      const carriedInlineContextHandoffs = projection.contextHandoffs.filter(
         (handoff) =>
-          isSideChatHandoff(handoff) &&
+          isInlineContextHandoff(handoff) &&
           handoff.delivery === undefined &&
           isPendingForRun(handoff, true),
       );
-      const sideChatHandoff = run.freshContext === true ? undefined : carriedSideChatHandoffs[0];
+      const inlineContextHandoff =
+        run.freshContext === true ? undefined : carriedInlineContextHandoffs[0];
       const nativeForkTransfer = projection.contextTransfers.find(
         (transfer) =>
           transfer.type === "fork" &&
@@ -1118,7 +1131,7 @@ export const layer: Layer.Layer<
         });
       }
       if (
-        carriedSideChatHandoffs.length > 0 &&
+        carriedInlineContextHandoffs.length > 0 &&
         run.freshContext === true &&
         !isScheduledFreshRun(run, projection.turnItems)
       ) {
@@ -1128,7 +1141,7 @@ export const layer: Layer.Layer<
           runId,
           activeAttemptId: attempt.id,
           expectedStatus: "starting",
-          events: yield* Effect.forEach(carriedSideChatHandoffs, (handoff) =>
+          events: yield* Effect.forEach(carriedInlineContextHandoffs, (handoff) =>
             Effect.map(idAllocator.allocate.event({ threadId: projection.thread.id }), (id) => ({
               id,
               type: "context-handoff.updated" as const,
@@ -1694,7 +1707,7 @@ export const layer: Layer.Layer<
         abandonedTurn !== undefined ||
         nativeForkTransfer !== undefined ||
         handoffs.length > 0 ||
-        sideChatHandoff !== undefined ||
+        inlineContextHandoff !== undefined ||
         manualResume ||
         run.freshContext === true ||
         run.restartContinuationOfRunId !== undefined ||
@@ -2768,7 +2781,7 @@ export const layer: Layer.Layer<
         effectiveHandoffs.length > 0 ||
         retryHandoff.handoffs.length > 0 ||
         retryHandoff.attachments.length > 0 ||
-        sideChatHandoff !== undefined ||
+        inlineContextHandoff !== undefined ||
         restartNote !== "" ||
         noteContinuation ||
         isMasterDream ||
@@ -3041,11 +3054,15 @@ export const layer: Layer.Layer<
           });
           if (!(yield* isCurrentAttemptInStatus("running"))) return;
           const start = compact ? session.compactThread! : session.startTurn;
-          // Like history, the side chat context waits for a turn that sends a prompt.
-          const sideChatContext =
-            sideChatHandoff === undefined || compact || slashCommand
+          // Like history, inline context waits for a turn that sends a prompt.
+          const inlineContext =
+            inlineContextHandoff === undefined || compact || slashCommand
               ? ""
-              : sideChatHandoff.summaryText;
+              : inlineContextHandoff.summaryText;
+          const sideChatContext =
+            inlineContextHandoff !== undefined && isSideChatHandoff(inlineContextHandoff)
+              ? inlineContext
+              : "";
           const masterTurnContext = yield* prepareMasterTurnContext({
             fileSystem,
             path,
@@ -3068,9 +3085,11 @@ export const layer: Layer.Layer<
                 ? { ...handoff, status: "superseded" as const }
                 : handoff,
             ),
-            ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
+            ...(inlineContext === "" || inlineContextHandoff === undefined
+              ? []
+              : [inlineContextHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, ...masterTurnContext, restartNote]
+          const context = [delivery.context, inlineContext, ...masterTurnContext, restartNote]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
@@ -3135,13 +3154,13 @@ export const layer: Layer.Layer<
               yield* Effect.forEach(
                 [
                   delivery.delivered,
-                  ...(sideChatContext === "" ||
-                  sideChatHandoff === undefined ||
+                  ...(inlineContext === "" ||
+                  inlineContextHandoff === undefined ||
                   nativeThreadId == null
                     ? []
                     : [
                         persistHandoff({
-                          ...sideChatHandoff,
+                          ...inlineContextHandoff,
                           toProviderThreadId: targetThread.id,
                           delivery: {
                             nativeThreadId,

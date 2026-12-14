@@ -164,8 +164,10 @@ import {
 import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptStore.ts";
 import {
   ContextHandoffServiceV2,
+  SUBAGENT_SPAWN_RECENT_USER_MESSAGES,
   readForkHistoryItems,
   readInheritedHandoffItems,
+  selectSubagentSpawnContextItems,
   visibleConversationItems,
   visibleDeltaRunOrdinals,
 } from "./ContextHandoffService.ts";
@@ -11226,7 +11228,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       const isUserInitiated = command.createdBy === "user";
       const parentProjection =
-        command.parentRunId !== undefined && command.parentNodeId !== undefined
+        !isUserInitiated && command.parentRunId !== undefined && command.parentNodeId !== undefined
           ? yield* projectionStore
               .getRunProviderRecords(
                 command.parentThreadId,
@@ -11563,6 +11565,55 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           type: "subagent_spawn",
         }),
       );
+      let subagentSpawnHandoff: OrchestrationV2ContextHandoff | null = null;
+      if (isUserInitiated && childRun.providerThreadId !== null) {
+        const queuedRunIds = new Set(
+          parentProjection.runs.filter((run) => run.status === "queued").map((run) => run.id),
+        );
+        const { turnItems: rawParentItems } = yield* projectionStore
+          .getThreadRecords(command.parentThreadId, ["turnItems"], {
+            turnItemTypes: ["user_message", "assistant_message"],
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestratorProjectionError({ threadId: command.parentThreadId, cause }),
+            ),
+          );
+        const boundedParent = turnItemsSinceContextBoundary({
+          thread: parentProjection.thread,
+          runs: parentProjection.runs,
+          turnItems: rawParentItems,
+        });
+        const ownParentItems = visibleConversationItems(
+          parentProjection,
+          boundedParent.turnItems.filter(
+            (item) => item.runId === null || !queuedRunIds.has(item.runId),
+          ),
+        );
+        const ownSelection = selectSubagentSpawnContextItems(ownParentItems);
+        const parentContextItems =
+          boundedParent.boundary === 0 &&
+          parentProjection.thread.forkedFrom !== undefined &&
+          (ownSelection.userCount < SUBAGENT_SPAWN_RECENT_USER_MESSAGES ||
+            !ownSelection.hasAssistant)
+            ? [...(yield* readInheritedItems(parentProjection.thread)), ...ownParentItems]
+            : ownParentItems;
+        subagentSpawnHandoff = yield* contextHandoffService
+          .prepareSubagentSpawnContext({
+            threadId: childThreadId,
+            parentThreadId: command.parentThreadId,
+            targetRunId: childRun.id,
+            transferId: spawnTransferId,
+            toProviderThreadId: childRun.providerThreadId,
+            fromProviderInstanceId: parentRun.providerInstanceId,
+            toProviderInstanceId: command.modelSelection.instanceId,
+            coveredRunOrdinals: visibleDeltaRunOrdinals(parentProjection, parentContextItems),
+            parentItems: parentContextItems,
+            createdAt: now,
+          })
+          .pipe(mapDispatchError(command));
+      }
       const spawnTransfer: OrchestrationV2ContextTransfer = {
         id: spawnTransferId,
         type: "subagent_spawn",
@@ -11577,7 +11628,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         targetProviderInstanceId: command.modelSelection.instanceId,
         targetRunId: childRun.id,
         status: "consumed",
-        resolution: null,
+        resolution:
+          subagentSpawnHandoff === null
+            ? null
+            : { strategy: "portable_context", contextHandoffId: subagentSpawnHandoff.id },
         createdBy: command.createdBy,
         error: null,
         createdAt: now,
@@ -11592,6 +11646,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: spawnTransfer,
       });
+      if (subagentSpawnHandoff !== null) {
+        yield* emitEvent({
+          type: "context-handoff.updated",
+          threadId: childThreadId,
+          runId: childRun.id,
+          providerInstanceId: command.modelSelection.instanceId,
+          occurredAt: now,
+          payload: subagentSpawnHandoff,
+        });
+        const childProviderThread = childProjection.providerThreads.find(
+          (candidate) => candidate.id === childRun.providerThreadId,
+        );
+        if (childProviderThread !== undefined) {
+          yield* emitEvent({
+            type: "provider-thread.updated",
+            threadId: childThreadId,
+            providerInstanceId: command.modelSelection.instanceId,
+            occurredAt: now,
+            payload: {
+              ...childProviderThread,
+              handoffIds: appendContextHandoffId(
+                childProviderThread.handoffIds,
+                subagentSpawnHandoff.id,
+              ),
+              updatedAt: now,
+            },
+          });
+        }
+      }
     },
   );
 

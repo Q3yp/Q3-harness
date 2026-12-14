@@ -29,6 +29,7 @@ import {
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
+import { quoteSlashCommands } from "./ContextHandoffDelivery.ts";
 import type { ProjectionStoreV2Shape, ProviderSwitchHistoryItem } from "./ProjectionStore.ts";
 
 export class ContextHandoffPrepareError extends Schema.TaggedError<ContextHandoffPrepareError>()(
@@ -104,6 +105,19 @@ export interface ContextHandoffServiceV2Shape {
     readonly kind?: OrchestrationV2SideChatKind;
     readonly createdAt: DateTime.Utc;
   }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
+  /** Recent parent user messages and latest assistant reply, prepended to a user-started subagent's first turn. */
+  readonly prepareSubagentSpawnContext: (input: {
+    readonly threadId: ThreadId;
+    readonly parentThreadId: ThreadId;
+    readonly targetRunId: RunId;
+    readonly transferId: NonNullable<OrchestrationV2ContextHandoff["transferId"]>;
+    readonly toProviderThreadId: ProviderThreadId;
+    readonly fromProviderInstanceId: ProviderInstanceId;
+    readonly toProviderInstanceId: ProviderInstanceId;
+    readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
+    readonly parentItems: ReadonlyArray<OrchestrationV2TurnItem>;
+    readonly createdAt: DateTime.Utc;
+  }) => Effect.Effect<OrchestrationV2ContextHandoff | null, ContextHandoffServiceV2Error>;
 }
 
 export class ContextHandoffServiceV2 extends Context.Service<
@@ -312,6 +326,156 @@ export function makeSideChatContext(input: {
     "",
     footer,
   ].join("\n");
+}
+
+export const SUBAGENT_SPAWN_RECENT_USER_MESSAGES = 5;
+const SUBAGENT_SPAWN_CONTEXT_MAX_CHARS = 16_000;
+const SUBAGENT_SPAWN_TRUNCATION_MARKER = "\n...[truncated]...\n";
+
+type SubagentSpawnContextItem = Extract<
+  OrchestrationV2TurnItem,
+  { readonly type: "user_message" | "assistant_message" }
+>;
+
+function isSubagentSpawnUserMessage(
+  item: OrchestrationV2TurnItem,
+): item is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> {
+  return (
+    item.type === "user_message" &&
+    (item.createdBy === undefined || item.createdBy === "user") &&
+    item.idleCompaction === undefined &&
+    item.text.trim().length > 0
+  );
+}
+
+function isSubagentSpawnAssistantMessage(
+  item: OrchestrationV2TurnItem,
+): item is Extract<OrchestrationV2TurnItem, { readonly type: "assistant_message" }> {
+  return item.type === "assistant_message" && item.text.trim().length > 0;
+}
+
+/** Picks up to the 5 most recent user messages and the latest assistant message in chronological order. */
+export function selectSubagentSpawnContextItems(
+  parentItems: ReadonlyArray<OrchestrationV2TurnItem>,
+): {
+  readonly items: ReadonlyArray<SubagentSpawnContextItem>;
+  readonly userCount: number;
+  readonly hasAssistant: boolean;
+} {
+  const pickedIndices: Array<number> = [];
+  let userCount = 0;
+  let hasAssistant = false;
+  for (let index = parentItems.length - 1; index >= 0; index--) {
+    const item = parentItems[index]!;
+    if (userCount < SUBAGENT_SPAWN_RECENT_USER_MESSAGES && isSubagentSpawnUserMessage(item)) {
+      pickedIndices.push(index);
+      userCount += 1;
+    } else if (!hasAssistant && isSubagentSpawnAssistantMessage(item)) {
+      pickedIndices.push(index);
+      hasAssistant = true;
+    }
+    if (userCount >= SUBAGENT_SPAWN_RECENT_USER_MESSAGES && hasAssistant) {
+      break;
+    }
+  }
+  pickedIndices.reverse();
+  return {
+    items: pickedIndices.map((index) => parentItems[index] as SubagentSpawnContextItem),
+    userCount,
+    hasAssistant,
+  };
+}
+
+function truncateContextBody(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  if (maxChars <= SUBAGENT_SPAWN_TRUNCATION_MARKER.length + 2) {
+    if (maxChars <= 0) return "";
+    const end =
+      text.charCodeAt(maxChars - 1) >= 0xd800 && text.charCodeAt(maxChars - 1) <= 0xdbff
+        ? maxChars - 1
+        : maxChars;
+    return text.slice(0, end);
+  }
+  const available = maxChars - SUBAGENT_SPAWN_TRUNCATION_MARKER.length;
+  const headBudget = Math.ceil(available * 0.65);
+  const tailBudget = available - headBudget;
+  let headEnd = headBudget;
+  if (
+    headEnd > 0 &&
+    text.charCodeAt(headEnd - 1) >= 0xd800 &&
+    text.charCodeAt(headEnd - 1) <= 0xdbff
+  ) {
+    headEnd -= 1;
+  }
+  let tailStart = text.length - tailBudget;
+  if (
+    tailStart < text.length &&
+    text.charCodeAt(tailStart) >= 0xdc00 &&
+    text.charCodeAt(tailStart) <= 0xdfff
+  ) {
+    tailStart += 1;
+  }
+  return `${text.slice(0, headEnd).trimEnd()}${SUBAGENT_SPAWN_TRUNCATION_MARKER}${text.slice(tailStart).trimStart()}`;
+}
+
+function makeSubagentSpawnContext(input: {
+  readonly parentThreadId: ThreadId;
+  readonly parentItems: ReadonlyArray<OrchestrationV2TurnItem>;
+}): string | null {
+  const { items } = selectSubagentSpawnContextItems(input.parentItems);
+  if (items.length === 0) return null;
+
+  const framing = `You were started as a subagent from parent thread ${input.parentThreadId}. Below are the most recent user messages (up to ${SUBAGENT_SPAWN_RECENT_USER_MESSAGES}) and the latest assistant message from the parent thread for background context only. Focus on the user's request below; do not redo the parent thread's work.`;
+  const footer = `Use t3_thread_read on thread ${input.parentThreadId} if you need earlier context from the parent thread.`;
+  const entries = items.map((item) => ({
+    isAssistant: item.type === "assistant_message",
+    label: item.type === "assistant_message" ? "Assistant (latest)" : "User",
+    body: quoteSlashCommands(item.text.trim()),
+  }));
+
+  const fixedLength =
+    framing.length +
+    2 +
+    footer.length +
+    2 +
+    entries.reduce((sum, entry) => sum + entry.label.length + 2, 0) +
+    Math.max(0, entries.length - 1) * 2;
+  const bodyBudget = Math.max(0, SUBAGENT_SPAWN_CONTEXT_MAX_CHARS - fixedLength);
+
+  const allocations = entries.map((entry) => entry.body.length);
+  const totalBodyChars = allocations.reduce((sum, length) => sum + length, 0);
+  if (totalBodyChars > bodyBudget) {
+    const assistantIndex = entries.findIndex((entry) => entry.isAssistant);
+    const userIndices = entries.flatMap((entry, index) => (entry.isAssistant ? [] : [index]));
+    const totalUserChars = userIndices.reduce((sum, index) => sum + entries[index]!.body.length, 0);
+    let remainingUserBudget = bodyBudget;
+    if (assistantIndex !== -1) {
+      const assistantLen = entries[assistantIndex]!.body.length;
+      const assistantCap =
+        userIndices.length === 0
+          ? bodyBudget
+          : Math.max(Math.floor(bodyBudget / 2), bodyBudget - totalUserChars);
+      const assistantAlloc = Math.min(assistantLen, assistantCap);
+      allocations[assistantIndex] = assistantAlloc;
+      remainingUserBudget = Math.max(0, bodyBudget - assistantAlloc);
+    }
+    const sortedUserIndices = [...userIndices].sort(
+      (left, right) => entries[left]!.body.length - entries[right]!.body.length,
+    );
+    let remainingCount = sortedUserIndices.length;
+    for (const index of sortedUserIndices) {
+      const fairShare = Math.floor(remainingUserBudget / remainingCount);
+      const alloc = Math.min(entries[index]!.body.length, fairShare);
+      allocations[index] = alloc;
+      remainingUserBudget -= alloc;
+      remainingCount -= 1;
+    }
+  }
+
+  const sections = entries.map(
+    (entry, index) => `${entry.label}:\n${truncateContextBody(entry.body, allocations[index]!)}`,
+  );
+  return [framing, ...sections, footer].join("\n\n");
 }
 
 /** Side chat context is prepended to the provider prompt, never replayed as budgeted history. */
@@ -640,11 +804,58 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       } satisfies OrchestrationV2ContextHandoff;
     });
 
+    const prepareSubagentSpawnContext = Effect.fn(
+      "orchestrationV2.contextHandoff.prepareSubagentSpawnContext",
+    )(function* (
+      input: Parameters<ContextHandoffServiceV2Shape["prepareSubagentSpawnContext"]>[0],
+    ) {
+      const summaryText = makeSubagentSpawnContext({
+        parentThreadId: input.parentThreadId,
+        parentItems: input.parentItems,
+      });
+      if (summaryText === null) return null;
+      const handoffId = yield* idAllocator.allocate
+        .contextHandoff({
+          threadId: input.threadId,
+          fromProviderInstanceId: input.fromProviderInstanceId,
+          toProviderInstanceId: input.toProviderInstanceId,
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new ContextHandoffPrepareError({
+                threadId: input.threadId,
+                targetRunId: input.targetRunId,
+                fromProviderThreadIds: [],
+                toProviderThreadId: input.toProviderThreadId,
+                cause,
+              }),
+          ),
+        );
+      return {
+        id: handoffId,
+        transferId: input.transferId,
+        threadId: input.threadId,
+        targetRunId: input.targetRunId,
+        fromProviderThreadIds: [],
+        toProviderThreadId: input.toProviderThreadId,
+        coveredRunOrdinals: input.coveredRunOrdinals,
+        strategy: "manual_context",
+        status: "ready",
+        summaryMessageId: null,
+        summaryText,
+        createdByProviderInstanceId: null,
+        createdAt: input.createdAt,
+        updatedAt: input.createdAt,
+      } satisfies OrchestrationV2ContextHandoff;
+    });
+
     return ContextHandoffServiceV2.of({
       prepareLegacyImport,
       prepareForkDelta,
       prepareProviderHandoff,
       prepareSideChatContext,
+      prepareSubagentSpawnContext,
     });
   },
 );

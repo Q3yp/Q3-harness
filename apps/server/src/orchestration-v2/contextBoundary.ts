@@ -56,7 +56,9 @@ export function contextBoundaryOrdinal(
 
 /** Rows of runs from the latest context boundary on; all rows when nothing was cleared. */
 export function turnItemsSinceContextBoundary(
-  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems"> & {
+    readonly thread?: Pick<OrchestrationV2ThreadProjection["thread"], "contextResetAtOrdinal">;
+  },
 ): { readonly boundary: number; readonly turnItems: OrchestrationV2ThreadProjection["turnItems"] } {
   const boundary = contextBoundaryOrdinal(projection);
   if (boundary === 0) return { boundary, turnItems: projection.turnItems };
