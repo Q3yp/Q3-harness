@@ -103,6 +103,7 @@ const HEADING_STATUS_RANK: Partial<Record<ThreadListStatus, number>> = {
   failed: 3,
   preparing: 5,
   working: 5,
+  background: 6,
   waiting: 6,
 };
 const UNREAD_DONE_RANK = 4;

@@ -1,3 +1,4 @@
+import { backgroundWorkDisplayState } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
 import { hasUnseenRunFailure } from "./threadSettled.ts";
 
@@ -10,6 +11,7 @@ export type ThreadListStatus =
   | "request"
   | "preparing"
   | "working"
+  | "background"
   | "waiting"
   | "failed"
   | "limited"
@@ -81,7 +83,9 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
     return "working";
   }
   if (thread.runtime?.status === "idle") {
-    return "waiting";
+    return backgroundWorkDisplayState(thread.pendingBackgroundTasks ?? []) === "background"
+      ? "background"
+      : "waiting";
   }
   if (thread.remoteWorking) return "working";
   if (thread.runtime?.status === "failed") {
@@ -114,7 +118,12 @@ export function shouldRecedeThreadListRow(input: {
   ) {
     return false;
   }
-  if (input.status === "preparing" || input.status === "working" || input.status === "waiting") {
+  if (
+    input.status === "preparing" ||
+    input.status === "working" ||
+    input.status === "background" ||
+    input.status === "waiting"
+  ) {
     return true;
   }
   if (input.status === "ready" || input.status === "approval") {

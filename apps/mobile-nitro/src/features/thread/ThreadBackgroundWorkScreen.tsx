@@ -221,7 +221,7 @@ export function BackgroundWorkLine(props: {
         layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 }}
       >
         <Icon
-          name={presentation.waiting ? "person.2" : "terminal"}
+          name={presentation.displayState !== "running" ? "person.2" : "terminal"}
           size={13}
           color={theme.foreground}
         />

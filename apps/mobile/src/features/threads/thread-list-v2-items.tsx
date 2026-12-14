@@ -212,6 +212,12 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListV2Status, StatusLabel>> =
     className: "text-adaptive-sky-600-400",
     iconTintClassName: "accent-adaptive-sky-600-400",
   },
+  background: {
+    label: msg({ context: "thread status" })`Running in background`,
+    icon: "circle.dashed.inset.filled",
+    className: "text-foreground-muted",
+    iconTintClassName: "accent-foreground-muted",
+  },
   waiting: {
     label: msg({ context: "thread status" })`Waiting`,
     icon: "circle.dashed.inset.filled",
@@ -2276,7 +2282,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         timerStartedAt:
           status === "preparing" || status === "working"
             ? resolveThreadWorkingStartedAt(thread)
-            : status === "waiting"
+            : status === "waiting" || status === "background"
               ? (thread.latestRun?.completedAt ?? null)
               : null,
       }}

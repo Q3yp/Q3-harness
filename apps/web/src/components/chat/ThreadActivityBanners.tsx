@@ -289,9 +289,13 @@ export function backgroundWorkNowItem(
     title:
       only && typeof only.label !== "string" && only.task.label !== only.task.kind ? (
         <>
-          {presentation.waiting ? (
+          {presentation.displayState === "waiting" ? (
             <T>
               Waiting · <Var>{only.label}</Var>
+            </T>
+          ) : presentation.displayState === "background" ? (
+            <T>
+              Running in background · <Var>{only.label}</Var>
             </T>
           ) : (
             <T>

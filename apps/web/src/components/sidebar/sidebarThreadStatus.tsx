@@ -82,6 +82,13 @@ export function resolveSidebarTopStatus(
       className: "text-info-foreground",
     };
   }
+  if (status === "background") {
+    return {
+      label: gt({ context: "thread status" })`Running in background`,
+      icon: "waiting",
+      className: "text-muted-foreground",
+    };
+  }
   if (status === "waiting") {
     return {
       label: gt({ context: "thread status" })`Waiting`,
@@ -147,6 +154,7 @@ const STATUS_PRIORITY: Readonly<Record<ThreadListStatus, number>> = {
   request: 7,
   preparing: 6,
   working: 6,
+  background: 5,
   waiting: 5,
   limited: 4,
   failed: 4,

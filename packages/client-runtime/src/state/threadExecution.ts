@@ -29,9 +29,11 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import {
+  backgroundWorkDisplayState,
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
   isPullRequestWatchTask,
+  type BackgroundWorkDisplayState,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   DEFAULT_VARIANT_CHOICE_ID,
@@ -816,6 +818,7 @@ export interface PendingBackgroundWorkPresentation {
   readonly title: string;
   readonly items: ReadonlyArray<PendingBackgroundWorkItem>;
   readonly waiting: boolean;
+  readonly displayState: BackgroundWorkDisplayState;
 }
 
 function joinWithAnd(parts: ReadonlyArray<string>, resolve: M): string {
@@ -880,7 +883,8 @@ export function presentPendingBackgroundWork(
   resolve: M = mFallback,
 ): PendingBackgroundWorkPresentation | null {
   if (tasks.length === 0) return null;
-  const waiting = backgroundWorkHoldsCompletion(tasks);
+  const displayState = backgroundWorkDisplayState(tasks);
+  const waiting = displayState === "waiting";
   const items = tasks
     .map((task): PendingBackgroundWorkItem => {
       const description = task.description?.trim();
@@ -912,11 +916,13 @@ export function presentPendingBackgroundWork(
     const noun = resolve(BACKGROUND_WORK_KINDS[only.kind].singular);
     const named = only.label !== noun;
     const title = named
-      ? waiting
+      ? displayState === "waiting"
         ? resolve(msg`Waiting · ${{ label: only.label }}`)
-        : resolve(msg`Running · ${{ label: only.label }}`)
-      : backgroundWorkSingleTitle(only.kind, waiting, resolve);
-    return { title, items, waiting };
+        : displayState === "background"
+          ? resolve(msg`Running in background · ${{ label: only.label }}`)
+          : resolve(msg`Running · ${{ label: only.label }}`)
+      : backgroundWorkSingleTitle(only.kind, displayState, resolve);
+    return { title, items, waiting, displayState };
   }
   const counts = new Map<BackgroundWorkKind, number>();
   for (const item of items) counts.set(item.kind, (counts.get(item.kind) ?? 0) + 1);
@@ -925,22 +931,40 @@ export function presentPendingBackgroundWork(
     resolve,
   );
   return {
-    title: waiting ? resolve(msg`Waiting on ${{ groups }}`) : resolve(msg`Running ${{ groups }}`),
+    title:
+      displayState === "waiting"
+        ? resolve(msg`Waiting on ${{ groups }}`)
+        : displayState === "background"
+          ? resolve(msg`Running in background · ${{ groups }}`)
+          : resolve(msg`Running ${{ groups }}`),
     items,
     waiting,
+    displayState,
   };
 }
 
-function backgroundWorkSingleTitle(kind: BackgroundWorkKind, waiting: boolean, resolve: M): string {
+function backgroundWorkSingleTitle(
+  kind: BackgroundWorkKind,
+  displayState: BackgroundWorkDisplayState,
+  resolve: M,
+): string {
   switch (kind) {
     case "subagent":
-      return waiting ? resolve(msg("Waiting on a subagent")) : resolve(msg("Running a subagent"));
+      return displayState === "waiting"
+        ? resolve(msg("Waiting on a subagent"))
+        : displayState === "background"
+          ? resolve(msg("Running a subagent in background"))
+          : resolve(msg("Running a subagent"));
     case "command":
-      return waiting ? resolve(msg("Waiting on a command")) : resolve(msg("Running a command"));
+      return displayState === "waiting"
+        ? resolve(msg("Waiting on a command"))
+        : resolve(msg("Running a command"));
     case "monitor":
-      return waiting ? resolve(msg("Waiting on a monitor")) : resolve(msg("Running a monitor"));
+      return displayState === "waiting"
+        ? resolve(msg("Waiting on a monitor"))
+        : resolve(msg("Running a monitor"));
     case "background_task":
-      return waiting
+      return displayState === "waiting"
         ? resolve(msg("Waiting on a background task"))
         : resolve(msg("Running a background task"));
   }

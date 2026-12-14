@@ -16,7 +16,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-status";
 export { hasUnseenCompletion };
 import { isPathWithinWorkspace } from "~/lib/agentWorkspaces";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { backgroundWorkDisplayState } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests";
 import * as React from "react";
 import { msg } from "gt-react";
@@ -1425,7 +1425,16 @@ export function resolveThreadStatusPill(input: {
     };
   }
 
-  if (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])) return waiting;
+  const backgroundState = backgroundWorkDisplayState(thread.pendingBackgroundTasks ?? []);
+  if (backgroundState === "waiting") return waiting;
+  if (backgroundState === "background") {
+    return {
+      label: msg("Running in background"),
+      colorClass: "text-sidebar-muted-foreground",
+      dotClass: "bg-sidebar-muted-foreground",
+      pulse: false,
+    };
+  }
 
   const hasPlanReadyPrompt =
     !thread.hasPendingUserInput &&

@@ -107,6 +107,33 @@ export function backgroundWorkHoldsCompletion(
   );
 }
 
+export type BackgroundWorkDisplayState = "waiting" | "background" | "running";
+
+/** Distinguishes async background subagents from awaited or blocking waits for UI copy only. */
+export function backgroundWorkTaskDisplayState(
+  task: Pick<PendingBackgroundWorkTask, "kind" | "awaited">,
+): BackgroundWorkDisplayState {
+  if (task.awaited === true || task.kind === "background_task") {
+    return "waiting";
+  }
+  if (task.kind === "subagent") {
+    return "background";
+  }
+  return "running";
+}
+
+export function backgroundWorkDisplayState(
+  tasks: ReadonlyArray<Pick<PendingBackgroundWorkTask, "kind" | "awaited">>,
+): BackgroundWorkDisplayState {
+  let hasBackground = false;
+  for (const task of tasks) {
+    const state = backgroundWorkTaskDisplayState(task);
+    if (state === "waiting") return "waiting";
+    if (state === "background") hasBackground = true;
+  }
+  return hasBackground ? "background" : "running";
+}
+
 /** The agent waits on work only a person can finish, such as a sign-in link, so the thread asks for input. */
 export function backgroundWorkNeedsUserAction(
   tasks: ReadonlyArray<Pick<PendingBackgroundWorkTask, "needsUserAction">>,

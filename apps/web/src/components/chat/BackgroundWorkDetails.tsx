@@ -9,7 +9,7 @@ import {
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { backgroundWorkTaskDisplayState } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
@@ -83,6 +83,16 @@ export function BackgroundWorkDetails(props: {
         return gt({ context: "kind of background work" })`background task`;
       default:
         return kind.replaceAll("_", " ");
+    }
+  };
+  const taskStatusLabel = (task: OrchestrationV2PendingBackgroundTask) => {
+    switch (backgroundWorkTaskDisplayState(task)) {
+      case "waiting":
+        return gt({ context: "status of background work" })`Waiting`;
+      case "background":
+        return gt({ context: "status of background work" })`Running in background`;
+      case "running":
+        return gt({ context: "status of background work" })`Running`;
     }
   };
   const [open, setOpen] = useState(false);
@@ -171,9 +181,7 @@ export function BackgroundWorkDetails(props: {
                   <div className="flex items-baseline justify-between gap-3">
                     <h3 className="font-medium">{title}</h3>
                     <span className="shrink-0 text-xs text-muted-foreground">
-                      {backgroundWorkHoldsCompletion([task])
-                        ? gt({ context: "status of background work" })`Waiting`
-                        : gt({ context: "status of background work" })`Running`}
+                      {taskStatusLabel(task)}
                     </span>
                   </div>
                   {command ? (

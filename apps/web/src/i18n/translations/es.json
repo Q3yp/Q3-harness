@@ -3705,10 +3705,13 @@
   "e9f7bbee69f6ff6b": [["items"], " y ", ["last"]],
   "9cbfb8fc9be6b579": ["Siguiendo las solicitudes de incorporación ", ["references"]],
   "6c9cb181dee397d3": ["Esperando · ", ["label"]],
+  "bf0255adacf32cd6": ["Running in background · ", ["label"]],
   "d6e16bc660376879": ["Ejecutando · ", ["label"]],
   "82aeb2358dc16045": ["Esperando a ", ["groups"]],
+  "49f2b5b42963889c": ["Running in background · ", ["groups"]],
   "1bd9dfcadea4c554": ["Ejecutando ", ["groups"]],
   "d0a56145cb89b208": "Esperando a un subagente",
+  "eb89ab6a97d516ab": "Running a subagent in background",
   "b20c254fc4f4c948": "Ejecutando un subagente",
   "70e182db5b885c48": "Esperando a un comando",
   "fa2df246a03a7c18": "Ejecutando un comando",
@@ -8157,6 +8160,7 @@
   "81637e5d81ca080e": "Conectando",
   "290697130e4e1406": "Reconectando",
   "63017a5a1c6eb4e8": "Sin conexión",
+  "66bd34f749ac3933": "Running in background",
   "6268469827bc3657": "Plan listo",
   "1afc6188772d29dd": "No se pudo posponer el hilo",
   "feb74aaaa671c005": "Esa hora para posponer ya pasó. Elige otra.",
@@ -9686,9 +9690,10 @@
   "a296bc3c238859b9": "comando",
   "b6ef047cb7b6c0dd": "monitor",
   "c3395b0598ed5d35": "tarea en segundo plano",
-  "87d9fff2bd603dde": "Comando",
   "014fa4b777e09303": "Esperando",
+  "a93a051d6ece1138": "Running in background",
   "d3287679a6193a80": "En ejecución",
+  "87d9fff2bd603dde": "Comando",
   "2188eee8f81b0f51": "Abrir subagente",
   "b90e87f4b7125237": "Detalles",
   "16dc67f5429d8bae": "Trabajo en segundo plano",
@@ -10868,6 +10873,13 @@
   "b9a547b1936fb658": "Forzar detención",
   "3ec95125ff90f5aa": [
     "Esperando · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "05fdd5ff8fbe1475": [
+    "Running in background · ",
     {
       "i": 1,
       "v": "v"
@@ -22185,6 +22197,7 @@
   "9440a93941cd8f94": "Preparando",
   "9d97a7f9e1151ede": "Objetivo",
   "a64bf8a49e0b84ca": "Trabajando",
+  "77c16f3bdfa62fcb": "Running in background",
   "9842880493c5d4b3": "Esperando",
   "4e36ecfa529e06a6": "Aprobación",
   "853f8ef3cf7eddc8": "Respuesta",

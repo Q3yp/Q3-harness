@@ -3672,10 +3672,13 @@
   "e9f7bbee69f6ff6b": [["items"], " och ", ["last"]],
   "9cbfb8fc9be6b579": ["Bevakar pull requests ", ["references"]],
   "6c9cb181dee397d3": ["Väntar · ", ["label"]],
+  "bf0255adacf32cd6": ["Running in background · ", ["label"]],
   "d6e16bc660376879": ["Kör · ", ["label"]],
   "82aeb2358dc16045": ["Väntar på ", ["groups"]],
+  "49f2b5b42963889c": ["Running in background · ", ["groups"]],
   "1bd9dfcadea4c554": ["Kör ", ["groups"]],
   "d0a56145cb89b208": "Väntar på en subagent",
+  "eb89ab6a97d516ab": "Running a subagent in background",
   "b20c254fc4f4c948": "Kör en subagent",
   "70e182db5b885c48": "Väntar på ett kommando",
   "fa2df246a03a7c18": "Kör ett kommando",
@@ -8095,6 +8098,7 @@
   "81637e5d81ca080e": "Ansluter",
   "290697130e4e1406": "Återansluter",
   "63017a5a1c6eb4e8": "Offline",
+  "66bd34f749ac3933": "Running in background",
   "6268469827bc3657": "Planen är klar",
   "1afc6188772d29dd": "Kunde inte snooza tråden",
   "feb74aaaa671c005": "Den snooze-tiden har passerat. Välj en annan tid.",
@@ -9634,9 +9638,10 @@
   "a296bc3c238859b9": "kommando",
   "b6ef047cb7b6c0dd": "övervakare",
   "c3395b0598ed5d35": "bakgrundsuppgift",
-  "87d9fff2bd603dde": "Kommando",
   "014fa4b777e09303": "Väntar",
+  "a93a051d6ece1138": "Running in background",
   "d3287679a6193a80": "Körs",
+  "87d9fff2bd603dde": "Kommando",
   "2188eee8f81b0f51": "Öppna subagent",
   "b90e87f4b7125237": "Detaljer",
   "16dc67f5429d8bae": "Bakgrundsarbete",
@@ -10825,6 +10830,13 @@
   "b9a547b1936fb658": "Tvångsstoppa",
   "3ec95125ff90f5aa": [
     "Väntar · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "05fdd5ff8fbe1475": [
+    "Running in background · ",
     {
       "i": 1,
       "v": "v"
@@ -22073,6 +22085,7 @@
   "9440a93941cd8f94": "Konfigurerar",
   "9d97a7f9e1151ede": "Mål",
   "a64bf8a49e0b84ca": "Arbetar",
+  "77c16f3bdfa62fcb": "Running in background",
   "9842880493c5d4b3": "Väntar",
   "4e36ecfa529e06a6": "Godkännande",
   "853f8ef3cf7eddc8": "Indata",

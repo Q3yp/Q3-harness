@@ -438,6 +438,11 @@ const STATUS_BY_STATUS: Partial<Record<ThreadListV2Status, StatusEntry>> = {
     icon: "circle.dashed",
     color: (theme) => theme.working,
   },
+  background: {
+    label: msg({ context: "thread status" })`Running in background`,
+    icon: "circle.dashed.inset.filled",
+    color: (theme) => theme.muted,
+  },
   waiting: {
     label: msg({ context: "thread status" })`Waiting`,
     icon: "circle.dashed.inset.filled",
@@ -508,7 +513,11 @@ function threadCardStatus(
   const status = resolveThreadListV2RowStatus(thread);
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && wokeAt !== null;
-  const busy = status === "preparing" || status === "working" || status === "waiting";
+  const busy =
+    status === "preparing" ||
+    status === "working" ||
+    status === "background" ||
+    status === "waiting";
   const recede = shouldRecedeThreadListRow({
     status,
     isUnread,
@@ -527,7 +536,7 @@ function threadCardStatus(
     /** When the timer after the label started, or null for no timer. */
     timerStartedAt: !busy
       ? null
-      : status === "waiting"
+      : status === "waiting" || status === "background"
         ? (thread.latestRun?.completedAt ?? null)
         : resolveThreadWorkingStartedAt(thread),
     showsTimer: busy,
