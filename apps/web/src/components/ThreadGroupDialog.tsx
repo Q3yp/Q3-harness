@@ -2,7 +2,7 @@ import { randomUUID } from "../lib/utils";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
+import { listedThreadGroups } from "@t3tools/client-runtime/state/thread-groups";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import type { ThreadGroup } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
@@ -19,7 +19,9 @@ import {
 } from "../state/entities";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { textDirection } from "../textDirection";
 import { Button } from "./ui/button";
+import { DialogWindow } from "./DialogWindow";
 import {
   Dialog,
   DialogPopup,
@@ -37,18 +39,24 @@ type Request =
   | { kind: "add"; threads: readonly Thread[] }
   | { kind: "rename" | "dissolve"; threads: readonly Thread[]; group: ThreadGroup };
 
-const useRequest = create<{ request: Request | null }>(() => ({ request: null }));
+const useRequest = create<{ request: (Request & { key: string }) | null }>(() => ({
+  request: null,
+}));
 export function openThreadGroupDialog(request: Request) {
-  useRequest.setState({ request });
-}
-
-function close() {
-  useRequest.setState({ request: null });
+  useRequest.setState({ request: { ...request, key: randomUUID() } });
 }
 
 export function ThreadGroupDialogHost() {
   const request = useRequest((s) => s.request);
-  return request ? <ThreadGroupDialog request={request} /> : null;
+  if (!request) return null;
+  const close = () => {
+    if (useRequest.getState().request === request) useRequest.setState({ request: null });
+  };
+  return (
+    <DialogWindow key={request.key} onWindowClosed={close}>
+      <ThreadGroupDialog request={request} close={close} />
+    </DialogWindow>
+  );
 }
 
 type GroupChange = { readonly thread: Thread; readonly group: ThreadGroup | null };
@@ -59,7 +67,8 @@ export function ungrouped(threads: readonly Thread[]): GroupChange[] {
 }
 
 /**
- * The groups a menu offers for `threads`, by name: each group that does not hold all of them.
+ * The groups a menu offers for `threads`, by name: each unsettled group that does not hold all
+ * of them.
  * Null when a thread's machine has Thread groups off, so the menu has no group items.
  */
 export function joinableGroups(threads: readonly Thread[]): ThreadGroup[] | null {
@@ -75,10 +84,9 @@ export function joinableGroups(threads: readonly Thread[]): ThreadGroup[] | null
       !masterProjectKeys.has(`${thread.environmentId}:${thread.projectId}`) &&
       !(thread.launchedByMaster === true && thread.createdBy !== "user"),
   );
-  return [...threadGroups(regularThreads).values()]
-    .map((members) => members[0]!.group!)
-    .filter((group) => threads.some((thread) => thread.group?.id !== group.id))
-    .toSorted((a, b) => a.name.localeCompare(b.name));
+  return listedThreadGroups(regularThreads).filter((group) =>
+    threads.some((thread) => thread.group?.id !== group.id),
+  );
 }
 
 /**
@@ -111,18 +119,18 @@ export function useSetThreadGroups() {
   };
 }
 
-function ThreadGroupDialog({ request }: { request: Request }) {
+function ThreadGroupDialog({ request, close }: { request: Request; close: () => void }) {
   const gt = useGT();
   const shells = useThreadShells();
   const all = filterVisibleThreadListThreads(shells, {
     delegatedUnderParent: useDelegatedUnderParent(),
   });
-  const groups = [...threadGroups(all).values()].map((members) => members[0]!.group!);
+  const groups = listedThreadGroups(all);
   const [name, setName] = useState(request.kind === "rename" ? request.group.name : "");
   const [busy, setBusy] = useState(false);
   const setGroups = useSetThreadGroups();
   const removing = request.kind === "dissolve";
-  // Typing an existing name joins that group. Two groups with one name are hard to tell apart.
+  // Match only offered groups so typing a name cannot silently reopen a settled group.
   const namedGroup =
     request.kind === "add"
       ? groups.find((g) => g.name.toLowerCase() === name.trim().toLowerCase())
@@ -187,6 +195,7 @@ function ThreadGroupDialog({ request }: { request: Request }) {
             {removing ? null : (
               <Input
                 aria-label={gt`Group name`}
+                dir="auto"
                 autoFocus
                 placeholder={gt`Group name`}
                 value={name}
@@ -211,7 +220,9 @@ function ThreadGroupDialog({ request }: { request: Request }) {
                       className="flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-accent"
                     >
                       <ListTreeIcon className="size-4 shrink-0 text-muted-foreground" />
-                      <span className="truncate">{g.name}</span>
+                      <span className="truncate" dir={textDirection(g.name)}>
+                        {g.name}
+                      </span>
                     </button>
                   ))}
               </div>

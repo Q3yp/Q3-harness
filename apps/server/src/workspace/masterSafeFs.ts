@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- safe symlink-free Master directory scanning uses Node fs/promises directly.
 import * as NodeFSP from "node:fs/promises";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";

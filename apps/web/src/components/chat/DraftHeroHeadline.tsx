@@ -129,6 +129,7 @@ export function DraftHeroHeadline({
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
   const projectGroups = useSortedProjectGroups(environmentLabelById);
+  const pickableGroups = pickableProjectGroups(projectGroups);
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   const environmentMachineById = new Map(
     environments.map(
@@ -140,7 +141,7 @@ export function DraftHeroHeadline({
     ),
   );
   const projectPickerEntries = buildSidebarProjectPickerEntries({
-    groups: pickableProjectGroups(projectGroups),
+    groups: pickableGroups,
     preferredProjectRef: activeProjectRef,
   });
   const projectEntryByKey = new Map(
@@ -235,7 +236,6 @@ export function DraftHeroHeadline({
       : undefined) ??
     pickerItems.find((item) => item.value === activeProjectKey) ??
     null;
-
   // The picker can change the draft's target while the no-project home is
   // still being opened; a stale continuation must not retarget it again. Picking
   // a project clears the pending request, and the draft session is compared

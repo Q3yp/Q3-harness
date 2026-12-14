@@ -75,6 +75,7 @@ function makeHarness(statePrefix: string) {
 
       const projectServiceLayer = Layer.succeed(ProjectService.ProjectService, {
         create: () => Effect.die("unused"),
+        finishClone: () => Effect.die("unused"),
         bootstrap: (input) =>
           Effect.gen(function* () {
             const normalized = path.resolve(input.workspaceRoot);

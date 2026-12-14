@@ -144,7 +144,7 @@ export function MarkdownThreadReplyDrawer(props: {
     event.preventDefault();
     void navigate({
       to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(resolveThreadOpenRoute(ref, resolvedShell)),
+      params: buildThreadRouteParams(resolveThreadOpenRoute(ref, resolvedShell, false)),
     });
   };
 

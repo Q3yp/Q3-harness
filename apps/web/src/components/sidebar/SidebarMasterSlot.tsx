@@ -1,6 +1,5 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { groupDifferences } from "@t3tools/client-runtime/state/thread-groups";
 import type { ScopedThreadRef, ThreadGroup } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { T, useGT } from "gt-react";
@@ -30,7 +29,6 @@ interface SidebarMasterSlotProps {
   readonly routeRowThreadKey: string | null;
   readonly isMasterDraftRouteActive: boolean;
   readonly isOpening: boolean;
-  readonly logicalProjectKeys: ReadonlyMap<string, string>;
   readonly timestampFormat: TimestampFormat;
   readonly snoozeNow: string;
   readonly renamingThreadKey: string | null;
@@ -70,7 +68,6 @@ export function SidebarMasterSlot({
   routeRowThreadKey,
   isMasterDraftRouteActive,
   isOpening,
-  logicalProjectKeys,
   timestampFormat,
   snoozeNow,
   renamingThreadKey,
@@ -141,12 +138,6 @@ export function SidebarMasterSlot({
             members: orphanDerivedThreads,
             partial: false,
             section: "active",
-            differences: groupDifferences(
-              orphanDerivedThreads,
-              (t) =>
-                logicalProjectKeys.get(`${t.environmentId}:${t.projectId}`) ??
-                `${t.environmentId}:${t.projectId}`,
-            ),
             active:
               routeRowThreadKey !== null &&
               orphanDerivedThreads.some(
@@ -199,10 +190,6 @@ export function SidebarMasterSlot({
     const key = scopedThreadKey(scopeThreadRef(master.environmentId, master.id));
     return (derivedThreadsByMasterKey.get(key)?.length ?? 0) > 0;
   });
-  const projectKeyFor = (thread: EnvironmentThreadShell) => {
-    const key = `${thread.environmentId}:${thread.projectId}`;
-    return logicalProjectKeys.get(key) ?? key;
-  };
 
   return (
     <div
@@ -248,7 +235,6 @@ export function SidebarMasterSlot({
             members,
             partial: false,
             section: "active",
-            differences: groupDifferences(members, projectKeyFor),
             active: isGroupFocused,
             collapsed,
             sharedWakeAt: null,

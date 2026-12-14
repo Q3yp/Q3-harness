@@ -31,6 +31,7 @@ export function matchComposerModelItems(input: {
     input.query,
     ({ entry, option }) => ({
       name: option.name,
+      slug: option.slug,
       ...(option.shortName ? { shortName: option.shortName } : {}),
       ...(option.subProvider ? { subProvider: option.subProvider } : {}),
       driverKind: entry.driverKind,

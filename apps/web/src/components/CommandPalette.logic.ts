@@ -226,6 +226,8 @@ export interface CommandPaletteItem {
   /** The title as plain text, for searching, when `title` is styled. */
   readonly searchTitle?: string;
   readonly description?: ReactNode;
+  /** Keeps project paths and thread details on their own line. */
+  readonly descriptionBelow?: boolean;
   readonly threadContentMatch?: CommandPaletteThreadContentMatch;
   readonly timestamp?: string;
   /** Thread rows rank by this, with use history, instead of by `searchTerms`. */
@@ -441,6 +443,7 @@ export function buildProjectActionItems(input: {
       ],
       title: project.displayName,
       description: input.renderDescription?.(project) ?? project.workspaceRoot,
+      descriptionBelow: true,
       icon: input.icon(project),
       ...(input.shortcutCommand !== undefined ? { shortcutCommand: input.shortcutCommand } : {}),
       ...(pin ? { pin } : {}),
@@ -459,6 +462,7 @@ export type BuildThreadActionItemsThread = Pick<
   | "environmentId"
   | "id"
   | "lineage"
+  | "latestUserMessageAt"
   | "modelSelection"
   | "projectId"
   | "runtime"
@@ -472,7 +476,6 @@ export type BuildThreadActionItemsThread = Pick<
       | "linkedPullRequest"
       | "branchPullRequest"
       | "opens"
-      | "latestUserMessageAt"
       | "latestUserAuthoredMessageAt"
       | "delegatedFrom"
       | "handoff"
@@ -532,17 +535,15 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
         value: `thread:${thread.environmentId}:${thread.id}`,
         threadRef: { environmentId: thread.environmentId, threadId: thread.id },
         searchTerms: [thread.title],
+        // The shell itself keys the subject cache, so a copy would rebuild it every time.
         threadSearch: threadSearchSubject(
-          {
-            ...thread,
-            latestUserMessageAt: thread.latestUserMessageAt ?? null,
-            opens: thread.opens ?? null,
-          },
+          thread,
           searchableProjectTitle,
           input.environmentLabelOf?.(thread),
         ),
         title: thread.title,
         description,
+        descriptionBelow: true,
         timestamp: formatRelativeTimeLabel(
           thread.latestUserMessageAt ?? thread.updatedAt ?? thread.createdAt,
           undefined,

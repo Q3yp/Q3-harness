@@ -632,10 +632,10 @@ export function createLiveThinkingController(options?: {
     2,
     options?.maxLinesPerBlock ?? DEFAULT_LIVE_THINKING_MAX_LINES,
   );
-  // @effect-diagnostics-next-line globalDate:off -- browser/RN UI timer controller runs outside Effect runtime
+  // oxlint-disable-next-line effecttsgo/global-date -- browser/RN UI timer controller runs outside Effect runtime
   const now = options?.now ?? (() => Date.now());
   const scheduleTimer =
-    // @effect-diagnostics-next-line globalTimers:off -- browser/RN UI timer controller runs outside Effect runtime
+    // oxlint-disable-next-line effecttsgo/global-timers -- browser/RN UI timer controller runs outside Effect runtime
     options?.setTimeout ?? ((fn, delayMs) => globalThis.setTimeout(fn, delayMs));
   const cancelTimer = options?.clearTimeout ?? ((handle) => globalThis.clearTimeout(handle));
 
