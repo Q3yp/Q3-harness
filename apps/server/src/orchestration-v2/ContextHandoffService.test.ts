@@ -211,12 +211,22 @@ it.effect("caps the side chat context block without summarizing discarded parent
 
     const dreamFraming = ContextHandoffService.makeSideChatContext({
       parentThreadId,
-      digest: [],
+      digest: [
+        importedItem({
+          role: "user",
+          id: "dream-ignored-parent-item",
+          text: "SHOULD_NOT_APPEAR_IN_DREAM_CONTEXT",
+          ordinal: 1,
+        }),
+      ],
       kind: "dream",
     });
-    assert.include(dreamFraming, "/dream memory and documentation consolidation");
+    assert.include(dreamFraming, "fresh-context /dream memory and documentation consolidation");
     assert.include(dreamFraming, "DREAM.md");
     assert.include(dreamFraming, "memory or documentation");
+    assert.notInclude(dreamFraming, "Main thread activity");
+    assert.notInclude(dreamFraming, "SHOULD_NOT_APPEAR_IN_DREAM_CONTEXT");
+    assert.notInclude(dreamFraming, parentThreadId);
 
     const multiFilePatch = ContextHandoffService.makeSideChatContext({
       parentThreadId,

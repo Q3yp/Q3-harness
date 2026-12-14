@@ -22,7 +22,9 @@ import {
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import type * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 
@@ -32,6 +34,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as MasterAssistantService from "../workspace/MasterAssistantService.ts";
 import * as MasterMemoryService from "../workspace/MasterMemoryService.ts";
 import * as MasterAssistantRuntime from "./MasterAssistantRuntime.ts";
+import { prepareMasterTurnContext } from "./MasterTurnStart.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -1324,5 +1327,205 @@ it.effect(
       assert.isTrue(
         dispatched.some((cmd) => cmd.type === "thread.fork" && cmd.sideChatKind === "dream"),
       );
+    }),
+);
+
+it.effect(
+  "prepareMasterTurnContext injects lastDreamAt and updated active Master thread IDs for Dream first turns only",
+  () =>
+    Effect.gen(function* () {
+      const masterOldId = ThreadId.make("thread-master-old");
+      const masterNewerId = ThreadId.make("thread-master-newer");
+      const masterNewestId = ThreadId.make("thread-master-newest");
+      const masterArchivedId = ThreadId.make("thread-master-archived");
+      const masterDeletedId = ThreadId.make("thread-master-deleted");
+      const dreamSideChatId = ThreadId.make("thread-master-dream");
+      const otherProjectId = ThreadId.make("thread-other-project");
+
+      const allThreads = [
+        makeThread({
+          id: masterOldId,
+          projectId: MASTER_PROJECT_ID,
+          title: "Old Master",
+          updatedAt: DateTime.makeUnsafe("2026-12-10T08:00:00.000Z"),
+        }),
+        makeThread({
+          id: masterNewerId,
+          projectId: MASTER_PROJECT_ID,
+          title: "Newer Master",
+          updatedAt: DateTime.makeUnsafe("2026-12-12T08:00:00.000Z"),
+        }),
+        makeThread({
+          id: masterNewestId,
+          projectId: MASTER_PROJECT_ID,
+          title: "Newest Master",
+          updatedAt: DateTime.makeUnsafe("2026-12-13T08:00:00.000Z"),
+        }),
+        makeThread({
+          id: masterArchivedId,
+          projectId: MASTER_PROJECT_ID,
+          title: "Archived Master",
+          updatedAt: DateTime.makeUnsafe("2026-12-13T09:00:00.000Z"),
+          archivedAt: DateTime.makeUnsafe("2026-12-13T09:00:00.000Z"),
+        }),
+        makeThread({
+          id: masterDeletedId,
+          projectId: MASTER_PROJECT_ID,
+          title: "Deleted Master",
+          updatedAt: DateTime.makeUnsafe("2026-12-13T10:00:00.000Z"),
+          deletedAt: DateTime.makeUnsafe("2026-12-13T10:00:00.000Z"),
+        }),
+        makeThread({
+          id: dreamSideChatId,
+          projectId: MASTER_PROJECT_ID,
+          title: "Dream",
+          updatedAt: DateTime.makeUnsafe("2026-12-13T11:00:00.000Z"),
+          lineage: {
+            parentThreadId: masterNewestId,
+            relationshipToParent: "fork",
+            rootThreadId: masterNewestId,
+            sideChat: true,
+            sideChatKind: "dream",
+          },
+        }),
+        makeThread({
+          id: otherProjectId,
+          projectId: WORK_PROJECT_ID,
+          title: "Other Project",
+          updatedAt: DateTime.makeUnsafe("2026-12-13T12:00:00.000Z"),
+        }),
+      ];
+      const byId = new Map(allThreads.map((thread) => [thread.id, thread]));
+      const projectionStore = {
+        listActiveShellIndex: () =>
+          Effect.succeed(
+            allThreads
+              .filter((thread) => thread.deletedAt === null && thread.archivedAt === null)
+              .map((thread) => ({
+                id: thread.id,
+                projectId: thread.projectId,
+                lineage: thread.lineage,
+                settledOverride: thread.settledOverride,
+                settledAt: thread.settledAt,
+                pinnedAt: null,
+                pinOrderKey: null,
+                snoozedUntil: thread.snoozedUntil,
+                mayBeLive: false,
+                hasRemoteTasks: false,
+              })),
+          ),
+        getThread: (id: ThreadId) => {
+          const found = byId.get(id);
+          return found
+            ? Effect.succeed(found)
+            : Effect.fail(new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId: id }));
+        },
+      };
+
+      const fileSystem = FileSystem.makeNoop({
+        readFileString: () => Effect.succeed("# Dream Guide"),
+      });
+      const fakePath = {
+        join: (...parts: ReadonlyArray<string>) => parts.join("/"),
+      } as unknown as Path.Path;
+
+      let lastDreamAt: string | null = "2026-12-11T00:00:00.000Z";
+      let beginDreamPassCalls = 0;
+      const masterMemory = {
+        readDreamState: () =>
+          Effect.succeed({
+            lastDreamAt,
+            eventsSinceDream: 0,
+            completedThreadIds: [],
+            lock: null,
+          }),
+        beginDreamPass: () =>
+          Effect.sync(() => {
+            beginDreamPassCalls += 1;
+          }),
+        beginTurnSnapshot: () => Effect.void,
+      } as unknown as MasterMemoryService.MasterMemoryService["Service"];
+
+      const runtimePolicy = {
+        cwd: "/tmp/master",
+        masterAssistant: {
+          path: "/tmp/master",
+          constitutionSource: "/tmp/master/constitution/CONSTITUTION.md",
+          constitution: "# Constitution",
+          agentsSource: "/tmp/master/AGENTS.md",
+          agents: "# Agents",
+        },
+      };
+
+      // 1. Incremental Dream pass with lastDreamAt set lists only Master threads updated after lastDreamAt, newest first.
+      const firstPass = yield* prepareMasterTurnContext({
+        fileSystem,
+        path: fakePath,
+        masterMemory,
+        projectionStore,
+        projectId: MASTER_PROJECT_ID,
+        threadId: dreamSideChatId,
+        runId: RunId.make("run-dream-1"),
+        sideChatKind: "dream",
+        sideChatContext: "fresh-context framing",
+        runtimePolicy,
+        compact: false,
+        isMasterDream: false,
+        isMasterInit: false,
+      });
+      assert.equal(beginDreamPassCalls, 1);
+      const contextWithTimestamp = firstPass.find((part) => part.includes("<dream_context>")) ?? "";
+      assert.include(contextWithTimestamp, "Last dream: 2026-12-11T00:00:00.000Z");
+      assert.isBelow(
+        contextWithTimestamp.indexOf(masterNewestId),
+        contextWithTimestamp.indexOf(masterNewerId),
+      );
+      assert.notInclude(contextWithTimestamp, masterOldId);
+      assert.notInclude(contextWithTimestamp, masterArchivedId);
+      assert.notInclude(contextWithTimestamp, masterDeletedId);
+      assert.notInclude(contextWithTimestamp, dreamSideChatId);
+      assert.notInclude(contextWithTimestamp, otherProjectId);
+
+      // 2. First-ever Dream pass (lastDreamAt === null) reports "never" and lists all active Master threads newest first.
+      lastDreamAt = null;
+      const initialPass = yield* prepareMasterTurnContext({
+        fileSystem,
+        path: fakePath,
+        masterMemory,
+        projectionStore,
+        projectId: MASTER_PROJECT_ID,
+        threadId: dreamSideChatId,
+        runId: RunId.make("run-dream-2"),
+        sideChatKind: "dream",
+        sideChatContext: "fresh-context framing",
+        runtimePolicy,
+        compact: false,
+        isMasterDream: false,
+        isMasterInit: false,
+      });
+      const contextNever = initialPass.find((part) => part.includes("<dream_context>")) ?? "";
+      assert.include(contextNever, "Last dream: never");
+      assert.include(contextNever, masterOldId);
+      assert.isBelow(contextNever.indexOf(masterNewestId), contextNever.indexOf(masterNewerId));
+      assert.isBelow(contextNever.indexOf(masterNewerId), contextNever.indexOf(masterOldId));
+
+      // 3. Follow-up turn in the Dream side chat (sideChatContext === "") does NOT re-inject dream instructions/context.
+      const followUp = yield* prepareMasterTurnContext({
+        fileSystem,
+        path: fakePath,
+        masterMemory,
+        projectionStore,
+        projectId: MASTER_PROJECT_ID,
+        threadId: dreamSideChatId,
+        runId: RunId.make("run-dream-3"),
+        sideChatKind: "dream",
+        sideChatContext: "",
+        runtimePolicy,
+        compact: false,
+        isMasterDream: false,
+        isMasterInit: false,
+      });
+      assert.deepStrictEqual(followUp, []);
+      assert.equal(beginDreamPassCalls, 2);
     }),
 );

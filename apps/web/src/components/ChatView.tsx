@@ -1128,7 +1128,9 @@ export default function ChatView(props: ChatViewProps) {
   // The title it had at delegation, until this client sees the parent itself.
   const delegatedFromThread = useQuietThreadShell(delegatedFromRef);
   const sideChatParentRef =
-    activeThread?.lineage.sideChat === true && activeThread.lineage.parentThreadId !== null
+    activeThread?.lineage.sideChat === true &&
+    activeThread.lineage.sideChatKind !== "dream" &&
+    activeThread.lineage.parentThreadId !== null
       ? scopeThreadRef(activeThread.environmentId, activeThread.lineage.parentThreadId)
       : null;
   const sideChatParent = useQuietThreadShell(sideChatParentRef);

@@ -3050,6 +3050,8 @@ export const layer: Layer.Layer<
             fileSystem,
             path,
             masterMemory,
+            projectionStore,
+            projectId: projection.thread.projectId,
             threadId: projection.thread.id,
             runId: run.id,
             sideChatKind: projection.thread.lineage.sideChatKind,

@@ -7100,10 +7100,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
 
-    const sourceRun = runForSourcePoint(sourceProjection, command.sourcePoint);
+    const isDreamSideChat = command.sideChatKind === "dream";
+    const sourceRun = isDreamSideChat
+      ? null
+      : runForSourcePoint(sourceProjection, command.sourcePoint);
 
     // A side chat may open during the parent's first turn; it starts from a digest instead.
-    if (sourceRun === null && !(isSideChatFork && command.sourcePoint.type === "latest_stable")) {
+    // A Dream side chat always starts with a fresh cross-Master context and inherits no parent run.
+    if (
+      sourceRun === null &&
+      !(isSideChatFork && (isDreamSideChat || command.sourcePoint.type === "latest_stable"))
+    ) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
@@ -10385,8 +10392,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? [null]
         : []),
     ];
+    const isDreamSideChat = projection.thread.lineage.sideChatKind === "dream";
     const sideChatParentItems =
-      !sideChatFork || sourceProjection === null
+      !sideChatFork || isDreamSideChat || sourceProjection === null
         ? []
         : [
             ...(sideChatWithoutSource ? yield* readInheritedItems(sourceProjection.thread) : []),

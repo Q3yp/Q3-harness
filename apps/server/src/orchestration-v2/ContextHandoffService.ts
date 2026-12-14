@@ -282,10 +282,11 @@ export function makeSideChatContext(input: {
   readonly digest: ReadonlyArray<string | OrchestrationV2TurnItem>;
   readonly kind?: OrchestrationV2SideChatKind;
 }): string {
+  if (input.kind === "dream") {
+    return "You are running a fresh-context /dream memory and documentation consolidation pass across active Master sessions (no parent thread history is inherited). Read DREAM.md in the working directory if it exists and follow its instructions; otherwise distill durable facts, decisions, and lessons from recent sessions into the project's existing memory or documentation files, prune stale or duplicate notes, and do not continue or redo any active task. Finish with a concise summary of what you changed.";
+  }
   const framing =
-    input.kind === "dream"
-      ? "You are running a /dream memory and documentation consolidation pass beside the main thread. Read DREAM.md in the working directory if it exists and follow its instructions; otherwise distill durable facts, decisions, and lessons from this session into the project's existing memory or documentation files, prune stale or duplicate notes, and do not continue or redo the main thread's task. Finish with a concise summary of what you changed."
-      : "You are in a side chat beside the main thread. The main thread may still be running in the same worktree. Answer the user's questions; do not continue or redo the main thread's task.";
+    "You are in a side chat beside the main thread. The main thread may still be running in the same worktree. Answer the user's questions; do not continue or redo the main thread's task.";
   const header = "Main thread activity since this side chat's starting point:";
   const truncated = "- Earlier items truncated.";
   const footer = `Use t3_thread_read on thread ${input.parentThreadId} to see the main thread's live state.`;

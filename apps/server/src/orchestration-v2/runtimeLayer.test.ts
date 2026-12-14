@@ -5561,5 +5561,107 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
         assert.equal(after.runs.find((run) => run.id === queuedRun.id)?.status, "queued");
       }),
     );
+
+    it.effect(
+      "dream side chat forks with forkedFrom=null and fresh context without inheriting parent history",
+      () =>
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const events = yield* EventSink.EventSinkV2;
+          const dreamProjectId = ProjectId.make("project:dream-fresh-test");
+          const sourceThreadId = ThreadId.make("dream-fresh-source-master");
+          const dreamThreadId = ThreadId.make("dream-fresh-sidechat");
+          const now = yield* DateTime.now;
+          yield* seedProject({
+            projectId: dreamProjectId,
+            title: "Master",
+            workspaceRoot: "/tmp/master-dream-fresh",
+            defaultModelSelection: null,
+            createdAt: DateTime.formatIso(now),
+          });
+
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`${sourceThreadId}:create`),
+            threadId: sourceThreadId,
+            projectId: dreamProjectId,
+            title: "Master session 1",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`${sourceThreadId}:msg-1`),
+            threadId: sourceThreadId,
+            messageId: MessageId.make(`${sourceThreadId}:msg-1`),
+            text: "SECRET_PARENT_MASTER_HISTORY_MUST_NOT_LEAK",
+            attachments: [],
+            dispatchMode: { type: "defer_start" },
+          });
+          const sourceBefore = yield* orchestrator.getThreadProjection(sourceThreadId);
+          const sourceRun = sourceBefore.runs[0]!;
+          yield* events.write({
+            events: [
+              {
+                id: EventId.make(`${sourceThreadId}:run-1-completed`),
+                type: "run.updated",
+                threadId: sourceThreadId,
+                runId: sourceRun.id,
+                occurredAt: now,
+                payload: { ...sourceRun, status: "completed", completedAt: now },
+              },
+            ],
+          });
+
+          yield* orchestrator.dispatch({
+            type: "thread.fork",
+            commandId: CommandId.make(`${dreamThreadId}:fork`),
+            sourceThreadId,
+            targetThreadId: dreamThreadId,
+            sourcePoint: { type: "latest_stable" },
+            title: "Dream consolidation",
+            sideChat: true,
+            sideChatKind: "dream",
+            createdBy: "user",
+            creationSource: "web",
+          });
+
+          const forkedProjection = yield* orchestrator.getThreadProjection(dreamThreadId);
+          assert.isNull(forkedProjection.thread.forkedFrom);
+          assert.equal(forkedProjection.thread.lineage.sideChat, true);
+          assert.equal(forkedProjection.thread.lineage.sideChatKind, "dream");
+          assert.equal(forkedProjection.contextTransfers.length, 1);
+          assert.isUndefined(forkedProjection.contextTransfers[0]?.sourcePoint.runId);
+          assert.isUndefined(forkedProjection.contextTransfers[0]?.sourceTokenUsage);
+
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`${dreamThreadId}:msg-1`),
+            threadId: dreamThreadId,
+            messageId: MessageId.make(`${dreamThreadId}:msg-1`),
+            text: "Run /dream consolidation.",
+            attachments: [],
+            dispatchMode: { type: "defer_start" },
+          });
+
+          const afterDreamStart = yield* orchestrator.getThreadProjection(dreamThreadId);
+          assert.isTrue(afterDreamStart.providerThreads.every((pt) => pt.forkedFrom === null));
+          assert.equal(afterDreamStart.contextHandoffs.length, 1);
+          const dreamHandoff = afterDreamStart.contextHandoffs[0]!;
+          assert.equal(dreamHandoff.strategy, "manual_context");
+          assert.include(dreamHandoff.summaryText, "fresh-context /dream");
+          assert.notInclude(dreamHandoff.summaryText, "SECRET_PARENT_MASTER_HISTORY_MUST_NOT_LEAK");
+          assert.notInclude(dreamHandoff.summaryText, sourceThreadId);
+        }),
+    );
   },
 );
