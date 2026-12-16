@@ -169,4 +169,51 @@ describe("project query refresh", () => {
       atomHooks.registry = null;
     }
   });
+
+  it("refetches a file query when revision changes unless an unsaved draft is active", async () => {
+    let fetches = 0;
+    const readAtom = Atom.make(() => {
+      fetches += 1;
+      return AsyncResult.success(file(`version-${fetches}`));
+    }).pipe(Atom.keepAlive);
+    const optimisticAtom = Atom.make<{
+      readonly saved: boolean;
+      readonly data: ProjectReadFileResult;
+    } | null>(null).pipe(Atom.keepAlive);
+    projectMocks.readFile.mockReturnValue(readAtom);
+    projectMocks.optimisticFile.mockReturnValue(optimisticAtom);
+    const registry = AtomRegistry.make();
+    atomHooks.registry = registry;
+    const read = (revision?: string | null) =>
+      useProjectFileQuery(environmentId, "/master", "SOUL.md", true, undefined, revision);
+
+    try {
+      expect(read("master:0").data?.contents).toBe("version-1");
+      expect(read("master:0").data?.contents).toBe("version-1");
+      expect(fetches).toBe(1);
+
+      // External update bumps revision -> refetches file contents.
+      read("master:1");
+      await Promise.resolve();
+      expect(read("master:1").data?.contents).toBe("version-2");
+      expect(fetches).toBe(2);
+
+      // Active unsaved draft -> revision change must NOT refetch or clobber the draft.
+      registry.set(optimisticAtom, { saved: false, data: file("local dirty draft") });
+      expect(read("master:2").data?.contents).toBe("local dirty draft");
+      await Promise.resolve();
+      expect(read("master:2").data?.contents).toBe("local dirty draft");
+      expect(fetches).toBe(2);
+
+      // Once saved/cleared, reading the newer revision catches up.
+      registry.set(optimisticAtom, null);
+      read("master:2");
+      await Promise.resolve();
+      expect(read("master:2").data?.contents).toBe("version-3");
+      expect(fetches).toBe(3);
+    } finally {
+      registry.dispose();
+      atomHooks.registry = null;
+    }
+  });
 });

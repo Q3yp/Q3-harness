@@ -94,6 +94,46 @@ describe("pending context handoff", () => {
       [{ instanceId: to, model: "first" }],
     );
   });
+
+  it("is none after /new context reset until a post-reset run starts", () => {
+    const selection = { instanceId: to, model: "first" };
+    const resetProjection = {
+      ...projection,
+      thread: { contextResetAtOrdinal: 2 },
+    } as unknown as OrchestrationV2ThreadProjection;
+    expect(resolvePendingHandoff(resetProjection, selection, [])).toBeNull();
+
+    const startingAfterReset = {
+      ...resetProjection,
+      runs: [
+        ...projection.runs,
+        {
+          ...run("post-reset", 2, to, "first"),
+          status: "starting",
+          contextHandoffId: null,
+          startedAt: null,
+        },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection;
+    expect(resolvePendingHandoff(startingAfterReset, selection, [])).toBeNull();
+
+    const startedAfterReset = {
+      ...resetProjection,
+      runs: [
+        ...projection.runs,
+        {
+          ...run("post-reset", 2, to, "first"),
+          status: "completed",
+          contextHandoffId: null,
+          startedAt: "2026-10-11T00:01:00Z",
+        },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection;
+    expect(resolvePendingHandoff(startedAfterReset, selection, [])).toBeNull();
+    expect(
+      resolvePendingHandoff(startedAfterReset, { instanceId: from, model: "source" }, [])?.from,
+    ).toEqual([{ instanceId: to, model: "first" }]);
+  });
 });
 
 describe("model switch change", () => {

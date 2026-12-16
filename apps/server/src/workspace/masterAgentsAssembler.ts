@@ -13,7 +13,7 @@ import {
 } from "./masterAssistantTemplates.ts";
 import { normalizeWorkspacePathKey } from "./workspacePathUtils.ts";
 
-const MASTER_CORE_SOURCE_FILES = ["SOUL.md", "AGENT.md", "USER.md"] as const;
+const MASTER_CORE_SOURCE_FILES = ["SOUL.md", "AGENT.md", "USER.md", "INTERACTIONS.md"] as const;
 const MASTER_CORE_FILE_SAFETY_MAX_BYTES = 32 * 1024;
 const MASTER_AGENTS_TOTAL_MAX_BYTES = 64 * 1024;
 const MEMORY_ALWAYS_ON_MAX_LINES = 200;
@@ -163,7 +163,7 @@ const assembleMasterAgentsUnlocked = Effect.fn(
       : `${MASTER_AGENTS_AUTO_GENERATED_HEADER}\n`;
 
   if (utf8ByteLength(assembled) > MASTER_AGENTS_TOTAL_MAX_BYTES) {
-    const totalWarning = `\n\n[WARNING: Assembled AGENTS.md exceeded the ${Math.round(MASTER_AGENTS_TOTAL_MAX_BYTES / 1024)} KB total safety cap and was truncated. Keep SOUL.md, AGENT.md, USER.md, and MEMORY.md concise and move repeatable procedures into workflows/*.md.]\n`;
+    const totalWarning = `\n\n[WARNING: Assembled AGENTS.md exceeded the ${Math.round(MASTER_AGENTS_TOTAL_MAX_BYTES / 1024)} KB total safety cap and was truncated. Keep SOUL.md, AGENT.md, USER.md, INTERACTIONS.md, and MEMORY.md concise and move repeatable procedures into workflows/*.md.]\n`;
     assembled = truncateUtf8Bytes(assembled.trimEnd(), MASTER_AGENTS_TOTAL_MAX_BYTES, {
       suffix: totalWarning,
       preserveLines: true,
@@ -202,8 +202,8 @@ const assembleMasterAgentsUnlocked = Effect.fn(
 
 /**
  * Idempotently migrates a legacy hand-written AGENTS.md into AGENT.md (if AGENT.md is absent)
- * and assembles AGENTS.md from SOUL.md + AGENT.md + USER.md + MEMORY.md (independent 200-line / 25 KB cap).
- * Skips writing when on-disk AGENTS.md is already up to date.
+ * and assembles AGENTS.md from SOUL.md + AGENT.md + USER.md + INTERACTIONS.md + MEMORY.md
+ * (independent 200-line / 25 KB cap). Skips writing when on-disk AGENTS.md is already up to date.
  */
 export const assembleMasterAgentsMd = Effect.fn("MasterAssistantService.assembleMasterAgentsMd")(
   function* (masterDir: string) {

@@ -37,7 +37,13 @@ export const CHANGE_HISTORY_FILE_PATCH_MAX_BYTES = 32 * 1024;
 export const CHANGE_HISTORY_MAX_TOTAL_BYTES = 512 * 1024;
 const ACTIVE_TURN_SNAPSHOTS_MAX = 32;
 const DREAM_SNAPSHOT_FILE_MAX_BYTES = 64 * 1024;
-const DREAM_ROOT_FILES = ["MEMORY.md", "USER.md", "SOUL.md", "AGENT.md"] as const;
+const DREAM_ROOT_FILES = [
+  "MEMORY.md",
+  "USER.md",
+  "INTERACTIONS.md",
+  "SOUL.md",
+  "AGENT.md",
+] as const;
 const DREAM_TRACKED_DIRS = ["memory", "workflows", "subagents"] as const;
 
 /**
@@ -311,7 +317,7 @@ export const snapshotMasterTrackedFiles = Effect.fn("MasterMemoryService.snapsho
     readonly fileSystem: FileSystem.FileSystem;
     readonly path: Path.Path;
     readonly masterRoot: string;
-  }): Effect.fn.Return<ReadonlyMap<string, string>> {
+  }): Effect.fn.Return<Map<string, string>> {
     const { fileSystem, path, masterRoot } = input;
     const snapshot = new Map<string, string>();
     const realMasterRoot = yield* realpathOrNull(masterRoot, path);
@@ -375,6 +381,7 @@ export function makeMasterMemoryHistory(deps: {
   const { fileSystem, path, withMasterRootLock, onStateChanged = Effect.void } = deps;
   // Pre-turn file snapshots keyed by `${rootKey}\0${runId}` for ordinary Master turns.
   const activeTurnSnapshots = new Map<string, Map<string, string>>();
+  const activeDreamSnapshots = new Map<string, Map<string, string>>();
   // Runs already finalized in this process so duplicate terminal `run.updated` events do not re-trigger fallback logging.
   const finalizedTurnRuns = new Set<string>();
 
@@ -388,9 +395,9 @@ export function makeMasterMemoryHistory(deps: {
     updates: ReadonlyArray<readonly [string, string | null]>,
   ): void => {
     if (updates.length === 0) return;
-    const prefix = `${normalizeWorkspacePathKey(masterRoot, path)}\0`;
-    for (const [key, snapshot] of activeTurnSnapshots) {
-      if (key === excludeRunKey || !key.startsWith(prefix)) continue;
+    const rootKey = normalizeWorkspacePathKey(masterRoot, path);
+    const prefix = `${rootKey}\0`;
+    const advance = (snapshot: Map<string, string>) => {
       for (const [relativePath, nextContent] of updates) {
         if (nextContent === null) {
           snapshot.delete(relativePath);
@@ -398,6 +405,11 @@ export function makeMasterMemoryHistory(deps: {
           snapshot.set(relativePath, nextContent);
         }
       }
+    };
+    const dream = activeDreamSnapshots.get(rootKey);
+    if (dream) advance(dream);
+    for (const [key, snapshot] of activeTurnSnapshots) {
+      if (key !== excludeRunKey && key.startsWith(prefix)) advance(snapshot);
     }
   };
 
@@ -578,9 +590,7 @@ export function makeMasterMemoryHistory(deps: {
     yield* withMasterRootLock(
       masterRoot,
       Effect.gen(function* () {
-        const snapshot = new Map(
-          yield* snapshotMasterTrackedFiles({ fileSystem, path, masterRoot }),
-        );
+        const snapshot = yield* snapshotMasterTrackedFiles({ fileSystem, path, masterRoot });
         const key = turnSnapshotKey(masterRoot, runId);
         finalizedTurnRuns.delete(key);
         activeTurnSnapshots.delete(key);
@@ -606,7 +616,8 @@ export function makeMasterMemoryHistory(deps: {
     return yield* withMasterRootLock(
       masterRoot,
       Effect.gen(function* () {
-        const rootPrefix = `${normalizeWorkspacePathKey(masterRoot, path)}\0`;
+        const rootKey = normalizeWorkspacePathKey(masterRoot, path);
+        const rootPrefix = `${rootKey}\0`;
         const key = turnSnapshotKey(masterRoot, input.runId);
         const beforeSnapshot = activeTurnSnapshots.get(key);
         activeTurnSnapshots.delete(key);
@@ -629,7 +640,7 @@ export function makeMasterMemoryHistory(deps: {
           return { hadSnapshot: true, recorded: false };
         }
         const afterSnapshot = yield* snapshotMasterTrackedFiles({ fileSystem, path, masterRoot });
-        let hasConcurrentRuns = false;
+        let hasConcurrentRuns = activeDreamSnapshots.has(rootKey);
         for (const otherKey of activeTurnSnapshots.keys()) {
           if (otherKey.startsWith(rootPrefix)) {
             hasConcurrentRuns = true;
@@ -680,6 +691,7 @@ export function makeMasterMemoryHistory(deps: {
   });
 
   return {
+    activeDreamSnapshots,
     appendChangeHistoryUnlocked,
     advanceInFlightSnapshotsUnlocked,
     recordChangeFiles,

@@ -473,6 +473,79 @@ describe("AntigravityAdapterV2 Master attachments restart", () => {
       ),
     );
   });
+
+  it.effect(
+    "syncs updated Master AGENTS.md to live Antigravity Master sessions without restart or redundant injection",
+    () =>
+      Effect.gen(function* () {
+        const masterPath = process.cwd();
+        const makePolicy = (agentsInstructions?: string) =>
+          ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: masterPath,
+            masterAssistant: {
+              path: masterPath,
+              constitutionPath: `${masterPath}/constitution/CONSTITUTION.md`,
+              constitution: "# Master Constitution",
+              agentsPath: `${masterPath}/AGENTS.md`,
+              ...(agentsInstructions === undefined ? {} : { agentsInstructions }),
+            },
+          });
+        const prompts: Array<string> = [];
+        const agy = yield* openAgyHarness({
+          cwd: masterPath,
+          runtimePolicy: makePolicy("Rule V1"),
+          runtime: {
+            initializeResult: {
+              protocolVersion: 1,
+              agentInfo: { name: "agy", version: "1.5.12" },
+              agentCapabilities: {
+                _meta: { antigravity: { systemPrompt: { append: true } } },
+                sessionCapabilities: { resume: {} },
+              },
+            },
+            onPrompt: (request) =>
+              Effect.sync(() => {
+                prompts.push(JSON.stringify(request.prompt));
+                return { stopReason: "end_turn" as const };
+              }),
+          },
+        });
+
+        // Turn 1 & Turn 2 at V1: native AGENTS.md carries V1, so prompt omits <master_agents_instructions>.
+        yield* agy.thread.turn("Turn 1", { runtimePolicy: makePolicy("Rule V1") });
+        yield* agy.thread.turn("Turn 2", { runtimePolicy: makePolicy("Rule V1") });
+        assert.notInclude(prompts[0]!, "<master_agents_instructions");
+        assert.notInclude(prompts[1]!, "<master_agents_instructions");
+        assert.equal(agy.spawnCount(), 1);
+
+        // Turn 3 after update to V2: delivers updated <master_agents_instructions> without restarting agy.
+        yield* agy.thread.turn("Turn 3", { runtimePolicy: makePolicy("Rule V2") });
+        assert.include(prompts[2]!, "<master_agents_instructions");
+        assert.include(prompts[2]!, "Rule V2");
+        assert.equal(agy.spawnCount(), 1);
+
+        // Turn 4 unchanged at V2: does not repeat <master_agents_instructions>.
+        yield* agy.thread.turn("Turn 4", { runtimePolicy: makePolicy("Rule V2") });
+        assert.notInclude(prompts[3]!, "<master_agents_instructions");
+
+        // Turn 5 reverted back to V1: re-delivers V1 to supersede V2 in conversation history.
+        yield* agy.thread.turn("Turn 5", { runtimePolicy: makePolicy("Rule V1") });
+        assert.include(prompts[4]!, "<master_agents_instructions");
+        assert.include(prompts[4]!, "Rule V1");
+
+        // Turn 6 cleared to empty: delivers cleared notice once.
+        yield* agy.thread.turn("Turn 6", { runtimePolicy: makePolicy(undefined) });
+        assert.include(prompts[5]!, "<master_agents_instructions");
+        assert.include(prompts[5]!, "is now empty");
+
+        // Turn 7 still empty: no redundant re-injection.
+        yield* agy.thread.turn("Turn 7", { runtimePolicy: makePolicy(undefined) });
+        assert.notInclude(prompts[6]!, "<master_agents_instructions");
+        assert.equal(agy.spawnCount(), 1);
+      }).pipe(Effect.provide(layerSession)),
+  );
 });
 
 interface OpenAgyOptions {

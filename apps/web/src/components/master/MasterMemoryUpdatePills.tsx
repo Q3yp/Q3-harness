@@ -7,8 +7,10 @@ function updateLabel(update: MasterMemoryUpdate) {
   switch (update.kind) {
     case "principles":
       return <T>Updated behavior principles</T>;
-    case "preferences":
-      return <T>Updated user preferences</T>;
+    case "user":
+      return <T>Updated user profile</T>;
+    case "interactions":
+      return <T>Updated user interactions</T>;
     case "persona":
       return <T>Updated identity & worldview</T>;
     case "index":

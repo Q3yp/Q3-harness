@@ -6560,4 +6560,91 @@ describe("CodexAdapterV2 file-change approval paths", () => {
         assert.equal(seen[4]?.kind, "file-read");
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
+
+  it.effect(
+    "syncs updated Master AGENTS.md to live and idle-unloaded/resumed Codex Master threads without re-injecting when unchanged",
+    () =>
+      Effect.gen(function* () {
+        const masterPath = "/workspaces/master";
+        const makePolicy = (agentsInstructions?: string) => ({
+          ...CODEX_TEST_RUNTIME_POLICY,
+          cwd: masterPath,
+          masterAssistant: {
+            path: masterPath,
+            constitutionPath: `${masterPath}/constitution/CONSTITUTION.md`,
+            constitution: "# Master Constitution",
+            agentsPath: `${masterPath}/AGENTS.md`,
+            ...(agentsInstructions === undefined ? {} : { agentsInstructions }),
+          },
+        });
+        const injectedTexts: Array<string> = [];
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: "master-agents-sync",
+          runtimePolicy: makePolicy("Rule V1"),
+          client: {
+            onRequest: (method, params, _ctrl, fallback) => {
+              if (method === "thread/inject_items") {
+                const items = (
+                  params as {
+                    readonly items: ReadonlyArray<{
+                      readonly content?: ReadonlyArray<{ readonly text?: string }>;
+                    }>;
+                  }
+                ).items;
+                injectedTexts.push(items[0]?.content?.[0]?.text ?? "");
+                return Effect.succeed({});
+              }
+              return fallback();
+            },
+          },
+        });
+
+        // Turn 1 & Turn 2 with unchanged V1: Codex already loaded AGENTS.md natively at thread/start.
+        yield* thread.turn("Turn 1", { runtimePolicy: makePolicy("Rule V1") });
+        yield* thread.turn("Turn 2", { runtimePolicy: makePolicy("Rule V1") });
+        assert.deepEqual(injectedTexts, []);
+
+        // Turn 3 after UI / Session A / /init / /dream update to V2: injects once before turn/start.
+        yield* thread.turn("Turn 3", { runtimePolicy: makePolicy("Rule V2") });
+        assert.equal(injectedTexts.length, 1);
+        assert.include(injectedTexts[0]!, `# AGENTS.md instructions for ${masterPath}`);
+        assert.include(injectedTexts[0]!, "Rule V2");
+        const methodsAfterTurn3 = controller.requests().map((request) => request.method);
+        assert.isBelow(
+          methodsAfterTurn3.lastIndexOf("thread/inject_items"),
+          methodsAfterTurn3.lastIndexOf("turn/start"),
+        );
+
+        // Turn 4 with unchanged V2: no redundant re-injection.
+        yield* thread.turn("Turn 4", { runtimePolicy: makePolicy("Rule V2") });
+        assert.equal(injectedTexts.length, 1);
+
+        // Idle unload + resume with unchanged V2: still no redundant re-injection.
+        yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
+        const resumedSame = yield* harness.session.resumeThread({
+          threadId: harness.defaultThreadId,
+          providerThread: thread.currentProviderThread(),
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy: makePolicy("Rule V2"),
+        });
+        yield* thread.turn("Turn 5", { runtimePolicy: makePolicy("Rule V2") });
+        assert.equal(injectedTexts.length, 1);
+
+        // Idle unload + rule update to V3 while unloaded + resume: injects V3 on next turn.
+        yield* harness.session.unloadThread!({ providerThread: resumedSame });
+        yield* harness.session.resumeThread({
+          threadId: harness.defaultThreadId,
+          providerThread: resumedSame,
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy: makePolicy("Rule V3"),
+        });
+        yield* thread.turn("Turn 6", { runtimePolicy: makePolicy("Rule V3") });
+        assert.equal(injectedTexts.length, 2);
+        assert.include(injectedTexts[1]!, "Rule V3");
+
+        // Turn 7 unchanged at V3: no re-injection.
+        yield* thread.turn("Turn 7", { runtimePolicy: makePolicy("Rule V3") });
+        assert.equal(injectedTexts.length, 2);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
 });

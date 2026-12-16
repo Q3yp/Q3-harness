@@ -12,6 +12,7 @@ export function MasterMemoriesSection(props: {
   readonly environmentId: EnvironmentId;
   readonly masterRoot: string | undefined;
   readonly masterThreadRef: ScopedThreadRef;
+  readonly workspaceMutationId: string | null;
   readonly selectedPath: string | null;
   readonly showingDiff: boolean;
   readonly hasDiff: boolean;
@@ -74,7 +75,7 @@ export function MasterMemoriesSection(props: {
           cwd={props.masterRoot}
           relativePath={activeRelativePath}
           threadRef={props.masterThreadRef}
-          workspaceMutationId={null}
+          workspaceMutationId={props.workspaceMutationId}
           allowEmptyWhenMissing
           emptyPlaceholder={<T>No memory written yet. Double-click to edit.</T>}
           onSaved={props.onSaved}

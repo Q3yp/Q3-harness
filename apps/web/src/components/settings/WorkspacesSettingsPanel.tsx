@@ -275,7 +275,7 @@ function MasterAssistantFolderSection({ resolvedRoot }: { readonly resolvedRoot:
     <SettingsSection id="master-assistant-folder" title={gt`Master Assistant`}>
       <SettingsRow
         title={gt`Master folder`}
-        description={gt`Dedicated folder for the fixed Master assistant (SOUL.md, USER.md, MEMORY.md, DREAM.md). Leave empty to use the default T3 home master folder.`}
+        description={gt`Dedicated folder for the fixed Master assistant (SOUL.md, AGENT.md, USER.md, INTERACTIONS.md, MEMORY.md, DREAM.md). Leave empty to use the default T3 home master folder.`}
         serverScoped
         settingKeys={["masterWorkspaceRoot"]}
         resetAction={

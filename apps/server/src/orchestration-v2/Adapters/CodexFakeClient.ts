@@ -419,18 +419,19 @@ export const makeFakeCodexClient = Effect.fn("CodexFakeClient.make")(function* (
       }
       case "thread/resume": {
         const threadId = stringField(params, "threadId", "fake-codex-thread-1");
+        const cwd = stringField(params, "cwd", process.cwd());
         return Effect.succeed({
           thread: {
             id: threadId,
             preview: "",
-            cwd: process.cwd(),
+            cwd,
             createdAt: 1,
             updatedAt: 1,
             turns: [],
           },
           model: "gpt-5.4",
           modelProvider: "openai",
-          cwd: process.cwd(),
+          cwd,
           approvalPolicy: "on-request",
           sandbox: { type: "workspaceWrite" },
         });

@@ -136,6 +136,7 @@ import {
 import {
   getUserQueuedThreadRuns,
   threadCanSteer,
+  threadHasPendingContextReset,
   threadSupportsProviderHandoff,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
@@ -1068,6 +1069,7 @@ export default function ChatView(props: ChatViewProps) {
   const isProviderSubagent =
     sideThreadKind !== null && sideThreadComposer(sideThreadKind) === "read-only";
   const supportsProviderSwitchingViaHandoff = threadSupportsProviderHandoff(serverProjection);
+  const hasPendingContextReset = threadHasPendingContextReset(serverProjection);
   const activeLatestRun = isServerThread ? serverLatestRun : (activeThread?.latestRun ?? null);
   const activeActivityRun = isServerThread ? serverActivityRun : (activeThread?.latestRun ?? null);
   const activeRuntime = isServerThread ? serverRuntime : (activeThread?.runtime ?? null);
@@ -1684,8 +1686,10 @@ export default function ChatView(props: ChatViewProps) {
       activeThreadModelInstanceId,
       activeProjectDefaultModelSelection?.instanceId,
     ],
-    lockedProvider,
-    lockedInstanceId: activeRuntime?.providerInstanceId ?? activeThreadModelInstanceId,
+    lockedProvider: modelPickerLockedProvider,
+    lockedInstanceId: modelPickerLockedProvider
+      ? (activeRuntime?.providerInstanceId ?? activeThreadModelInstanceId)
+      : null,
   });
   const selectedProvider = selectedProviderEntry?.driverKind ?? requestedDriverKind;
   const activeProviderInstanceId = selectedProviderEntry?.instanceId ?? null;
@@ -2104,7 +2108,7 @@ export default function ChatView(props: ChatViewProps) {
     providers: providerInstanceEntries,
     driverKind: selectedProvider,
     instanceId: activeProviderInstanceId,
-    lockedInstanceId: lockedProvider
+    lockedInstanceId: modelPickerLockedProvider
       ? (activeRuntime?.providerInstanceId ?? activeThread?.modelSelection.instanceId ?? null)
       : null,
   });
@@ -3019,6 +3023,7 @@ export default function ChatView(props: ChatViewProps) {
     activeContextWindow &&
     pendingHandoff === null &&
     !freshSessionPending &&
+    !hasPendingContextReset &&
     resolveIdleCompaction(
       settings,
       activeProviderInstanceId ?? ProviderInstanceId.make("claudeAgent"),

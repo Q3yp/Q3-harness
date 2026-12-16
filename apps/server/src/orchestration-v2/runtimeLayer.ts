@@ -136,6 +136,7 @@ export const layerMasterCatalogProvided = MasterCatalogService.layer.pipe(
 );
 
 const layerRuntimePolicyProvided = RuntimePolicy.layerFromProjectStore.pipe(
+  Layer.provide(layerMasterMemoryProvided),
   Layer.provide(layerWorkspaceFoldersProvided),
   Layer.provide(ProjectStore.layer),
   Layer.provide(AgentWorkspaceService.layer),

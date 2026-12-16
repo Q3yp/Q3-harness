@@ -20,6 +20,7 @@ interface MasterCatalogSectionBaseProps {
   readonly environmentId: EnvironmentId;
   readonly masterRoot: string | undefined;
   readonly masterThreadRef: ScopedThreadRef;
+  readonly workspaceMutationId: string | null;
   readonly selectedPath: string | null;
   readonly autoEditPath: string | null;
   readonly creating: boolean;
@@ -148,7 +149,7 @@ export function MasterCatalogSection(props: MasterCatalogSectionProps) {
             cwd={props.masterRoot}
             relativePath={activeRelativePath}
             threadRef={props.masterThreadRef}
-            workspaceMutationId={null}
+            workspaceMutationId={props.workspaceMutationId}
             allowEmptyWhenMissing
             initialEditing={props.autoEditPath === activeRelativePath}
             onSaved={props.onSaved}

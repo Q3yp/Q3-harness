@@ -102,6 +102,7 @@ it.effect("scaffolds master assistant files once without overwriting user edits"
         "AGENT.md",
         "SOUL.md",
         "USER.md",
+        "INTERACTIONS.md",
         "MEMORY.md",
         "INIT.md",
         "DREAM.md",
@@ -110,9 +111,24 @@ it.effect("scaffolds master assistant files once without overwriting user edits"
       ]) {
         assert.isTrue(yield* fs.exists(path.join(first.workspaceRoot, file)));
       }
+      assert.equal(yield* fs.readFileString(path.join(first.workspaceRoot, "USER.md")), "# User\n");
       assert.include(
-        yield* fs.readFileString(path.join(first.workspaceRoot, "AGENTS.md")),
-        MasterAssistantService.MASTER_AGENTS_AUTO_GENERATED_HEADER,
+        yield* fs.readFileString(path.join(first.workspaceRoot, "INTERACTIONS.md")),
+        "# User Interactions",
+      );
+      const assembled = yield* fs.readFileString(path.join(first.workspaceRoot, "AGENTS.md"));
+      assert.include(assembled, MasterAssistantService.MASTER_AGENTS_AUTO_GENERATED_HEADER);
+      const soulIdx = assembled.indexOf("# Soul");
+      const agentIdx = assembled.indexOf("# Behavior Principles");
+      const userIdx = assembled.indexOf("# User\n");
+      const interactionsIdx = assembled.indexOf("# User Interactions");
+      const memoryIdx = assembled.indexOf("# Memory");
+      assert.isTrue(
+        soulIdx >= 0 &&
+          soulIdx < agentIdx &&
+          agentIdx < userIdx &&
+          userIdx < interactionsIdx &&
+          interactionsIdx < memoryIdx,
       );
       assert.include(
         yield* fs.readFileString(path.join(first.workspaceRoot, "INIT.md")),
@@ -178,13 +194,110 @@ it.effect("scaffolds master assistant files once without overwriting user edits"
       if (Option.isSome(readConstitution)) {
         assert.include(readConstitution.value.content, "# Master Constitution");
         assert.include(readConstitution.value.content, "## 7. What and How to Update");
+        assert.include(readConstitution.value.content, "`USER.md` (understanding the user)");
+        assert.include(
+          readConstitution.value.content,
+          "`INTERACTIONS.md` (user interactions and operating defaults)",
+        );
         assert.include(readConstitution.value.content, "always-on distilled memory");
       }
       const upgradedDream = yield* fs.readFileString(dreamPath);
       assert.include(upgradedDream, "## 1. Realign and cleanse first");
+      assert.include(upgradedDream, "INTERACTIONS.md");
       assert.include(upgradedDream, "## 3. Distill MEMORY.md and close");
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "migrates pre-v7 USER.md into INTERACTIONS.md without data loss and does not misclassify post-upgrade folders",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped();
+
+      // 1. Existing v6 install with legacy "# User Preferences" USER.md and no INTERACTIONS.md.
+      const v6Dir = path.join(baseDir, "v6-master");
+      yield* fs.makeDirectory(v6Dir, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(v6Dir, ".master-templates-state.json"),
+        JSON.stringify({ version: 6, updatedAt: "2026-12-01T00:00:00Z" }),
+      );
+      yield* fs.writeFileString(
+        path.join(v6Dir, "USER.md"),
+        "# User Preferences\n\n- Reply in Chinese.\n- Always run independent review before push.\n",
+      );
+
+      yield* Effect.gen(function* () {
+        const master = yield* MasterAssistantService.MasterAssistantService;
+        yield* master.ensureMasterProject;
+
+        const interactions = yield* fs.readFileString(path.join(v6Dir, "INTERACTIONS.md"));
+        assert.equal(
+          interactions,
+          "# User Interactions\n\n- Reply in Chinese.\n- Always run independent review before push.\n",
+        );
+        assert.equal(yield* fs.readFileString(path.join(v6Dir, "USER.md")), "# User\n");
+        const assembled = yield* fs.readFileString(path.join(v6Dir, "AGENTS.md"));
+        assert.include(assembled, "Reply in Chinese.");
+        assert.include(assembled, "Always run independent review before push.");
+
+        // Re-running ensureMasterProject is idempotent and preserves edits to USER.md.
+        yield* fs.writeFileString(
+          path.join(v6Dir, "USER.md"),
+          "# User\n\n- Builds local-first agent tools.\n",
+        );
+        yield* master.ensureMasterProject;
+        assert.equal(
+          yield* fs.readFileString(path.join(v6Dir, "USER.md")),
+          "# User\n\n- Builds local-first agent tools.\n",
+        );
+        assert.equal(
+          yield* fs.readFileString(path.join(v6Dir, "INTERACTIONS.md")),
+          "# User Interactions\n\n- Reply in Chinese.\n- Always run independent review before push.\n",
+        );
+      }).pipe(Effect.provide(makeTestLayer({ baseDir, configuredMasterRoot: v6Dir })));
+
+      // 2. Pre-state-file folder whose USER.md already holds a post-upgrade "# User" portrait.
+      const postUpgradeDir = path.join(baseDir, "post-upgrade-master");
+      yield* fs.makeDirectory(postUpgradeDir, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(postUpgradeDir, "USER.md"),
+        "# User\n\n- Prefers concise architectural tradeoffs.\n",
+      );
+      yield* Effect.gen(function* () {
+        const master = yield* MasterAssistantService.MasterAssistantService;
+        yield* master.ensureMasterProject;
+
+        assert.equal(
+          yield* fs.readFileString(path.join(postUpgradeDir, "USER.md")),
+          "# User\n\n- Prefers concise architectural tradeoffs.\n",
+        );
+        assert.include(
+          yield* fs.readFileString(path.join(postUpgradeDir, "INTERACTIONS.md")),
+          "# User Interactions",
+        );
+      }).pipe(Effect.provide(makeTestLayer({ baseDir, configuredMasterRoot: postUpgradeDir })));
+
+      // 3. Pre-state-file folder with legacy "# User Preferences" heading still migrates.
+      const preStateDir = path.join(baseDir, "pre-state-master");
+      yield* fs.makeDirectory(preStateDir, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(preStateDir, "USER.md"),
+        "# User Preferences\n\n- Keep PRs small.\n",
+      );
+      yield* Effect.gen(function* () {
+        const master = yield* MasterAssistantService.MasterAssistantService;
+        yield* master.ensureMasterProject;
+
+        assert.equal(
+          yield* fs.readFileString(path.join(preStateDir, "INTERACTIONS.md")),
+          "# User Interactions\n\n- Keep PRs small.\n",
+        );
+        assert.equal(yield* fs.readFileString(path.join(preStateDir, "USER.md")), "# User\n");
+      }).pipe(Effect.provide(makeTestLayer({ baseDir, configuredMasterRoot: preStateDir })));
+    }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect("honors custom masterWorkspaceRoot from server settings", () =>

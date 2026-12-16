@@ -127,6 +127,7 @@ const make = Effect.gen(function* () {
   const dream = makeMasterMemoryDream({
     fileSystem,
     path,
+    activeDreamSnapshots: history.activeDreamSnapshots,
     withMasterRootLock,
     appendChangeHistoryUnlocked: history.appendChangeHistoryUnlocked,
     advanceInFlightSnapshotsUnlocked: history.advanceInFlightSnapshotsUnlocked,

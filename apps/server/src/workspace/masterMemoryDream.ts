@@ -121,6 +121,7 @@ export function shouldTriggerAutoDream(state: MasterDreamState, nowMs: number): 
 export function makeMasterMemoryDream(deps: {
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
+  readonly activeDreamSnapshots: Map<string, Map<string, string>>;
   readonly withMasterRootLock: <A, E, R>(
     masterRoot: string,
     effect: Effect.Effect<A, E, R>,
@@ -139,13 +140,12 @@ export function makeMasterMemoryDream(deps: {
   const {
     fileSystem,
     path,
+    activeDreamSnapshots,
     withMasterRootLock,
     appendChangeHistoryUnlocked,
     advanceInFlightSnapshotsUnlocked,
     onStateChanged = Effect.void,
   } = deps;
-  // Pre-dream file snapshots keyed by normalized masterRoot for recording Dream change history.
-  const activeDreamSnapshots = new Map<string, ReadonlyMap<string, string>>();
 
   const readDreamStateUnlocked = Effect.fn("MasterMemoryService.readDreamStateUnlocked")(function* (
     masterRoot: string,

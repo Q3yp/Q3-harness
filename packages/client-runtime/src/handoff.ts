@@ -25,7 +25,12 @@ export type HandoffTimelineRun = Pick<
 export type HandoffEndpoints = ReturnType<typeof resolveHandoffEndpoints>;
 
 export function resolvePendingHandoff(
-  projection: Pick<ThreadStructure, "runs" | "visibleTurnItems"> | null | undefined,
+  projection:
+    | (Pick<ThreadStructure, "runs" | "visibleTurnItems"> & {
+        readonly thread?: Pick<ThreadStructure["thread"], "contextResetAtOrdinal">;
+      })
+    | null
+    | undefined,
   selection: ModelSelection | null | undefined,
   providers: ReadonlyArray<ServerProvider>,
   // `/clear` armed a fresh session for the next message.
@@ -34,6 +39,7 @@ export function resolvePendingHandoff(
   // A thread with an empty timeline has nothing to hand off. Any loaded row
   // counts: paging can leave a window of only tool rows.
   if (freshSession || !projection?.visibleTurnItems.length) return null;
+  const contextResetAtOrdinal = projection.thread?.contextResetAtOrdinal ?? 0;
   // A fresh session starts without the earlier conversation, so nothing is handed off to it,
   // from `/clear` until its run starts. A fresh run cancelled before starting no longer counts,
   // and a scheduled task's fresh run is a side conversation that leaves the thread's in place.
@@ -55,6 +61,7 @@ export function resolvePendingHandoff(
   // during startup so the footer does not duplicate the committed handoff.
   const from = projection.runs.findLast(
     (run) =>
+      (contextResetAtOrdinal === 0 || run.ordinal >= contextResetAtOrdinal) &&
       run.status !== "rolled_back" &&
       (run.startedAt !== null || (run.status === "starting" && run.contextHandoffId !== null)),
   )?.modelSelection;

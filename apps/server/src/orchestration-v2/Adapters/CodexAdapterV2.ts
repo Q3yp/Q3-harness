@@ -62,6 +62,7 @@ import {
   type TurnItemId,
 } from "@t3tools/contracts";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -2469,6 +2470,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
   const continuationRequests = adapterOptions.continuationRequests;
+  // Tracks the assembled Master AGENTS.md body each native thread holds across unloads and resumes.
+  const appliedMasterAgentsByNativeThread = new Map<string, string>();
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
     driver: CODEX_PROVIDER,
@@ -8978,6 +8981,26 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           (effect, threadId) => withRetryDeadline(effect, threadId),
         );
 
+        const refreshMasterInstructions = Effect.fn("CodexAdapterV2.refreshMasterInstructions")(
+          function* (threadId: string, nativeCwd: string, desired: string) {
+            // Codex recognizes this native AGENTS.md envelope as user-level context, not a chat turn.
+            const text = `# AGENTS.md instructions for ${nativeCwd}\n\n<INSTRUCTIONS>\n${desired}\n</INSTRUCTIONS>`;
+            yield* client
+              .request("thread/inject_items", {
+                threadId,
+                items: [{ type: "message", role: "user", content: [{ type: "input_text", text }] }],
+              })
+              .pipe(
+                Effect.catchTags({
+                  CodexAppServerRequestError: (error) =>
+                    error.code === -32601 ? Effect.void : Effect.fail(error),
+                }),
+                withAppServerDeadline("thread/inject_items"),
+                (effect) => withRetryDeadline(effect, threadId),
+              );
+          },
+        );
+
         const startNativeTurn = Effect.fn("CodexAdapterV2.startNativeTurn")(
           function* (
             turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
@@ -8997,6 +9020,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             // same step as the last read.
             let input = codexInput;
             let restartObjective: string | undefined;
+            const master = turnInput.runtimePolicy.masterAssistant;
             while (true) {
               if (retry !== undefined && retryRemainingMs(retry, yield* DateTime.now) === 0)
                 return yield* retryExpired();
@@ -9014,6 +9038,24 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   );
                 }
                 continue;
+              }
+              if (master !== undefined) {
+                const nativeCwd = cwdByNativeThread.get(threadId);
+                if (
+                  nativeCwd !== undefined &&
+                  normalizeProjectPathForComparison(nativeCwd) ===
+                    normalizeProjectPathForComparison(master.path)
+                ) {
+                  const desired = master.agentsInstructions?.trim() ?? "";
+                  const applied = appliedMasterAgentsByNativeThread.get(threadId);
+                  if (applied === undefined && desired === "") {
+                    appliedMasterAgentsByNativeThread.set(threadId, "");
+                  } else if (applied !== desired) {
+                    yield* refreshMasterInstructions(threadId, nativeCwd, desired);
+                    appliedMasterAgentsByNativeThread.set(threadId, desired);
+                    continue;
+                  }
+                }
               }
               const goal = continuesRestartGoal ? goalsByNativeThread.get(threadId) : undefined;
               const activeGoal = goal?.status === "active" ? goal : undefined;
@@ -9583,10 +9625,23 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     Effect.tap((response) =>
                       Effect.sync(() => {
                         recordLoad(response.thread.id, mcpServerNames, backgroundCompaction);
-                        recordNativeThreadCwd(
-                          response.thread.id,
-                          extractResponseCwd(response) ?? threadInput.runtimePolicy.cwd,
-                        );
+                        const startedCwd =
+                          extractResponseCwd(response) ?? threadInput.runtimePolicy.cwd;
+                        recordNativeThreadCwd(response.thread.id, startedCwd);
+                        if (
+                          threadInput.runtimePolicy.masterAssistant !== undefined &&
+                          startedCwd != null &&
+                          normalizeProjectPathForComparison(startedCwd) ===
+                            normalizeProjectPathForComparison(
+                              threadInput.runtimePolicy.masterAssistant.path,
+                            )
+                        ) {
+                          appliedMasterAgentsByNativeThread.set(
+                            response.thread.id,
+                            threadInput.runtimePolicy.masterAssistant.agentsInstructions?.trim() ??
+                              "",
+                          );
+                        }
                       }),
                     ),
                   ),
@@ -10972,6 +11027,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   threadInput.runtimePolicy?.cwd ??
                   cwdByNativeThread.get(threadId),
               );
+              const inheritedMasterAgents = appliedMasterAgentsByNativeThread.get(threadId);
+              if (inheritedMasterAgents !== undefined) {
+                appliedMasterAgentsByNativeThread.set(response.thread.id, inheritedMasterAgents);
+              }
               let forkedThread = response.thread;
               if (boundary.rollbackTurnCount > 0) {
                 const { historyMode } = yield* ensureInitialized.pipe(

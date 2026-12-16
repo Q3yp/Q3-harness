@@ -384,6 +384,8 @@ export function createFilesystemEnvironmentAtoms<R, E>(
       staleTimeMs: 0,
       refreshTrigger: ({ environmentId }) => masterStateRevision(environmentId),
     }),
+    /** Monotonic revision incremented on every `masterStateUpdated` push for an environment. */
+    masterStateRevision,
     /** A project's `worktreeLayout` commands as its `t3.json` holds them now, and whether each is approved. */
     layoutCommands: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:workspace:layout-commands",

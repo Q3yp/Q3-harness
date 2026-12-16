@@ -530,6 +530,9 @@ describe("listAgentWorkspaces reactivity", () => {
             suspendOnWaiting: true,
           })).entries,
         ).toEqual([]);
+        const revisionBeforePush = registry.get(
+          filesystem.masterStateRevision(WORKSPACE_ENV.environmentId),
+        );
 
         // 1. Server pushes masterStateUpdated -> mounted catalog & history readers refetch immediately.
         currentCatalog = {
@@ -586,6 +589,9 @@ describe("listAgentWorkspaces reactivity", () => {
           suspendOnWaiting: true,
         });
         expect(afterPushHistory.entries.map((entry) => entry.id)).toEqual(["turn:1"]);
+        expect(registry.get(filesystem.masterStateRevision(WORKSPACE_ENV.environmentId))).toBe(
+          revisionBeforePush + 1,
+        );
 
         // 2. External disk edit without a push: mounting MasterBrainPanel's mountScope revalidates
         //    independently while MasterDetailsCards stays mounted, updating both readers.

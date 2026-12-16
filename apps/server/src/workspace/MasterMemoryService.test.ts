@@ -14,6 +14,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -178,6 +179,10 @@ it.effect(
 
       // Simulate edits made during the dream pass.
       yield* fs.writeFileString(path.join(root, "MEMORY.md"), "# Memory\n- updated\n");
+      yield* fs.writeFileString(
+        path.join(root, "INTERACTIONS.md"),
+        "# User Interactions\n- always verify live UI\n",
+      );
       yield* fs.writeFileString(path.join(root, "memory", "prefs.md"), "# Prefs\nconcise\n");
       yield* memory.completeDreamPass(root);
 
@@ -191,6 +196,7 @@ it.effect(
       assert.equal(history[0]?.kind, "dream");
       const paths = history[0]?.files.map((file) => file.path) ?? [];
       assert.include(paths, "MEMORY.md");
+      assert.include(paths, "INTERACTIONS.md");
       assert.include(paths, "memory/prefs.md");
     }).pipe(Effect.provide(Layer.provideMerge(MasterMemoryService.layer, NodeServices.layer))),
 );
@@ -252,6 +258,7 @@ it.effect(
       const layerWorkspaceEntries = WorkspaceEntries.layer.pipe(
         Layer.provide(WorkspacePaths.layer),
       );
+      let reassembleCalls = 0;
       const layerWorkspaceFileSystem = WorkspaceFileSystem.layer.pipe(
         Layer.provide(WorkspacePaths.layer),
         Layer.provide(layerWorkspaceEntries),
@@ -264,7 +271,9 @@ it.effect(
           Layer.mock(MasterAssistantService.MasterAssistantService)({
             isMasterPath: (candidate) =>
               Effect.succeed(path.resolve(candidate) === path.resolve(root)),
-            assembleAgentsMd: Effect.succeedNone,
+            assembleAgentsMd: Effect.sync(() => {
+              reassembleCalls += 1;
+            }).pipe(Effect.as(Option.none())),
           }),
         ),
       );
@@ -283,11 +292,24 @@ it.effect(
           relativePath: "MEMORY.md",
           contents: "# Memory\n- updated via editor\n",
         });
+        yield* workspaceFs.writeFile({
+          cwd: root,
+          relativePath: "USER.md",
+          contents: "# User\n- cares about clarity\n",
+        });
+        yield* workspaceFs.writeFile({
+          cwd: root,
+          relativePath: "INTERACTIONS.md",
+          contents: "# User Interactions\n- keep updates crisp\n",
+        });
 
+        assert.equal(reassembleCalls, 3);
         const history = yield* memory.listChangeHistory(root);
-        assert.equal(history.length, 1);
+        assert.equal(history.length, 3);
         assert.equal(history[0]?.kind, "edit");
-        assert.equal(history[0]?.files[0]?.path, "MEMORY.md");
+        assert.equal(history[0]?.files[0]?.path, "INTERACTIONS.md");
+        assert.equal(history[1]?.files[0]?.path, "USER.md");
+        assert.equal(history[2]?.files[0]?.path, "MEMORY.md");
       }).pipe(Effect.provide(composedLayer));
     }).pipe(Effect.provide(NodeServices.layer)),
 );

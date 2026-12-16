@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   AuthFilesystemReadScope,
   type EnvironmentId,
@@ -5,10 +6,13 @@ import {
   type MasterSubagentEntry,
   type MasterWorkflowEntry,
 } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 
 import { filesystemEnvironment } from "./filesystem";
 import { useEnvironmentQuery } from "./query";
 import { useEnvironmentScope } from "./session";
+
+const ZERO_MASTER_STATE_REVISION_ATOM = Atom.make(0);
 
 const EMPTY_CATALOG = {
   subagents: [] as ReadonlyArray<MasterSubagentEntry>,
@@ -48,6 +52,15 @@ export function useEnvironmentMasterCatalog(
     isSuccess: query.isSuccess,
     refresh: query.refresh,
   };
+}
+
+export function useEnvironmentMasterStateRevision(environmentId: EnvironmentId | null): number {
+  const canReadFilesystem = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
+  return useAtomValue(
+    environmentId === null || !canReadFilesystem
+      ? ZERO_MASTER_STATE_REVISION_ATOM
+      : filesystemEnvironment.masterStateRevision(environmentId),
+  );
 }
 
 export function useEnvironmentMasterChangeHistory(

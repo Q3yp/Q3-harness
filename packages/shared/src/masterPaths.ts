@@ -14,7 +14,8 @@ export type MasterManagedFileSection =
 
 export type MasterManagedFileKind =
   | "principles"
-  | "preferences"
+  | "user"
+  | "interactions"
   | "persona"
   | "memory"
   | "index"
@@ -85,7 +86,10 @@ export function classifyMasterManagedPath(
     return { section: "principles", filePath: "AGENT.md", kind: "principles" };
   }
   if (lower === "user.md") {
-    return { section: "principles", filePath: "USER.md", kind: "preferences" };
+    return { section: "principles", filePath: "USER.md", kind: "user" };
+  }
+  if (lower === "interactions.md") {
+    return { section: "principles", filePath: "INTERACTIONS.md", kind: "interactions" };
   }
   if (lower === "soul.md") {
     return { section: "principles", filePath: "SOUL.md", kind: "persona" };
@@ -137,7 +141,11 @@ export function isMasterConstitutionRelativePath(relativePath: string): boolean 
 export function isMasterAssembledSourceRelativePath(relativePath: string): boolean {
   const lower = resolveMasterRelativePath(relativePath)?.toLowerCase();
   return (
-    lower === "agent.md" || lower === "user.md" || lower === "soul.md" || lower === "memory.md"
+    lower === "soul.md" ||
+    lower === "agent.md" ||
+    lower === "user.md" ||
+    lower === "interactions.md" ||
+    lower === "memory.md"
   );
 }
 

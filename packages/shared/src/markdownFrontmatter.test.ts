@@ -9,7 +9,9 @@ import {
 } from "./markdownFrontmatter.ts";
 import {
   classifyMasterManagedPath,
+  isMasterAssembledSourceRelativePath,
   isMasterManagedRelativePath,
+  masterSectionForRelativePath,
   resolveMasterRelativePath,
 } from "./masterPaths.ts";
 
@@ -58,6 +60,19 @@ describe("parseMarkdownFrontmatter & masterPaths", () => {
     ).toBe("Memory/note.md");
     expect(classifyMasterManagedPath("Memory/prefs.md")?.filePath).toBe("memory/prefs.md");
     expect(classifyMasterManagedPath("agent.md")?.filePath).toBe("AGENT.md");
+    expect(classifyMasterManagedPath("user.md")).toEqual({
+      section: "principles",
+      filePath: "USER.md",
+      kind: "user",
+    });
+    expect(classifyMasterManagedPath("interactions.md")).toEqual({
+      section: "principles",
+      filePath: "INTERACTIONS.md",
+      kind: "interactions",
+    });
+    expect(isMasterAssembledSourceRelativePath("USER.md")).toBe(true);
+    expect(isMasterAssembledSourceRelativePath("interactions.md")).toBe(true);
+    expect(masterSectionForRelativePath("INTERACTIONS.md")).toBe("principles");
     expect(isMasterManagedRelativePath("memory/sub/../outside.md")).toBe(false);
     expect(isMasterManagedRelativePath("memory/.dream-state.json")).toBe(false);
     expect(resolveMasterRelativePath("/master/memory/../outside.md", "/master")).toBeNull();

@@ -103,6 +103,69 @@ describe("thread workflows", () => {
     expect(threadSupportsProviderHandoff({ ...projection, providerThreads: [] })).toBe(false);
   });
 
+  it("allows switching providers freely after /new context reset until the next run starts", () => {
+    const base = {
+      thread: {
+        id: "thread",
+        activeProviderThreadId: null,
+        contextResetAtOrdinal: 2,
+        modelSelection: { instanceId: "antigravity", model: "gemini-4-neon" },
+      },
+      runs: [{ id: "run-1", ordinal: 1, status: "completed", startedAt: "2026-10-11T00:00:00Z" }],
+      providerSessions: [],
+      providerThreads: [
+        {
+          id: "provider-thread-1",
+          appThreadId: "thread",
+          providerInstanceId: "antigravity",
+          providerSessionId: "session-1",
+          nativeThreadRef: null,
+        },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection;
+
+    expect(threadSupportsProviderHandoff(base)).toBe(true);
+    expect(threadSupportsProviderHandoff({ ...base, providerThreads: [] })).toBe(true);
+    // A pooled pre-reset session still attached to the thread must not block switching after /new.
+    expect(
+      threadSupportsProviderHandoff({
+        ...base,
+        providerSessions: [
+          {
+            id: "session-1",
+            status: "ready",
+            capabilities: { sessions: { supportsProviderSwitchingViaHandoff: false } },
+          },
+        ],
+      } as unknown as OrchestrationV2ThreadProjection),
+    ).toBe(true);
+    // A post-reset run cancelled before starting leaves the thread awaiting a fresh session.
+    expect(
+      threadSupportsProviderHandoff({
+        ...base,
+        runs: [...base.runs, { id: "run-2", ordinal: 2, status: "cancelled", startedAt: null }],
+      } as unknown as OrchestrationV2ThreadProjection),
+    ).toBe(true);
+    // Once a post-reset run is active or attaches a new provider thread, normal capability rules apply.
+    expect(
+      threadSupportsProviderHandoff({
+        ...base,
+        runs: [...base.runs, { id: "run-2", ordinal: 2, status: "starting", startedAt: null }],
+      } as unknown as OrchestrationV2ThreadProjection),
+    ).toBe(false);
+    expect(
+      threadSupportsProviderHandoff({
+        ...base,
+        thread: { ...base.thread, activeProviderThreadId: "provider-thread-2" },
+        runs: [
+          ...base.runs,
+          { id: "run-2", ordinal: 2, status: "completed", startedAt: "2026-10-11T00:01:00Z" },
+        ],
+        providerThreads: [],
+      } as unknown as OrchestrationV2ThreadProjection),
+    ).toBe(false);
+  });
+
   it("sorts queued messages and gates promotion from capabilities", () => {
     const state = deriveThreadQueueWorkflowState({
       thread: { id: "thread", activeProviderThreadId: "provider-thread" },

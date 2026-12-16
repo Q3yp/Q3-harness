@@ -270,11 +270,25 @@ export function EditableMarkdownSurface(props: {
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
 
   const shouldQueryFile = props.contentsOverride === undefined;
+  const canAttemptEdit = props.readOnly !== true && canWriteFiles;
+  const targetKey = `${props.environmentId}\0${props.cwd}\0${props.relativePath}`;
+  const [editState, setEditState] = useState<{
+    readonly targetKey: string;
+    readonly editing: boolean;
+  }>(() => ({
+    targetKey,
+    editing: Boolean(props.initialEditing) && canAttemptEdit,
+  }));
+  const isEditingCurrentTarget =
+    editState.targetKey === targetKey && editState.editing && canAttemptEdit;
+
   const queriedFile = useProjectFileQuery(
     props.environmentId,
     props.cwd,
     props.relativePath,
     shouldQueryFile,
+    undefined,
+    isEditingCurrentTarget ? undefined : props.workspaceMutationId,
   );
 
   const contents =
@@ -283,19 +297,7 @@ export function EditableMarkdownSurface(props: {
       : (queriedFile.data?.contents ?? (props.allowEmptyWhenMissing ? "" : null));
 
   const effectiveReadOnly =
-    props.readOnly === true ||
-    !canWriteFiles ||
-    queriedFile.data?.readOnly === true ||
-    queriedFile.data?.truncated === true;
-
-  const targetKey = `${props.environmentId}\0${props.cwd}\0${props.relativePath}`;
-  const [editState, setEditState] = useState<{
-    readonly targetKey: string;
-    readonly editing: boolean;
-  }>(() => ({
-    targetKey,
-    editing: Boolean(props.initialEditing) && !effectiveReadOnly,
-  }));
+    !canAttemptEdit || queriedFile.data?.readOnly === true || queriedFile.data?.truncated === true;
 
   if (editState.targetKey !== targetKey) {
     setEditState({

@@ -381,9 +381,20 @@ export function makeAntigravityAcpAdapterFlavor(
       sessionCwd,
       sessionRuntimePolicy,
       turnRuntimePolicy,
+      appliedAgentsInstructions,
     ) => {
+      const turnAgents = turnRuntimePolicy.masterAssistant?.agentsInstructions?.trim() ?? "";
       const needed = buildAntigravityMasterAgentsInstructions(sessionCwd, turnRuntimePolicy);
-      if (needed === "") return true;
+      if (needed === "") {
+        if (turnRuntimePolicy.masterAssistant === undefined) return true;
+        // When cwd === master.path, agy natively loaded AGENTS.md at session/new; live updates
+        // arrive via prompt instructions whenever the assembled body diverges from this session.
+        const carried =
+          appliedAgentsInstructions === undefined
+            ? (sessionRuntimePolicy.masterAssistant?.agentsInstructions?.trim() ?? "")
+            : appliedAgentsInstructions;
+        return carried === null ? turnAgents === "" : carried === turnAgents;
+      }
       if (!antigravityAppendsSystemPrompt(initializeResult)) return false;
       return needed === buildAntigravityMasterAgentsInstructions(sessionCwd, sessionRuntimePolicy);
     },

@@ -25,8 +25,10 @@ import {
 } from "./masterAgentsAssembler.ts";
 import {
   DEFAULT_MASTER_INIT_GUIDE,
+  DEFAULT_MASTER_USER_SEED,
   MANAGED_MASTER_FILES,
   MASTER_AGENTS_AUTO_GENERATED_HEADER,
+  MASTER_INTERACTIONS_MIGRATION_VERSION,
   MASTER_MANAGED_TEMPLATES_STATE_FILE,
   MASTER_MANAGED_TEMPLATES_VERSION,
   MUTABLE_MASTER_FILES,
@@ -44,6 +46,7 @@ export {
 };
 
 const MASTER_DEFAULT_DIR_NAME = "master";
+const LEGACY_USER_PREFERENCES_HEADING = /^(\uFEFF?\s*)#\s+User Preferences([ \t]*(?:\r?\n|$))/i;
 
 export class MasterAssistantError extends Schema.TaggedError<MasterAssistantError>()(
   "MasterAssistantError",
@@ -161,16 +164,67 @@ const makeWithProjects = Effect.fn("MasterAssistantService.makeWithProjects")(fu
     Effect.flatMap(canonicalRoot),
   );
 
+  const readStoredTemplatesVersion = Effect.fn("MasterAssistantService.readStoredTemplatesVersion")(
+    function* (workspaceRoot: string) {
+      const statePath = path.join(workspaceRoot, MASTER_MANAGED_TEMPLATES_STATE_FILE);
+      const rawState = yield* fileSystem.readFileString(statePath).pipe(
+        Effect.catchIf(isNotFoundCause, () => Effect.succeed("")),
+        Effect.mapError((cause) => new MasterAssistantError({ workspaceRoot, cause })),
+      );
+      return { statePath, storedVersion: parseManagedTemplatesVersion(rawState) };
+    },
+  );
+
+  const migrateLegacyUserToInteractionsUnlocked = Effect.fn(
+    "MasterAssistantService.migrateLegacyUserToInteractionsUnlocked",
+  )(
+    function* (workspaceRoot: string, storedVersion: number) {
+      if (storedVersion >= MASTER_INTERACTIONS_MIGRATION_VERSION) return false;
+      const interactionsPath = path.join(workspaceRoot, "INTERACTIONS.md");
+      const interactionsExists = yield* fileSystem.exists(interactionsPath);
+      if (interactionsExists) return false;
+
+      const userPath = path.join(workspaceRoot, "USER.md");
+      const existingUser = yield* fileSystem.readFileString(userPath).pipe(
+        Effect.asSome,
+        Effect.catchIf(isNotFoundCause, () => Effect.succeedNone),
+      );
+      if (Option.isNone(existingUser)) return false;
+
+      const rawUser = existingUser.value;
+      const hasLegacyHeading = LEGACY_USER_PREFERENCES_HEADING.test(rawUser);
+      // Pre-v7 installs have an older template state version and/or the legacy "# User Preferences" heading.
+      if (storedVersion === 0 && !hasLegacyHeading) return false;
+      if (rawUser.trim().length === 0) return false;
+
+      const migratedInteractions = hasLegacyHeading
+        ? rawUser.replace(LEGACY_USER_PREFERENCES_HEADING, "$1# User Interactions$2")
+        : rawUser;
+      yield* writeFileStringAtomically({
+        filePath: interactionsPath,
+        contents: migratedInteractions,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      );
+      yield* writeFileStringAtomically({
+        filePath: userPath,
+        contents: DEFAULT_MASTER_USER_SEED,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      );
+      return true;
+    },
+    (effect, workspaceRoot) =>
+      Effect.mapError(effect, (cause) => new MasterAssistantError({ workspaceRoot, cause })),
+  );
+
   const syncManagedTemplates = Effect.fn("MasterAssistantService.syncManagedTemplates")(function* (
     workspaceRoot: string,
+    state: { readonly statePath: string; readonly storedVersion: number },
   ) {
-    const statePath = path.join(workspaceRoot, MASTER_MANAGED_TEMPLATES_STATE_FILE);
-    const rawState = yield* fileSystem.readFileString(statePath).pipe(
-      Effect.catchIf(isNotFoundCause, () => Effect.succeed("")),
-      Effect.mapError((cause) => new MasterAssistantError({ workspaceRoot, cause })),
-    );
-    const storedVersion = parseManagedTemplatesVersion(rawState);
-    const needsUpgrade = storedVersion < MASTER_MANAGED_TEMPLATES_VERSION;
+    const needsUpgrade = state.storedVersion < MASTER_MANAGED_TEMPLATES_VERSION;
 
     for (const file of MANAGED_MASTER_FILES) {
       const fullPath = path.join(workspaceRoot, file.relativePath);
@@ -199,7 +253,7 @@ const makeWithProjects = Effect.fn("MasterAssistantService.makeWithProjects")(fu
         updatedAt: DateTime.formatIso(now),
       });
       yield* writeFileStringAtomically({
-        filePath: statePath,
+        filePath: state.statePath,
         contents: nextState,
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -220,7 +274,7 @@ const makeWithProjects = Effect.fn("MasterAssistantService.makeWithProjects")(fu
         .makeDirectory(path.join(workspaceRoot, dirName), { recursive: true })
         .pipe(Effect.mapError((cause) => new MasterAssistantError({ workspaceRoot, cause })));
     }
-    // Migrate legacy hand-written AGENTS.md into AGENT.md before scaffolding default AGENT.md.
+    // Migrate legacy hand-written AGENTS.md and pre-v7 USER.md before scaffolding defaults or bumping state.
     yield* withAssemblyLock(
       workspaceRoot,
       path,
@@ -230,7 +284,9 @@ const makeWithProjects = Effect.fn("MasterAssistantService.makeWithProjects")(fu
           Effect.provideService(Path.Path, path),
           Effect.mapError((cause) => new MasterAssistantError({ workspaceRoot, cause })),
         );
-        yield* syncManagedTemplates(workspaceRoot);
+        const templateState = yield* readStoredTemplatesVersion(workspaceRoot);
+        yield* migrateLegacyUserToInteractionsUnlocked(workspaceRoot, templateState.storedVersion);
+        yield* syncManagedTemplates(workspaceRoot, templateState);
         for (const file of MUTABLE_MASTER_FILES) {
           const fullPath = path.join(workspaceRoot, file.relativePath);
           const exists = yield* fileSystem

@@ -188,14 +188,15 @@ Real learning makes your model of the user more compressed and more predictive, 
 
 ## 7. What and How to Update
 
-The harness automatically assembles \`AGENTS.md\` from \`SOUL.md\`, \`AGENT.md\`, \`USER.md\`, and \`MEMORY.md\` (capping \`MEMORY.md\` independently at 200 lines / 25 KB). Edit only the owning source file, never \`AGENTS.md\` and never \`constitution/\`.
+The harness automatically assembles \`AGENTS.md\` from \`SOUL.md\`, \`AGENT.md\`, \`USER.md\`, \`INTERACTIONS.md\`, and \`MEMORY.md\` (capping \`MEMORY.md\` independently at 200 lines / 25 KB). Edit only the owning source file, never \`AGENTS.md\` and never \`constitution/\`.
 
-Organize Master's own files along a clear abstraction gradient—from highest-level worldview down to explicit defaults and revisable working memory:
+Organize Master's own files along a clear abstraction gradient—from highest-level worldview down to user understanding, explicit defaults, and revisable working memory:
 
 - **\`SOUL.md\` (top-level abstraction)**: Your identity and foundational understanding of the world and your partnership with the user—timeless, minimal, and rarely changed.
 - **\`AGENT.md\` (cross-task judgment and action)**: How Master judges and acts across tasks—decision criteria, collaboration habits, and trade-off principles. Loaded on every turn, so keep it concise and principled rather than a catalog of project-specific rules or single-incident patches. Revise immediately when live evidence or user feedback sharpens or contradicts an entry.
-- **\`USER.md\` (explicit preferences and authority)**: Explicit user preferences, authorization boundaries, and operating defaults—language and communication style, autonomy limits, confirmation gates, checkout preferences, and model routing.
-- **\`MEMORY.md\` (always-on distilled memory)**: Shared, revisable understanding carried across models—how the user weighs trade-offs, the reasons and governing assumptions behind important decisions, and observed blind spots of yourself and different models in collaboration. Loaded on every turn under an independent 200-line / 25 KB cap, so write directly in \`MEMORY.md\` and continuously distill on edit and during \`/dream\`: rewrite, merge, or drop entries as new evidence arrives, prioritize what changes future judgment, and make no edit when nothing genuinely new emerged. Keep it focused—not an index, task log, general knowledge base, or second set of commands; verify point-in-time facts live before acting, and treat any legacy \`memory/*.md\` files as inactive archival material rather than active memory.
+- **\`USER.md\` (understanding the user)**: Your evolving, predictive portrait of the person you work with—what kinds of work, domains, ventures, or creative and technical pursuits they do and care about; their personality, taste, and quality bar; and how they approach problems, weigh trade-offs, and reach decisions. Capture durable traits that sharpen intent interpretation, not transient task logs or operating commands.
+- **\`INTERACTIONS.md\` (user interactions and operating defaults)**: Explicit collaboration rules, authorization boundaries, and operating defaults with the user—language and communication style, autonomy limits, confirmation gates, review expectations, checkout preferences, and model routing.
+- **\`MEMORY.md\` (always-on distilled memory)**: Shared, revisable working knowledge carried across models—governing domain and architectural decisions and assumptions, plus observed strengths, habits, and blind spots of yourself and different models in collaboration. Keep durable traits about who the user is and how they think in \`USER.md\`, and explicit collaboration defaults in \`INTERACTIONS.md\`. Loaded on every turn under an independent 200-line / 25 KB cap, so write directly in \`MEMORY.md\` and continuously distill on edit and during \`/dream\`: rewrite, merge, or drop entries as new evidence arrives, prioritize what changes future judgment, and make no edit when nothing genuinely new emerged. Keep it focused—not an index, task log, general knowledge base, or second set of commands; verify point-in-time facts live before acting, and treat any legacy \`memory/*.md\` files as inactive archival material rather than active memory.
 - **\`workflows/*.md\` and \`subagents/*.md\`**: Stabilized multi-step orchestration procedures and reusable specialist agent profiles, kept concise and grounded in real outcomes.
 - **Workspaces and skills**: When a change belongs to a domain's working rules or a reusable procedure rather than Master's own mind, update that Workspace's top-level \`AGENTS.md\` or skill directly.
 
@@ -240,7 +241,7 @@ export function buildMasterAssistantInstructionSections(
 }
 
 /**
- * Formats the auto-assembled Master AGENTS.md context (SOUL.md + AGENT.md + USER.md + MEMORY.md)
+ * Formats the auto-assembled Master AGENTS.md context (SOUL.md + AGENT.md + USER.md + INTERACTIONS.md + MEMORY.md)
  * for providers that do not natively load AGENTS.md at cwd (such as Claude Code).
  */
 export function buildMasterAgentsInstructions(
@@ -248,20 +249,29 @@ export function buildMasterAgentsInstructions(
   options?: {
     /** Omit when the provider natively loads AGENTS.md at this working directory. */
     readonly omitWhenCwdMatches?: string | null | undefined;
+    /** Emit a cleared notice when the assembled body became empty after earlier non-empty rules. */
+    readonly includeWhenEmpty?: boolean | undefined;
   },
 ): string {
   const master = runtimePolicy.masterAssistant;
   if (master === undefined) return "";
-  const body = master.agentsInstructions?.trim() ?? "";
-  if (body === "") return "";
   if (sameWorkspacePath(options?.omitWhenCwdMatches, master.path)) return "";
+  const body = master.agentsInstructions?.trim() ?? "";
   const source =
     master.agentsPath !== undefined
       ? folderPath(master.agentsPath)
       : `${folderPath(master.path)}/AGENTS.md`;
+  if (body === "") {
+    if (options?.includeWhenEmpty !== true) return "";
+    return [
+      `<master_agents_instructions path="${source}">`,
+      `Assembled Master operating context (${source}) is now empty. Disregard earlier assembled AGENTS.md instructions from SOUL.md, AGENT.md, USER.md, INTERACTIONS.md, and MEMORY.md.`,
+      "</master_agents_instructions>",
+    ].join("\n");
+  }
   return [
     `<master_agents_instructions path="${source}">`,
-    `Assembled Master operating context (from SOUL.md, AGENT.md, USER.md, MEMORY.md via ${source}). Subordinate to the Master Constitution above; never relaxes or contradicts it. Edit those source files rather than AGENTS.md directly.`,
+    `Assembled Master operating context (from SOUL.md, AGENT.md, USER.md, INTERACTIONS.md, MEMORY.md via ${source}). Subordinate to the Master Constitution above; never relaxes or contradicts it. Edit those source files rather than AGENTS.md directly.`,
     "",
     body,
     "</master_agents_instructions>",
@@ -456,6 +466,8 @@ export interface ForkRuntimeInstructionOptions {
   readonly masterAssistant?: boolean;
   /** False when the session's system prompt or native cwd AGENTS.md already carries assembled Master context. */
   readonly masterAgentsInstructions?: boolean;
+  /** True when previously delivered assembled Master context has been cleared to empty. */
+  readonly includeMasterAgentsWhenEmpty?: boolean;
   /** False when the session's system prompt or native cwd load already carries governing workspace instructions. */
   readonly agentWorkspaceInstructions?: boolean;
   /** False when the session's system prompt already carries attached Master workflows/subagents/profile. */
@@ -480,7 +492,11 @@ export function buildForkRuntimeInstructionParts(options: ForkRuntimeInstruction
   const masterAssistant =
     options.masterAssistant === false ? "" : buildMasterAssistantInstructions(policy);
   const masterAgentsInstructions =
-    options.masterAgentsInstructions === false ? "" : buildMasterAgentsInstructions(policy);
+    options.masterAgentsInstructions === false
+      ? ""
+      : buildMasterAgentsInstructions(policy, {
+          includeWhenEmpty: options.includeMasterAgentsWhenEmpty,
+        });
   const masterAttachments =
     options.masterAttachments === false ? "" : buildMasterAttachmentsInstructions(policy);
   const agentWorkspaces = buildAgentWorkspacesInstructions(policy);

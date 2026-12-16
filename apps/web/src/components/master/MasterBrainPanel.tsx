@@ -8,11 +8,16 @@ import {
   type MasterBrainSection,
   type MasterInlineDiffPayload,
 } from "~/rightPanelStore";
-import { useEnvironmentMasterCatalog, useEnvironmentMasterChangeHistory } from "~/state/master";
+import {
+  useEnvironmentMasterCatalog,
+  useEnvironmentMasterChangeHistory,
+  useEnvironmentMasterStateRevision,
+} from "~/state/master";
 import { MasterCatalogSection, type MasterCatalogKind } from "./MasterCatalogSection";
 import { MasterDiffSection } from "./MasterDiffSection";
 import { MasterMemoriesSection } from "./MasterMemoriesSection";
 import {
+  isCorePrinciplePath,
   MasterConstitutionSection,
   MasterPrinciplesSection,
   type CorePrincipleRelativePath,
@@ -30,10 +35,6 @@ import { useMasterBrainFiles } from "./useMasterBrainFiles";
 
 const SUBAGENT_TEMPLATE = `---\nname: \ndescription: \nisolation: shared\nreadOnly: true\n---\n\n`;
 const WORKFLOW_TEMPLATE = `---\nname: \ndescription: \nsubagents: []\n---\n\n1. \n`;
-
-function isCorePrinciplePath(value: string | undefined): value is CorePrincipleRelativePath {
-  return value === "SOUL.md" || value === "AGENT.md" || value === "USER.md";
-}
 
 function isChangeBadgeBucket(section: MasterBrainSection): section is MasterChangeBadgeBucket {
   return (
@@ -63,6 +64,8 @@ export function MasterBrainPanel(props: {
     workflows,
     refresh: refreshCatalog,
   } = useEnvironmentMasterCatalog(props.environmentId, "master-brain");
+  const masterStateRevision = useEnvironmentMasterStateRevision(props.environmentId);
+  const masterWorkspaceMutationId = `master:${masterStateRevision}`;
   const markBucketSeen = useMasterChangeBadgeStore((state) => state.markSeen);
 
   const [activeSection, setActiveSection] = useState<MasterBrainSection>(
@@ -289,6 +292,7 @@ export function MasterBrainPanel(props: {
                 environmentId={props.environmentId}
                 masterRoot={masterRoot}
                 masterThreadRef={props.masterThreadRef}
+                workspaceMutationId={masterWorkspaceMutationId}
                 onSaved={notifySaved}
               />
             )
@@ -299,6 +303,7 @@ export function MasterBrainPanel(props: {
               environmentId={props.environmentId}
               masterRoot={masterRoot}
               masterThreadRef={props.masterThreadRef}
+              workspaceMutationId={masterWorkspaceMutationId}
               activePath={activePrinciplePath}
               showingDiff={showingChanges}
               hasDiff={bucketUnread?.hasHistory === true}
@@ -319,6 +324,7 @@ export function MasterBrainPanel(props: {
               environmentId={props.environmentId}
               masterRoot={masterRoot}
               masterThreadRef={props.masterThreadRef}
+              workspaceMutationId={masterWorkspaceMutationId}
               selectedPath={selectedMemoryPath}
               showingDiff={showingChanges}
               hasDiff={bucketUnread?.hasHistory === true}
@@ -341,6 +347,7 @@ export function MasterBrainPanel(props: {
               environmentId={props.environmentId}
               masterRoot={masterRoot}
               masterThreadRef={props.masterThreadRef}
+              workspaceMutationId={masterWorkspaceMutationId}
               selectedPath={
                 activeSection === "subagents" ? selectedSubagentPath : selectedWorkflowPath
               }

@@ -148,13 +148,30 @@ export function threadCanSteer(
   });
 }
 
+export function threadHasPendingContextReset(
+  projection: Pick<Projection, "thread" | "runs"> | null | undefined,
+): boolean {
+  if (projection == null) return false;
+  const resetAtOrdinal = projection.thread.contextResetAtOrdinal;
+  if (resetAtOrdinal === undefined || resetAtOrdinal <= 0) return false;
+  if (projection.thread.activeProviderThreadId !== null) return false;
+  return !projection.runs.some(
+    (run) =>
+      run.ordinal >= resetAtOrdinal &&
+      run.status !== "rolled_back" &&
+      !(run.status === "cancelled" && run.startedAt === null),
+  );
+}
+
 export function threadSupportsProviderHandoff(projection: Projection | null | undefined): boolean {
   if (projection == null) return false;
+  const activeRun = resolveActiveThreadRun(projection);
+  if (activeRun === null && threadHasPendingContextReset(projection)) return true;
   const session = resolveThreadProviderSession(projection);
   if (session !== null) {
     return session.capabilities.sessions.supportsProviderSwitchingViaHandoff;
   }
-  if (resolveActiveThreadRun(projection) !== null) return false;
+  if (activeRun !== null) return false;
   if (projection.thread.historyOrigin === "v1_import" || projection.runs.length === 0) return true;
 
   // Detaching a stopped session removes it from the projection. The server still

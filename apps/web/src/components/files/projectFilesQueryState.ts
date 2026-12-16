@@ -251,6 +251,7 @@ export function useProjectFileQuery(
   relativePath: string | null,
   enabled = true,
   resolve: MessageResolver = m,
+  revision?: string | null,
 ): ProjectFileQueryState {
   // Read media-like paths too; a failed read is how folders with those names are detected.
   const fileAccess = useFilesystemReadAccess(environmentId, resolve);
@@ -260,15 +261,18 @@ export function useProjectFileQuery(
     enabled && canReadFiles
       ? getProjectFileQueryAtom(environmentId, cwd, relativePath)
       : EMPTY_PROJECT_FILE_QUERY_ATOM;
-  const result = useAtomValue(atom);
-  const refreshAtom = useAtomRefresh(atom);
-  const refresh = () => refreshAtom();
-  const readData = AsyncResult.getOrElse(result, () => null);
-  const isMissing = readData?.exists === false;
   const optimisticResult = useAtomValue(
     optimisticFileAtom(environmentId, cwd, relativePath ?? EMPTY_PROJECT_FILE_PATH),
   );
   const optimisticFile = relativePath === null ? null : optimisticResult;
+  const hasUnsavedDraft = optimisticFile !== null && !optimisticFile.saved;
+  const result = useAtomValue(
+    revisionedQuery(atom, enabled && canReadFiles && !hasUnsavedDraft ? revision : undefined),
+  );
+  const refreshAtom = useAtomRefresh(atom);
+  const refresh = () => refreshAtom();
+  const readData = AsyncResult.getOrElse(result, () => null);
+  const isMissing = readData?.exists === false;
   const cause = failureCause(result);
   const readError = isProjectReadFileError(cause) ? cause : null;
   const data = canReadFiles ? (optimisticFile?.data ?? (isMissing ? null : readData)) : null;

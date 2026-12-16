@@ -915,6 +915,7 @@ export interface AcpAdapterV2Flavor {
     sessionCwd: string,
     sessionRuntimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
     turnRuntimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+    appliedAgentsInstructions?: string | null | undefined,
   ) => boolean;
   /**
    * True when this session's native system prompt or native cwd AGENTS.md already carries the
@@ -2814,6 +2815,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   yield* mcpSessions.recoversToolResultImages(options.instanceId);
   const { flavor, selfInvocation: self } = options;
+  // Tracks the assembled Master AGENTS.md body each ACP session holds across restarts and resumes.
+  const appliedMasterAgentsBySession = new Map<string, string>();
   const callLauncher = yield* writeAcpMcpCallLauncher(host.paths.stateDir);
   const resolveExecutable = yield* SpawnExecutableResolution;
   const hostPlatform = yield* HostProcess.Platform;
@@ -3202,6 +3205,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         >(null);
         const promptInstructionStates = yield* Ref.make(new Map<string, T3AcpInstructionState>());
         const promptRuntimeInstructions = yield* Ref.make(new Map<string, string>());
+        const deliveredMasterAgentsOverride = yield* Ref.make(new Set<string>());
         const deliveredAppContext = yield* Ref.make(new Map<string, ReadonlyMap<string, string>>());
         // Unique markers keep delayed prompt completions from clearing later compactions.
         const compactionMarkers = yield* Ref.make(new Map<string, symbol>());
@@ -10397,8 +10401,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           function* (
             threadId: ThreadId | null,
             candidate: AcpSessionRuntime.AcpSessionRuntimeStartResult,
+            launchRuntimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy = sessionRuntimePolicy,
           ) {
             rememberTerminalEnvironment(candidate.sessionId, yield* readMcpContext(threadId));
+            if (launchRuntimePolicy.masterAssistant !== undefined) {
+              appliedMasterAgentsBySession.set(
+                candidate.sessionId,
+                launchRuntimePolicy.masterAssistant.agentsInstructions?.trim() ?? "",
+              );
+            }
             yield* Ref.set(runtimeRestartRequired, false);
             yield* reportStartupPhase(undefined);
             yield* Ref.set(activeSessionId, candidate.sessionId);
@@ -10408,6 +10419,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* Ref.set(activeInteractionMode, null);
             yield* Ref.set(promptInstructionStates, new Map());
             yield* Ref.set(promptRuntimeInstructions, new Map());
+            yield* Ref.set(deliveredMasterAgentsOverride, new Set());
             yield* Ref.set(deliveredAppContext, new Map());
             yield* Ref.set(compactionMarkers, new Map());
             yield* Ref.set(completedCompactionIds, new Set());
@@ -10452,7 +10464,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (threadId !== runtimeThreadId || (yield* Ref.get(runtimeRestartRequired))) {
             return yield* startReplacementAcpRuntime(
               threadId,
-              (candidate) => commitReplacementSession(threadId, candidate),
+              (candidate) => commitReplacementSession(threadId, candidate, launchRuntimePolicy),
               launchRuntimePolicy,
             );
           }
@@ -10460,7 +10472,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             acpMcpActivation(yield* readMcpContext(threadId)),
           );
           yield* cancelPendingRuntimeRequests();
-          yield* commitReplacementSession(threadId, started);
+          yield* commitReplacementSession(threadId, started, launchRuntimePolicy);
           return started;
         });
 
@@ -10491,11 +10503,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           started = yield* startAcpRuntime(input.threadId);
         }
         yield* Ref.set(activeSessionId, started.sessionId);
+        const startedFromResume =
+          Result.isSuccess(initialStart) &&
+          input.initialNativeThreadId !== undefined &&
+          started.sessionId === input.initialNativeThreadId;
+        if (!startedFromResume && sessionRuntimePolicy.masterAssistant !== undefined) {
+          appliedMasterAgentsBySession.set(
+            started.sessionId,
+            sessionRuntimePolicy.masterAssistant.agentsInstructions?.trim() ?? "",
+          );
+        }
         yield* Ref.set(
           resumedSessionAwaitingFirstPrompt,
-          Result.isSuccess(initialStart) &&
-            input.initialNativeThreadId !== undefined &&
-            started.sessionId === input.initialNativeThreadId &&
+          startedFromResume &&
             started.initializeResult.agentCapabilities?.sessionCapabilities?.resume != null &&
             (flavor.preferResumeSession === true ||
               started.initializeResult.agentCapabilities?.loadSession !== true)
@@ -12164,6 +12184,28 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               : { previousState: previousInstructionState }),
           });
           const sessionSetup = yield* Ref.get(activeSessionSetup);
+          const appliedMasterAgents = appliedMasterAgentsBySession.get(sessionId);
+          const hadMasterAgentsOverride = (yield* Ref.get(deliveredMasterAgentsOverride)).has(
+            sessionId,
+          );
+          const includeMasterAgentsInstructions =
+            sessionSetup === null ||
+            hadMasterAgentsOverride ||
+            flavor.sessionCarriesMasterAgentsInstructions?.(
+              sessionSetup.initializeResult,
+              sessionCwd,
+              sessionRuntimePolicy,
+              turnInput.runtimePolicy,
+              appliedMasterAgents ?? null,
+            ) !== true;
+          const turnMasterAgents =
+            turnInput.runtimePolicy.masterAssistant?.agentsInstructions?.trim() ?? "";
+          const includeMasterAgentsWhenEmpty =
+            includeMasterAgentsInstructions &&
+            turnInput.runtimePolicy.masterAssistant !== undefined &&
+            turnMasterAgents === "" &&
+            ((appliedMasterAgents !== undefined && appliedMasterAgents !== "") ||
+              hadMasterAgentsOverride);
           const runtimeInstructions = buildRuntimeInstructions({
             agentFeedback: instructionState.hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
             harness: flavor.runtimeHarness ?? driver,
@@ -12179,14 +12221,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 sessionRuntimePolicy,
                 turnInput.runtimePolicy,
               ) !== true,
-            masterAgentsInstructions:
-              sessionSetup === null ||
-              flavor.sessionCarriesMasterAgentsInstructions?.(
-                sessionSetup.initializeResult,
-                sessionCwd,
-                sessionRuntimePolicy,
-                turnInput.runtimePolicy,
-              ) !== true,
+            masterAgentsInstructions: includeMasterAgentsInstructions,
+            includeMasterAgentsWhenEmpty,
             agentWorkspaceInstructions:
               sessionSetup === null ||
               flavor.sessionCarriesAgentWorkspaceInstructions?.(
@@ -12233,6 +12269,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             prompt,
             instructionState: text === messageText ? undefined : instructionState,
             runtimeInstructions: sendRuntimeInstructions ? runtimeInstructions : undefined,
+            deliveredMasterAgents:
+              sendRuntimeInstructions &&
+              includeMasterAgentsInstructions &&
+              turnInput.runtimePolicy.masterAssistant !== undefined
+                ? turnMasterAgents
+                : undefined,
             appContextEntries,
             compactionMarker,
           };
@@ -12258,6 +12300,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           // A failed prompt may have been dropped, so the fresh runtime sends T3's notes again.
           yield* Ref.set(promptInstructionStates, new Map());
           yield* Ref.set(promptRuntimeInstructions, new Map());
+          yield* Ref.set(deliveredMasterAgentsOverride, new Set());
           yield* Ref.set(deliveredAppContext, new Map());
           yield* Ref.set(compactionMarkers, new Map());
           yield* Ref.set(completedCompactionIds, new Set());
@@ -12382,6 +12425,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       updated.set(context.nativeThreadId, promptParts.runtimeInstructions);
                       return updated;
                     });
+                    if (promptParts?.deliveredMasterAgents !== undefined) {
+                      appliedMasterAgentsBySession.set(
+                        context.nativeThreadId,
+                        promptParts.deliveredMasterAgents,
+                      );
+                      yield* Ref.update(deliveredMasterAgentsOverride, (current) => {
+                        const updated = new Set(current);
+                        updated.add(context.nativeThreadId);
+                        return updated;
+                      });
+                    }
                     if (
                       !context.interrupted &&
                       !(context.finalized && context.finalizedStatus !== "completed")
@@ -12653,7 +12707,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 turnInput.runtimePolicy,
               ) === true
             ) {
-              yield* Ref.set(runtimeRestartRequired, true);
+              const preserveBackgroundWork =
+                flavor.backgroundTasksEndWithProcess === true &&
+                (yield* sessionHasPendingBackgroundWork);
+              if (!preserveBackgroundWork) {
+                yield* Ref.set(runtimeRestartRequired, true);
+              }
             }
             const restartAfterInterrupt = yield* restartRuntimeAfterTeardownIfRequired(
               turnInput.threadId,
@@ -14479,6 +14538,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     acpMcpActivation(mcpContext),
                     forkMeta,
                   );
+                  const inheritedMasterAgents = appliedMasterAgentsBySession.get(sourceSessionId);
+                  if (inheritedMasterAgents !== undefined) {
+                    appliedMasterAgentsBySession.set(forked.sessionId, inheritedMasterAgents);
+                  }
                   rememberTerminalEnvironment(
                     forked.sessionId,
                     yield* readMcpContext(forkInput.targetThreadId),
