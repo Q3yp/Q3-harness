@@ -10,10 +10,10 @@ import {
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
+import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { Text, View } from "nitro-ui-renderer";
 
 import {
   preferencesAtom,

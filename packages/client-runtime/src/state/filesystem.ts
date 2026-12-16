@@ -15,7 +15,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom } from "effect/reactivity";
 
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import {
@@ -53,7 +53,7 @@ export function resolveFilesystemReadAccess(
     readonly session: SessionGrantInput | null;
     readonly sessionError: string | null;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   if (input.sessionError !== null) {
     return { canReadFiles: false, isPending: false, error: input.sessionError };

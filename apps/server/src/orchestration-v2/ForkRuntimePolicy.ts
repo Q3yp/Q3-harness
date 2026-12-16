@@ -36,9 +36,9 @@ export const acquireForkRuntimePolicyServices = Effect.gen(function* () {
 });
 
 export interface ForkRuntimePolicyFields {
-  readonly masterAssistant?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["masterAssistant"];
-  readonly masterAttachments?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["masterAttachments"];
-  readonly agentWorkspaces?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["agentWorkspaces"];
+  readonly masterAssistant?: ProviderAdapter.ProviderAdapterRuntimePolicy["masterAssistant"];
+  readonly masterAttachments?: ProviderAdapter.ProviderAdapterRuntimePolicy["masterAttachments"];
+  readonly agentWorkspaces?: ProviderAdapter.ProviderAdapterRuntimePolicy["agentWorkspaces"];
 }
 
 export const resolveForkRuntimePolicyFields = Effect.fn("ForkRuntimePolicy.resolve")(

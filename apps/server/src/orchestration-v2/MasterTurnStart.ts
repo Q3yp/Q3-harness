@@ -101,7 +101,7 @@ export const prepareMasterTurnContext = Effect.fn("MasterTurnStart.prepareContex
     readonly sideChatKind: string | undefined;
     readonly sideChatContext: string;
     readonly runtimePolicy: Pick<
-      ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+      ProviderAdapter.ProviderAdapterRuntimePolicy,
       "cwd" | "masterAssistant"
     >;
     readonly compact: boolean;

@@ -13,11 +13,10 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { useContext, useState } from "react";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 import {
   groupMasterDerivedThreads,
   selectMasterDerivedThreads,
@@ -31,6 +30,7 @@ import { buildThreadRouteParams } from "~/threadRoutes";
 import { useNewThreadHandler } from "./useHandleNewThread";
 
 function useMasterAssistantBase() {
+  const m = useMessages();
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const projects = useProjects();

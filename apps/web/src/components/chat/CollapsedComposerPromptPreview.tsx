@@ -4,6 +4,8 @@ import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSk
 import type { EnvironmentId, ServerProviderSkill } from "@t3tools/contracts";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { msg, useMessages } from "gt-react";
 import { fileDisplayName } from "@t3tools/shared/path";
 import {
   CircleDashedIcon,
@@ -15,7 +17,7 @@ import {
   QuoteIcon,
   TerminalIcon,
 } from "lucide-react";
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 
 import { splitPromptIntoComposerSegments } from "~/composer-editor-mentions";
 import { composerFileNeedsReattach } from "~/composerDraftStore";
@@ -57,19 +59,6 @@ function resolvedContextRecord(
   return entry;
 }
 
-function segmentsWithOffsets(prompt: string) {
-  const result: Array<{
-    readonly segment: ReturnType<typeof splitPromptIntoComposerSegments>[number];
-    readonly offset: number;
-  }> = [];
-  let offset = 0;
-  for (const segment of splitPromptIntoComposerSegments(prompt)) {
-    result.push({ segment, offset });
-    offset += segment.type === "text" ? segment.text.length : segment.source.length;
-  }
-  return result;
-}
-
 /**
  * The draft as the editor's chips, drawn inert: the collapsed row is a single button that
  * expands the composer, so these chips carry no popovers, links or focus stops.
@@ -82,7 +71,18 @@ export function CollapsedComposerPromptPreview(props: {
   theme: Theme;
 }) {
   const presetNames = useAtomValue(modelPresetNamesAtom(props.environmentId ?? ""));
-  return segmentsWithOffsets(props.prompt).map(({ segment, offset: key }) => {
+  return renderSegments(props, useMessages(), presetNames);
+}
+
+function renderSegments(
+  props: Parameters<typeof CollapsedComposerPromptPreview>[0],
+  m: ReturnType<typeof useMessages>,
+  presetNames: ReadonlySet<string>,
+): ReactNode[] {
+  let offset = 0;
+  return splitPromptIntoComposerSegments(props.prompt).map((segment) => {
+    const key = offset;
+    offset += segment.type === "text" ? segment.text.length : segment.source.length;
     switch (segment.type) {
       case "text":
         return segment.text;
@@ -137,7 +137,11 @@ export function CollapsedComposerPromptPreview(props: {
             key={key}
             kind={entry.kind}
             icon={CONTEXT_REFERENCE_ICONS[entry.kind](segment.label, props.theme)}
-            label={segment.label}
+            label={
+              entry.kind === "file" && voiceMessageDuration(entry.record) !== null
+                ? m(msg("Voice"))
+                : segment.label
+            }
           />
         ) : (
           <ContextChipShell

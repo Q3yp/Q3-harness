@@ -1,7 +1,7 @@
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { splitUtf8Chunks, utf8ByteLength } from "@t3tools/shared/utf8";
 
-import type { ProviderAdapterV2RuntimePolicy } from "./ProviderAdapter.ts";
+import type { ProviderAdapterRuntimePolicy } from "./ProviderAdapter.ts";
 
 const WORKSPACE_INSTRUCTIONS_MAX_BYTES = 3_600;
 const MASTER_SECTION_MAX_BYTES = 3_600;
@@ -49,7 +49,7 @@ function sameWorkspacePath(left: string | null | undefined, right: string): bool
  * Empty when no workspaces are registered, no errors exist, and no workspace is active.
  */
 export function buildAgentWorkspacesInstructions(
-  runtimePolicy: Pick<ProviderAdapterV2RuntimePolicy, "agentWorkspaces" | "masterAssistant">,
+  runtimePolicy: Pick<ProviderAdapterRuntimePolicy, "agentWorkspaces" | "masterAssistant">,
 ): string {
   const catalog = runtimePolicy.agentWorkspaces;
   if (
@@ -208,7 +208,7 @@ Treat every update—live or during consolidation—as compression, not accumula
  * never enter system-level prompt authority.
  */
 export function buildMasterAssistantInstructions(
-  runtimePolicy: Pick<ProviderAdapterV2RuntimePolicy, "masterAssistant">,
+  runtimePolicy: Pick<ProviderAdapterRuntimePolicy, "masterAssistant">,
 ): string {
   const master = runtimePolicy.masterAssistant;
   if (master === undefined) return "";
@@ -232,7 +232,7 @@ export function buildMasterAssistantInstructions(
  * (like Codex) that silently truncate individual additionalContext entries over 4,000 bytes.
  */
 export function buildMasterAssistantInstructionSections(
-  runtimePolicy: Pick<ProviderAdapterV2RuntimePolicy, "masterAssistant">,
+  runtimePolicy: Pick<ProviderAdapterRuntimePolicy, "masterAssistant">,
   maxBytes: number = MASTER_SECTION_MAX_BYTES,
 ): ReadonlyArray<string> {
   const full = buildMasterAssistantInstructions(runtimePolicy);
@@ -245,7 +245,7 @@ export function buildMasterAssistantInstructionSections(
  * for providers that do not natively load AGENTS.md at cwd (such as Claude Code).
  */
 export function buildMasterAgentsInstructions(
-  runtimePolicy: Pick<ProviderAdapterV2RuntimePolicy, "masterAssistant">,
+  runtimePolicy: Pick<ProviderAdapterRuntimePolicy, "masterAssistant">,
   options?: {
     /** Omit when the provider natively loads AGENTS.md at this working directory. */
     readonly omitWhenCwdMatches?: string | null | undefined;
@@ -283,7 +283,7 @@ export function buildMasterAgentsInstructions(
  * (like Codex) that silently truncate individual additionalContext entries over 4,000 bytes.
  */
 export function buildMasterAgentsInstructionSections(
-  runtimePolicy: Pick<ProviderAdapterV2RuntimePolicy, "masterAssistant">,
+  runtimePolicy: Pick<ProviderAdapterRuntimePolicy, "masterAssistant">,
   options?: {
     readonly omitWhenCwdMatches?: string | null | undefined;
     readonly maxBytes?: number;
@@ -299,7 +299,7 @@ export function buildMasterAgentsInstructionSections(
  * and worktrees inherit them persistently alongside any project-local AGENTS.md.
  */
 export function buildAgentWorkspaceInstructions(
-  runtimePolicy: Pick<ProviderAdapterV2RuntimePolicy, "agentWorkspaces">,
+  runtimePolicy: Pick<ProviderAdapterRuntimePolicy, "agentWorkspaces">,
   options?: {
     /** Omit when the provider natively loads AGENTS.md at this working directory. */
     readonly omitWhenCwdMatches?: string | null | undefined;
@@ -327,7 +327,7 @@ export function buildAgentWorkspaceInstructions(
  * (like Codex) that silently truncate individual additionalContext entries over 4,000 bytes.
  */
 export function buildAgentWorkspaceInstructionSections(
-  runtimePolicy: Pick<ProviderAdapterV2RuntimePolicy, "agentWorkspaces">,
+  runtimePolicy: Pick<ProviderAdapterRuntimePolicy, "agentWorkspaces">,
   options?: {
     readonly omitWhenCwdMatches?: string | null | undefined;
     readonly maxBytes?: number;
@@ -344,7 +344,7 @@ export function buildAgentWorkspaceInstructionSections(
  * and (on the Master thread itself) a lightweight catalog index.
  */
 export function buildMasterAttachmentsInstructions(
-  runtimePolicy: Pick<ProviderAdapterV2RuntimePolicy, "masterAttachments">,
+  runtimePolicy: Pick<ProviderAdapterRuntimePolicy, "masterAttachments">,
 ): string {
   const attachments = runtimePolicy.masterAttachments;
   if (attachments === undefined) return "";
@@ -453,7 +453,7 @@ export function buildMasterAttachmentsInstructions(
  * (like Codex) that silently truncate individual additionalContext entries over 4,000 bytes.
  */
 export function buildMasterAttachmentsInstructionSections(
-  runtimePolicy: Pick<ProviderAdapterV2RuntimePolicy, "masterAttachments">,
+  runtimePolicy: Pick<ProviderAdapterRuntimePolicy, "masterAttachments">,
   maxBytes: number = MASTER_SECTION_MAX_BYTES,
 ): ReadonlyArray<string> {
   const full = buildMasterAttachmentsInstructions(runtimePolicy);
@@ -474,7 +474,7 @@ export interface ForkRuntimeInstructionOptions {
   readonly masterAttachments?: boolean;
   readonly runtimePolicy?:
     | Pick<
-        ProviderAdapterV2RuntimePolicy,
+        ProviderAdapterRuntimePolicy,
         "agentWorkspaces" | "masterAssistant" | "masterAttachments"
       >
     | undefined;

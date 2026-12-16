@@ -4,7 +4,7 @@ import {
   buildForkRuntimeInstructionParts,
   type ForkRuntimeInstructionOptions,
 } from "./forkRuntimeInstructions.ts";
-import type { ProviderAdapterV2RuntimePolicy } from "./ProviderAdapter.ts";
+import type { ProviderAdapterRuntimePolicy } from "./ProviderAdapter.ts";
 
 export {
   buildAgentWorkspaceInstructions,
@@ -46,7 +46,7 @@ export function buildRuntimeInstructions(
     /** Adds the folder list of a multi-folder thread and the Agent Workspaces catalog. */
     readonly runtimePolicy?:
       | Pick<
-          ProviderAdapterV2RuntimePolicy,
+          ProviderAdapterRuntimePolicy,
           "cwd" | "workspace" | "agentWorkspaces" | "masterAssistant" | "masterAttachments"
         >
       | undefined;
@@ -107,7 +107,7 @@ const folderPath = (value: string) =>
 
 /** Lists a multi-folder thread's folders. Empty for single-folder threads, so their text is unchanged. */
 export function buildWorkspaceInstructions(
-  runtimePolicy: Pick<ProviderAdapterV2RuntimePolicy, "cwd" | "workspace">,
+  runtimePolicy: Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspace">,
 ): string {
   const workspace = runtimePolicy.workspace;
   if (workspace === undefined || workspace.folders.length === 0) return "";

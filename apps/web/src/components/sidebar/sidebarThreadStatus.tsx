@@ -150,6 +150,7 @@ export function resolveSidebarTopStatus(
 
 const STATUS_PRIORITY: Readonly<Record<ThreadListStatus, number>> = {
   approval: 9,
+  action: 8,
   input: 8,
   request: 7,
   preparing: 6,

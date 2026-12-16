@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 import {
   applyModelPresetEffortDelta,
   resolveComposerPromptModelPresets,
@@ -21,7 +21,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { formatModelPresetSwitchLabel } from "../../modelPresets";
 import { isProviderInstancePickerReady, type ProviderInstanceEntry } from "../../providerInstances";
 import { getProviderModelCapabilities } from "../../providerModels";
@@ -54,6 +54,7 @@ export function resolveComposerPresetForSend(input: {
 function resolveReadyPresetProvider(
   providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>,
   preset: ModelPreset,
+  resolve: MessageResolver = mSource,
 ):
   | { readonly ok: true; readonly providerEntry: ProviderInstanceEntry }
   | { readonly ok: false; readonly warning: PresetSendWarning } {
@@ -64,8 +65,8 @@ function resolveReadyPresetProvider(
     return {
       ok: false,
       warning: {
-        title: m(msg("Model preset unavailable")),
-        description: m(
+        title: resolve(msg("Model preset unavailable")),
+        description: resolve(
           msg`The provider for preset ${{ name: preset.name }} is currently unavailable.`,
         ),
       },
@@ -81,17 +82,21 @@ export function validateSubagentPresetSend(input: {
   readonly taskText: string;
   readonly preset: ModelPreset;
   readonly providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
+  readonly resolve?: MessageResolver;
 }): PresetSendWarning | null {
+  const resolve = input.resolve ?? mSource;
   if (!input.isServerThread || input.activeMessageCount === 0) {
     return {
-      title: m(msg("Start this thread first")),
-      description: m(msg("Send a message in this thread before starting a subagent with ^preset.")),
+      title: resolve(msg("Start this thread first")),
+      description: resolve(
+        msg("Send a message in this thread before starting a subagent with ^preset."),
+      ),
     };
   }
   if (input.hasNonTextContent) {
     return {
-      title: m(msg("Subagent messages support text only")),
-      description: m(
+      title: resolve(msg("Subagent messages support text only")),
+      description: resolve(
         msg(
           "Remove attachments, replies, or attached context before starting a subagent with ^preset.",
         ),
@@ -100,11 +105,15 @@ export function validateSubagentPresetSend(input: {
   }
   if (input.taskText.length === 0) {
     return {
-      title: m(msg("Add a message for the subagent")),
-      description: m(msg("Write instructions after ^preset to send to the subagent.")),
+      title: resolve(msg("Add a message for the subagent")),
+      description: resolve(msg("Write instructions after ^preset to send to the subagent.")),
     };
   }
-  const providerCheck = resolveReadyPresetProvider(input.providerInstanceEntries, input.preset);
+  const providerCheck = resolveReadyPresetProvider(
+    input.providerInstanceEntries,
+    input.preset,
+    resolve,
+  );
   return providerCheck.ok ? null : providerCheck.warning;
 }
 
@@ -178,6 +187,7 @@ export function resolvePresetSwitchTurnConfig(input: {
 export function warnIfSubagentPresetInQueuedEdit(
   promptAtSend: string,
   presets: ReadonlyArray<ModelPreset>,
+  resolve: MessageResolver = mSource,
 ): boolean {
   if (resolveComposerPromptModelPresets(promptAtSend, presets).kind !== "subagent") {
     return false;
@@ -185,8 +195,8 @@ export function warnIfSubagentPresetInQueuedEdit(
   toastManager.add(
     stackedThreadToast({
       type: "warning",
-      title: m(msg("Queued message not updated")),
-      description: m(
+      title: resolve(msg("Queued message not updated")),
+      description: resolve(
         msg("A queued message can't launch a subagent. Remove the leading ^preset to save it."),
       ),
     }),
@@ -260,8 +270,8 @@ export async function executeSubagentPresetSend(input: {
   if (subagentResult._tag === "Failure") {
     if (isAtomCommandInterrupted(subagentResult)) return;
     const message =
-      thrownErrorMessage(squashAtomCommandFailure(subagentResult), m) ??
-      m(msg("Failed to start subagent."));
+      thrownErrorMessage(squashAtomCommandFailure(subagentResult), mSource) ??
+      mSource(msg("Failed to start subagent."));
     input.setThreadError(input.threadId, message);
     return;
   }
@@ -304,8 +314,8 @@ export async function executePresetOnlyModelSwitch(input: {
     if (switchResult._tag === "Failure") {
       if (isAtomCommandInterrupted(switchResult)) return;
       const message =
-        thrownErrorMessage(squashAtomCommandFailure(switchResult), m) ??
-        m(msg("Failed to switch model."));
+        thrownErrorMessage(squashAtomCommandFailure(switchResult), mSource) ??
+        mSource(msg("Failed to switch model."));
       input.setThreadError(input.threadId, message);
       return;
     }
@@ -321,7 +331,7 @@ export async function executePresetOnlyModelSwitch(input: {
   input.clearDraftPromptAndCursor();
   toastManager.add({
     type: "success",
-    title: m(msg`Switched model to ${{ name: input.switchedLabel }}`),
+    title: mSource(msg`Switched model to ${{ name: input.switchedLabel }}`),
     timeout: 3_000,
   });
 }

@@ -11,7 +11,7 @@ import { useComposerDraftStore } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { randomUUID } from "~/lib/utils";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
-import { useProject, useQuietThreadShell } from "../../state/entities";
+import { readThreadShell, useProject, useThreadWorkspace } from "../../state/entities";
 import { readEnvironmentScope } from "../../state/session";
 import { terminalEnvironment } from "../../state/terminal";
 import { useKnownTerminalSessions } from "../../state/terminalSessions";
@@ -31,19 +31,18 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
   const openTerminalCommand = useAtomCommand(terminalEnvironment.open, "terminal open");
   const writeTerminal = useAtomCommand(terminalEnvironment.write, "terminal write");
   const closeTerminalCommand = useAtomCommand(terminalEnvironment.close, "terminal close");
-  const serverThread = useQuietThreadShell(threadRef);
+  const serverWorkspace = useThreadWorkspace(threadRef);
   const draftThread = useComposerDraftStore((store) =>
     threadRef ? store.getDraftThreadByRef(threadRef) : null,
   );
-  const projectRef = serverThread
-    ? scopeProjectRef(serverThread.environmentId, serverThread.projectId)
-    : draftThread
-      ? scopeProjectRef(draftThread.environmentId, draftThread.projectId)
-      : null;
+  const projectRef =
+    threadRef && serverWorkspace
+      ? scopeProjectRef(threadRef.environmentId, serverWorkspace.projectId)
+      : draftThread
+        ? scopeProjectRef(draftThread.environmentId, draftThread.projectId)
+        : null;
   const project = useProject(projectRef);
-  const threadWorktreePath = serverThread?.worktreePath ?? draftThread?.worktreePath ?? null;
-  const threadActiveWorkspacePath =
-    serverThread?.activeWorkspace?.path ?? draftThread?.activeWorkspace?.path ?? null;
+  const threadWorktreePath = serverWorkspace?.worktreePath ?? draftThread?.worktreePath ?? null;
   const knownSessions = useKnownTerminalSessions({
     environmentId: threadRef?.environmentId ?? null,
     threadId: threadRef?.threadId ?? null,
@@ -75,18 +74,22 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
     return nextTerminalId([...ids], canReuse ? undefined : randomUUID());
   };
 
-  const defaultLaunchLocation = (): TerminalLaunchLocation | null =>
-    project
-      ? {
-          cwd:
-            threadActiveWorkspacePath ??
-            projectScriptCwd({
-              project: { cwd: project.workspaceRoot },
-              worktreePath: threadWorktreePath,
-            }),
-          worktreePath: threadActiveWorkspacePath ? null : threadWorktreePath,
-        }
-      : null;
+  const defaultLaunchLocation = (): TerminalLaunchLocation | null => {
+    if (!project) return null;
+    const threadActiveWorkspacePath =
+      (threadRef ? readThreadShell(threadRef)?.activeWorkspace?.path : null) ??
+      draftThread?.activeWorkspace?.path ??
+      null;
+    return {
+      cwd:
+        threadActiveWorkspacePath ??
+        projectScriptCwd({
+          project: { cwd: project.workspaceRoot },
+          worktreePath: threadWorktreePath,
+        }),
+      worktreePath: threadActiveWorkspacePath ? null : threadWorktreePath,
+    };
+  };
 
   /** place mounts the destination before the server open resolves. */
   const launchTerminal = (input: {
