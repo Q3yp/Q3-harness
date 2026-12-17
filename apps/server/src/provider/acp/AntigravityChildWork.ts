@@ -385,6 +385,7 @@ const TranscriptLine = Schema.Struct({
   content: Schema.optional(Schema.String),
   error: Schema.optional(Schema.String),
   model: Schema.optional(Schema.String),
+  truncated_fields: Schema.optional(Schema.Array(Schema.String)),
   tool_calls: Schema.optional(
     Schema.Array(Schema.Struct({ name: Schema.String, args: Schema.optional(Schema.Unknown) })),
   ),
@@ -746,6 +747,164 @@ function transcriptToolCallToAcpState(input: {
   };
 }
 
+const COMPACT_TRUNCATION_MARKER = /(?:^|\r?\n)<truncated \d+ (?:bytes|lines)>(?:\r?\n|$)/u;
+const SWARM_ASSIGNMENT_HEADER =
+  /^You have just started\. Your assignment \(recorded on the board as #[^)]+\):\s*/u;
+const ASSIGNED_SLICE_PREFIX = /^Assigned slice:\s*/u;
+const TOOL_TEXT_TRUNCATED_PREFIX = "[Earlier output truncated]\n\n";
+
+function parseTranscriptSteps(contents: string): ReadonlyArray<TranscriptStep> {
+  return contents.split("\n").flatMap((line) => {
+    const decoded = decodeTranscriptLine(line);
+    return Option.isSome(decoded) ? [decoded.value] : [];
+  });
+}
+
+function splitParagraphs(text: string): ReadonlyArray<string> {
+  return text
+    .split(/\r?\n\r?\n/u)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+}
+
+function allParagraphsIn(chunk: string, haystack: string): boolean {
+  const parts = splitParagraphs(chunk);
+  return parts.length > 0 && parts.every((part) => haystack.includes(part));
+}
+
+function unwrapOpeningSystemMessage(content: string): string {
+  const openTag = "<SYSTEM_MESSAGE>";
+  for (
+    let open = content.indexOf(openTag);
+    open !== -1;
+    open = content.indexOf(openTag, open + 1)
+  ) {
+    let start = open + openTag.length;
+    let sawNewline = false;
+    while (start < content.length && /\s/u.test(content[start]!)) {
+      if (content[start] === "\n") sawNewline = true;
+      start += 1;
+    }
+    if (!sawNewline || !content.startsWith("[Message]", start)) continue;
+    const contentMarker = " content=";
+    const contentIndex = content.indexOf(contentMarker, start);
+    if (contentIndex === -1) break;
+    const bodyStart = contentIndex + contentMarker.length;
+    const close = content.lastIndexOf("</SYSTEM_MESSAGE>");
+    return content.slice(bodyStart, close > bodyStart ? close : undefined).trim();
+  }
+  const trimmed = content.trim();
+  if (trimmed.startsWith("[Message]")) {
+    const contentMarker = " content=";
+    const contentIndex = trimmed.indexOf(contentMarker);
+    if (contentIndex !== -1) return trimmed.slice(contentIndex + contentMarker.length).trim();
+  }
+  if (trimmed.startsWith("<USER_REQUEST")) {
+    const openEnd = trimmed.indexOf(">");
+    if (openEnd !== -1) {
+      const closeStart = trimmed.lastIndexOf("</USER_REQUEST>");
+      return trimmed.slice(openEnd + 1, closeStart > openEnd ? closeStart : undefined).trim();
+    }
+  }
+  return trimmed;
+}
+
+function stripSwarmOpeningPrefix(text: string): {
+  readonly text: string;
+  readonly hasAssignedSlice: boolean;
+} {
+  const withoutIntro = text.replace(SWARM_ASSIGNMENT_HEADER, "").trimStart();
+  const hasAssignedSlice = ASSIGNED_SLICE_PREFIX.test(withoutIntro);
+  const body = hasAssignedSlice
+    ? withoutIntro.replace(ASSIGNED_SLICE_PREFIX, "").trimStart()
+    : withoutIntro;
+  return { text: body.trim(), hasAssignedSlice };
+}
+
+function headMatchesCappedPrompt(
+  head: string,
+  hasAssignedSlice: boolean,
+  cappedHead: string,
+  headIsTruncated: boolean,
+): boolean {
+  const matches = (candidate: string) =>
+    candidate.startsWith(cappedHead) || (headIsTruncated && cappedHead.startsWith(candidate));
+  if (matches(head)) return true;
+  if (!hasAssignedSlice) return false;
+  // Swarm runtime orders `Assigned slice: <task>` before `<brief>`, whereas launchPrompt starts with `<brief>`.
+  for (const match of head.matchAll(/\r?\n\r?\n/gu)) {
+    const suffix = head.slice(match.index + match[0].length).trimStart();
+    if (suffix.length > 0 && matches(suffix)) return true;
+  }
+  return headIsTruncated ? allParagraphsIn(head, cappedHead) : allParagraphsIn(cappedHead, head);
+}
+
+/**
+ * Matches an opening `SYSTEM_MESSAGE` against the launch prompt, accounting for compact
+ * `transcript.jsonl` middle truncation (`\n<truncated N bytes|lines>\n`), tail-capped `…` prompts,
+ * and `boundAntigravityToolText` head-cut prompts.
+ */
+function matchesLaunchPrompt(step: TranscriptStep, launchPrompt: string): boolean {
+  const content = step.content ?? "";
+  if (content === "") return false;
+  if (allParagraphsIn(launchPrompt, content)) return true;
+
+  const body = unwrapOpeningSystemMessage(content);
+  const cappedHead = launchPrompt.endsWith("…")
+    ? launchPrompt
+        .slice(0, -1)
+        .replace(/[\uD800-\uDBFF]$/u, "")
+        .trimEnd()
+    : undefined;
+  const cutTail = launchPrompt.startsWith(TOOL_TEXT_TRUNCATED_PREFIX)
+    ? launchPrompt
+        .slice(TOOL_TEXT_TRUNCATED_PREFIX.length)
+        .replace(/^[\uDC00-\uDFFF]/u, "")
+        .trimStart()
+    : undefined;
+
+  const truncatedParts = body.split(COMPACT_TRUNCATION_MARKER);
+  if (truncatedParts.length === 1) {
+    const { text: strippedBody, hasAssignedSlice } = stripSwarmOpeningPrefix(body);
+    if (
+      cappedHead !== undefined &&
+      cappedHead.length > 0 &&
+      headMatchesCappedPrompt(strippedBody, hasAssignedSlice, cappedHead, false)
+    ) {
+      return true;
+    }
+    if (cutTail !== undefined && cutTail.length > 0) {
+      return strippedBody.endsWith(cutTail) || allParagraphsIn(cutTail, strippedBody);
+    }
+    return false;
+  }
+
+  const { text: head, hasAssignedSlice } = stripSwarmOpeningPrefix(truncatedParts[0] ?? "");
+  const tail = (truncatedParts.at(-1) ?? "").trim();
+  if (head === "" && tail === "") return false;
+
+  if (
+    (head === "" || allParagraphsIn(head, launchPrompt)) &&
+    (tail === "" || allParagraphsIn(tail, launchPrompt))
+  ) {
+    return true;
+  }
+  if (
+    cappedHead !== undefined &&
+    cappedHead.length > 0 &&
+    head !== "" &&
+    headMatchesCappedPrompt(head, hasAssignedSlice, cappedHead, true)
+  ) {
+    return true;
+  }
+  if (cutTail !== undefined && cutTail.length > 0 && tail !== "") {
+    if (cutTail.endsWith(tail) || tail.endsWith(cutTail) || allParagraphsIn(tail, cutTail)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Index of the last step of the runtime's opening system messages that end with the launch prompt
  * the view already shows, or -1. A swarm worker's prompt arrives after a board-wake notice, and the
@@ -754,16 +913,11 @@ function transcriptToolCallToAcpState(input: {
 function openingEnvelopeEnd(steps: ReadonlyArray<TranscriptStep>, launchPrompt: string): number {
   if (steps[0]?.step_index !== 0) return -1;
   if (launchPrompt === "") return steps[0].type === "SYSTEM_MESSAGE" ? 0 : -1;
-  const parts = launchPrompt
-    .split("\n\n")
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0);
   for (let index = 0; index < steps.length; index += 1) {
     const step = steps[index]!;
     if (step.type === "CHECKPOINT") continue;
     if (step.type !== "SYSTEM_MESSAGE") return -1;
-    const content = step.content ?? "";
-    if (parts.every((part) => content.includes(part))) return index;
+    if (matchesLaunchPrompt(step, launchPrompt)) return index;
   }
   return -1;
 }
@@ -784,10 +938,7 @@ export function transcriptToSubagentEntries(
     readonly truncated?: boolean | undefined;
   },
 ): ReadonlyArray<AcpSubagentTranscriptEntry> {
-  const steps = contents.split("\n").flatMap((line) => {
-    const decoded = decodeTranscriptLine(line);
-    return Option.isSome(decoded) ? [decoded.value] : [];
-  });
+  const steps = parseTranscriptSteps(contents);
   const prefix = options.childPrefix ?? "";
   const label = options.childLabel?.trim() || undefined;
   const finalize = options.finalize === true;
@@ -950,33 +1101,22 @@ function transcriptSteps(
   contents: string,
   prompt: string,
 ): ReadonlyArray<OrchestrationV2NativeChildStep> {
+  const steps = parseTranscriptSteps(contents);
   const launchPrompt = prompt.trim();
-  return contents.split("\n").flatMap((line) =>
-    Option.match(decodeTranscriptLine(line), {
-      onNone: () => [],
-      onSome: (step) =>
-        step.step_index === 0 &&
-        step.type === "SYSTEM_MESSAGE" &&
-        launchPrompt !== "" &&
-        step.content?.includes(launchPrompt) === true
-          ? []
-          : [
-              {
-                index: step.step_index,
-                type: step.type,
-                status: step.status ?? null,
-                text:
-                  step.content !== undefined || step.error !== undefined
-                    ? capText(step.content ?? step.error ?? "", STEP_TEXT_CAP)
-                    : null,
-                toolCalls: (step.tool_calls ?? []).map((call) => ({
-                  name: call.name,
-                  input: capText(JSON.stringify(toolArguments(call.args)), TOOL_INPUT_CAP),
-                })),
-              },
-            ],
-    }),
-  );
+  const openingEnd = launchPrompt === "" ? -1 : openingEnvelopeEnd(steps, launchPrompt);
+  return steps.slice(openingEnd + 1).map((step) => ({
+    index: step.step_index,
+    type: step.type,
+    status: step.status ?? null,
+    text:
+      step.content !== undefined || step.error !== undefined
+        ? capText(step.content ?? step.error ?? "", STEP_TEXT_CAP)
+        : null,
+    toolCalls: (step.tool_calls ?? []).map((call) => ({
+      name: call.name,
+      input: capText(JSON.stringify(toolArguments(call.args)), TOOL_INPUT_CAP),
+    })),
+  }));
 }
 
 /** Reads the tail of the transcript at the named child's own unlinked profile path. */

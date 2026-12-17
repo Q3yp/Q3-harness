@@ -17,7 +17,7 @@ import {
   readAntigravitySubagentTranscript,
   transcriptToSubagentEntries,
 } from "./AntigravityChildWork.ts";
-import { sanitizeAntigravityToolPayload } from "./AntigravityProtocol.ts";
+import { boundAntigravityToolText, sanitizeAntigravityToolPayload } from "./AntigravityProtocol.ts";
 import {
   autoApproved,
   CHILD,
@@ -1220,6 +1220,270 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     });
     expect(entries.map((entry) => entry.kind)).toEqual(["assistant_message"]);
   });
+
+  it.effect(
+    "skips middle-truncated long invoke_subagent opening prompts while preserving follow-up messages",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const headParagraph = `Audit the repository thoroughly.\n\nSection 1: ${"alpha ".repeat(260)}mid-cut-head`;
+        const middleParagraph = `Section 2: ${"beta ".repeat(560)}elided-section`;
+        const tailParagraph = `mid-cut-tail ${"gamma ".repeat(240)}\n\nReport concise findings.`;
+        const fullPrompt = `${headParagraph}\n\n${middleParagraph}\n\n${tailParagraph}`;
+        expect(fullPrompt.length).toBeGreaterThan(4_096);
+
+        // Compact transcript.jsonl slices through the middle of long content fields.
+        const compactPrompt = `${fullPrompt.slice(0, 1_500)}\n<truncated 2840 bytes>\n${fullPrompt.slice(-1_400)}`;
+        const envelope = (sender: string, body: string) =>
+          `The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-16T08:00:00Z sender=${sender} priority=MESSAGE_PRIORITY_HIGH content=${body}\n</SYSTEM_MESSAGE>`;
+        const transcript = [
+          {
+            step_index: 0,
+            source: "SYSTEM",
+            type: "SYSTEM_MESSAGE",
+            status: "DONE",
+            created_at: "2026-12-16T08:00:00Z",
+            content: envelope(ROOT, compactPrompt),
+            truncated_fields: ["content"],
+          },
+          {
+            step_index: 1,
+            source: "MODEL",
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-12-16T08:00:02Z",
+            content: "Initial pass complete.",
+          },
+          {
+            step_index: 2,
+            source: "SYSTEM",
+            type: "SYSTEM_MESSAGE",
+            status: "DONE",
+            created_at: "2026-12-16T08:00:05Z",
+            content: envelope(ROOT, "Also verify edge cases in tests."),
+          },
+          {
+            step_index: 3,
+            source: "MODEL",
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-12-16T08:00:08Z",
+            content: "Edge cases verified.",
+          },
+        ]
+          .map((line) => JSON.stringify(line))
+          .join("\n");
+
+        for (const prompt of [
+          fullPrompt,
+          `${fullPrompt.slice(0, 3_000)}…`,
+          `${fullPrompt.slice(0, 600)}…`,
+          boundAntigravityToolText(fullPrompt, 3_500),
+        ]) {
+          const entries = transcriptToSubagentEntries(transcript, { prompt, finalize: true });
+          expect(entries.map((entry) => entry.kind)).toEqual([
+            "assistant_message",
+            "user_message",
+            "assistant_message",
+          ]);
+          expect(entries.some((entry) => entry.itemId === "step:0:user")).toBe(false);
+          expect(entries[1]?.kind === "user_message" && entries[1].text).toBe(
+            "Also verify edge cases in tests.",
+          );
+        }
+
+        // Verify `transcriptSteps` (via `readAntigravityChildWork`) skips the truncated step 0 too.
+        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-long-open-" });
+        const write = (segments: ReadonlyArray<string>, body: string) => {
+          const file = path.join(profile, "antigravity-acp", "brain", ...segments);
+          return fs
+            .makeDirectory(path.dirname(file), { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(file, body)));
+        };
+        yield* write(
+          [ROOT, ".system_generated", "subagents", `${CHILD}.json`],
+          JSON.stringify({ conversationId: CHILD, subagentDescriptor: { role: "Auditor" } }),
+        );
+        yield* write(
+          [CHILD, ".system_generated", "messages", "launch.json"],
+          JSON.stringify({
+            sender: ROOT,
+            content: fullPrompt,
+            sourceMetadata: {
+              tool: {
+                conversationId: ROOT,
+                toolCall: {
+                  id: "call_long_open",
+                  name: "invoke_subagent",
+                  argumentsJson: JSON.stringify({ Role: "Auditor", Prompt: fullPrompt }),
+                },
+              },
+            },
+          }),
+        );
+        yield* write([CHILD, ".system_generated", "logs", "transcript.jsonl"], `${transcript}\n`);
+
+        const [child] = yield* read(profile, "call_long_open", {
+          title: "Auditor",
+          prompt: fullPrompt,
+        });
+        expect(child?.steps?.map((step) => step.index)).toEqual([1, 2, 3]);
+      }),
+  );
+
+  it.effect(
+    "skips a swarm worker's multi-step opening envelope when its assignment is middle-truncated",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const task = "Fix migration script and PG tests in slice A.";
+        const brief = [
+          `You own Data Migration Review Fixes: ${"details ".repeat(260)}cut-before`,
+          `Middle requirements: ${"clause ".repeat(520)}omitted-middle`,
+          `cut-after ${"verify ".repeat(220)}Post a concise summary mentioning @coordinator.`,
+        ].join("\n\n");
+        expect(brief.length).toBeGreaterThan(4_096);
+
+        const envelope = (sender: string, body: string) =>
+          `The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-16T09:00:00Z sender=${sender} priority=MESSAGE_PRIORITY_HIGH content=${body}\n</SYSTEM_MESSAGE>`;
+        const makeSwarmTranscript = (assignmentBody: string) =>
+          [
+            {
+              step_index: 0,
+              source: "SYSTEM",
+              type: "SYSTEM_MESSAGE",
+              status: "DONE",
+              content: envelope("system", "[swarm] new board message #1"),
+            },
+            {
+              step_index: 1,
+              source: "SYSTEM",
+              type: "SYSTEM_MESSAGE",
+              status: "DONE",
+              content: envelope(ROOT, assignmentBody),
+              truncated_fields: ["content"],
+            },
+            {
+              step_index: 2,
+              source: "MODEL",
+              type: "PLANNER_RESPONSE",
+              status: "DONE",
+              content: "Working on migration fixes.",
+            },
+            {
+              step_index: 3,
+              source: "SYSTEM",
+              type: "SYSTEM_MESSAGE",
+              status: "DONE",
+              content: envelope(ROOT, "@worker-1 please also check cleanup."),
+            },
+            {
+              step_index: 4,
+              source: "MODEL",
+              type: "PLANNER_RESPONSE",
+              status: "DONE",
+              content: "Cleanup verified.",
+            },
+          ]
+            .map((line) => JSON.stringify(line))
+            .join("\n");
+
+        // Task + brief (runtime puts Assigned slice before brief; launchPrompt puts brief before task).
+        const slicedFull = `You have just started. Your assignment (recorded on the board as #12 for @worker-1):\n\nAssigned slice: ${task}\n\n${brief}`;
+        const slicedCompact = `${slicedFull.slice(0, 1_500)}\n<truncated 3120 bytes>\n${slicedFull.slice(-1_400)}`;
+        const slicedTranscript = makeSwarmTranscript(slicedCompact);
+        const [launch] =
+          antigravitySubagentLaunches({
+            action: "add",
+            name: "worker",
+            brief,
+            tasks: [task, "Slice B"],
+          }) ?? [];
+        expect(launch).toBeDefined();
+
+        for (const prompt of [
+          launch!.prompt,
+          `${launch!.prompt.slice(0, 3_000)}…`,
+          boundAntigravityToolText(launch!.prompt, 3_500),
+        ]) {
+          const entries = transcriptToSubagentEntries(slicedTranscript, {
+            prompt,
+            finalize: true,
+          });
+          expect(entries.map((entry) => entry.kind)).toEqual([
+            "assistant_message",
+            "user_message",
+            "assistant_message",
+          ]);
+          expect(entries[1]?.kind === "user_message" && entries[1].text).toBe(
+            "@worker-1 please also check cleanup.",
+          );
+        }
+
+        // Brief-only swarm worker with middle-truncated assignment.
+        const briefOnlyFull = `You have just started. Your assignment (recorded on the board as #12 for @fix-migration):\n\n${brief}`;
+        const briefOnlyCompact = `${briefOnlyFull.slice(0, 1_500)}\n<truncated 3120 bytes>\n${briefOnlyFull.slice(-1_400)}`;
+        const briefOnlyEntries = transcriptToSubagentEntries(
+          makeSwarmTranscript(briefOnlyCompact),
+          { prompt: brief, finalize: true },
+        );
+        expect(briefOnlyEntries.map((entry) => entry.kind)).toEqual([
+          "assistant_message",
+          "user_message",
+          "assistant_message",
+        ]);
+
+        // Verify `transcriptSteps` (via `readAntigravityChildWork`) skips steps 0 and 1 too.
+        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-swarm-open-" });
+        const write = (segments: ReadonlyArray<string>, body: string) => {
+          const file = path.join(profile, "antigravity-acp", "brain", ...segments);
+          return fs
+            .makeDirectory(path.dirname(file), { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(file, body)));
+        };
+        yield* write(
+          [ROOT, ".system_generated", "subagents", `${CHILD}.json`],
+          JSON.stringify({
+            conversationId: CHILD,
+            subagentDescriptor: { role: "Swarm Worker (worker-1)" },
+          }),
+        );
+        yield* write(
+          [CHILD, ".system_generated", "messages", "launch.json"],
+          JSON.stringify({
+            sender: ROOT,
+            content: slicedFull,
+            sourceMetadata: {
+              tool: {
+                conversationId: ROOT,
+                toolCall: {
+                  id: "call_swarm_long",
+                  name: "swarm",
+                  argumentsJson: JSON.stringify({
+                    action: "add",
+                    name: "worker",
+                    brief,
+                    tasks: [task, "Slice B"],
+                  }),
+                },
+              },
+            },
+          }),
+        );
+        yield* write(
+          [CHILD, ".system_generated", "logs", "transcript.jsonl"],
+          `${slicedTranscript}\n`,
+        );
+
+        const [worker] = yield* read(profile, "call_swarm_long", {
+          title: "@worker-1",
+          prompt: launch!.prompt,
+        });
+        expect(worker?.steps?.map((step) => step.index)).toEqual([2, 3, 4]);
+      }),
+  );
 
   it.effect(
     "reads detached agy 1.5 and direct childSessionId transcripts via readAntigravitySubagentTranscript",
