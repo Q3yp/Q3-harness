@@ -142,6 +142,8 @@ export function buildComposerSlashCommandItems(
     readonly offersUsageLimits?: boolean;
     /** T3's `/clear` replaces the provider's, which would clear a session T3 still treats as live. */
     readonly offersFreshSession?: boolean;
+    /** Master's `/new` resets server-side context immediately and unlocks provider switching. */
+    readonly offersResetContext?: boolean;
     readonly offersFork?: boolean;
     readonly offersSideChat?: boolean;
     readonly offersMasterDream?: boolean;
@@ -204,7 +206,15 @@ export function buildComposerSlashCommandItems(
       description: resolve(msg("Fork from the last response")),
     });
   }
-  if (input.offersFreshSession && "clear".includes(query)) {
+  if (input.offersResetContext && "new".includes(query)) {
+    items.push({
+      id: "cmd:new",
+      type: "slash-command",
+      command: "new",
+      label: "/new",
+      description: resolve(msg("Reset Master context and unlock provider switching")),
+    });
+  } else if (input.offersFreshSession && "clear".includes(query)) {
     items.push({
       id: "cmd:clear",
       type: "slash-command",
@@ -217,7 +227,9 @@ export function buildComposerSlashCommandItems(
     const name = command.name.toLowerCase();
     if (!name.includes(query) && !name.normalize("NFC").includes(nfcQuery)) continue;
     if (name === "fork") continue;
-    if (command.name === "clear" && input.offersFreshSession) continue;
+    if (command.name === "clear" && (input.offersFreshSession || input.offersResetContext))
+      continue;
+    if (command.name === "new" && input.offersResetContext) continue;
     if (command.name === "init" && input.offersMasterDream) continue;
     if (command.name === "compact" && !input.hasCompactableConversation) continue;
     if (command.name === USAGE_LIMITS_COMMAND.name && input.offersUsageLimits && !input.hasThread) {
@@ -330,6 +342,7 @@ export function useComposerCommandMenu({
   modelOptions,
   modelProviders,
   onFreshSession,
+  onResetContext,
   onForkLatest,
   offersSideChat = false,
   offersMasterDream = false,
@@ -360,6 +373,8 @@ export function useComposerCommandMenu({
   readonly modelProviders?: ReadonlyArray<ServerProvider>;
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   readonly onFreshSession?: () => void;
+  /** Resets Master context immediately; absent outside Master threads with turns. */
+  readonly onResetContext?: () => void;
   readonly onForkLatest?: ForkLatest | undefined;
   readonly offersSideChat?: boolean;
   readonly offersMasterDream?: boolean;
@@ -472,6 +487,7 @@ export function useComposerCommandMenu({
           offersUsageLimits,
           offersFork: onForkLatest !== undefined,
           offersFreshSession: onFreshSession !== undefined,
+          offersResetContext: onResetContext !== undefined,
           offersSideChat,
           offersMasterDream,
           selectedProviderStatus: selectedProviderStatus
@@ -857,6 +873,11 @@ export function useComposerCommandMenu({
       void onForkLatest(
         () => !!ownerKey && getComposerDraftSnapshot(ownerKey).text === text && clearTrigger(),
       );
+      return;
+    }
+    if (item.type === "slash-command" && item.command === "new" && onResetContext) {
+      clearTrigger();
+      onResetContext();
       return;
     }
     if (item.type === "slash-command" && item.command === "clear" && onFreshSession) {

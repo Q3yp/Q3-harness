@@ -17,7 +17,13 @@ import {
   formatComposerContextHref,
   parseComposerContextHref,
 } from "@t3tools/shared/composerContextReferences";
-import { hasThreadLinks, parseThreadLinkHref } from "@t3tools/shared/threadLinks";
+import {
+  hasThreadLinks,
+  isThreadReplyEmbedLink,
+  parseThreadLinkHref,
+  type ThreadLink,
+  type ThreadReplyEmbed,
+} from "@t3tools/shared/threadLinks";
 import { INLINE_CODE_FILE_LINK_REGEX } from "@t3tools/shared/markdownLinks";
 
 export function enrichedContextLinkPresentation(
@@ -44,12 +50,110 @@ export function enrichedContextLinkPresentation(
 export function enrichedThreadLinkPresentation(
   href: string,
 ): { accent?: string; icon: ContextChipIconRef } | undefined {
-  if (!parseThreadLinkHref(href)) return undefined;
+  const parsed = parseThreadLinkHref(href);
+  if (!parsed) return undefined;
   const presentation = contextChipPresentation("thread");
   return {
     ...(presentation.accent ? { accent: presentation.accent } : {}),
     icon: contextChipIcon(presentation, ""),
   };
+}
+
+export type ThreadReplyEmbedBlock =
+  | {
+      readonly kind: "markdown";
+      readonly markdown: string;
+      readonly sourceOffset: number;
+    }
+  | {
+      readonly kind: "reply-embed";
+      readonly href: string;
+      readonly link: ThreadLink & { readonly embed: ThreadReplyEmbed };
+      readonly label: string | undefined;
+      readonly sourceOffset: number;
+    };
+
+const REPLY_EMBED_LINK_PATTERN =
+  /\[([^\n\]]*)\]\((?:<(t3-thread:\/\/v[12]\/[^\s<>]+)>|(t3-thread:\/\/v[12]\/[^\s)]+))\)|<(t3-thread:\/\/v[12]\/[^\s<>]+)>/g;
+
+/** Splits `t3-thread://...?embed=reply` links outside fenced code blocks into collapsible drawer blocks. */
+export function splitThreadReplyEmbedBlocks(
+  markdown: string,
+): ReadonlyArray<ThreadReplyEmbedBlock> {
+  if (!hasThreadLinks(markdown) || !markdown.includes("embed=reply")) {
+    return [{ kind: "markdown", markdown, sourceOffset: 0 }];
+  }
+
+  const blocks: ThreadReplyEmbedBlock[] = [];
+  const lines = markdown.split(/\r?\n/);
+  let offset = 0;
+  let inFence = false;
+  let fenceChar = "";
+  let fenceLen = 0;
+  let markdownStart = 0;
+  let cursor = 0;
+
+  const flushMarkdown = (end: number) => {
+    if (end > markdownStart) {
+      blocks.push({
+        kind: "markdown",
+        markdown: markdown.slice(markdownStart, end),
+        sourceOffset: markdownStart,
+      });
+    }
+  };
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const lineStart = offset;
+    const lineEnd = lineStart + line.length;
+    const newlineLen = markdown[lineEnd] === "\r" && markdown[lineEnd + 1] === "\n" ? 2 : 1;
+    const nextOffset = i + 1 < lines.length ? lineEnd + newlineLen : markdown.length;
+
+    const trimmed = line.trimStart();
+    const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed);
+    if (fenceMatch) {
+      const marker = fenceMatch[1]!;
+      if (!inFence) {
+        inFence = true;
+        fenceChar = marker[0]!;
+        fenceLen = marker.length;
+      } else if (marker[0] === fenceChar && marker.length >= fenceLen) {
+        inFence = false;
+      }
+      offset = nextOffset;
+      continue;
+    }
+
+    if (!inFence && line.includes("embed=reply")) {
+      REPLY_EMBED_LINK_PATTERN.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = REPLY_EMBED_LINK_PATTERN.exec(line)) !== null) {
+        const href = match[2] ?? match[3] ?? match[4] ?? "";
+        const parsed = parseThreadLinkHref(href);
+        if (!isThreadReplyEmbedLink(parsed)) continue;
+        const matchStart = lineStart + match.index;
+        const matchEnd = matchStart + match[0].length;
+        if (matchStart < cursor) continue;
+        flushMarkdown(matchStart);
+        const rawLabel = match[1]?.trim();
+        blocks.push({
+          kind: "reply-embed",
+          href,
+          link: parsed,
+          label: rawLabel && rawLabel.length > 0 ? rawLabel : undefined,
+          sourceOffset: matchStart,
+        });
+        cursor = matchEnd;
+        markdownStart = matchEnd;
+      }
+    }
+
+    offset = nextOffset;
+  }
+
+  flushMarkdown(markdown.length);
+  return blocks.length > 0 ? blocks : [{ kind: "markdown", markdown, sourceOffset: 0 }];
 }
 
 export interface ThreadChipTarget {

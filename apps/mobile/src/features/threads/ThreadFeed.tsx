@@ -38,7 +38,11 @@ import {
 import {
   enrichedSkillInstructionsPath,
   enrichedSkillReference,
+  splitThreadReplyEmbedBlocks,
 } from "../../lib/enrichedLinkPresentation";
+import { ThreadReplyEmbedDrawer } from "./ThreadReplyEmbedDrawer";
+import { MasterMemoryUpdatePills } from "../master/MasterMemoryUpdatePills";
+import { collectMasterMemoryUpdatesByRun, type MasterMemoryUpdate } from "../master/masterHelpers";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import {
   ThreadContextDivider,
@@ -482,6 +486,8 @@ export interface ThreadFeedProps {
   readonly detailRef: ScopedThreadRef | null;
   readonly threadTitle: string;
   readonly workspaceRoot?: string | null;
+  readonly isMasterThread?: boolean;
+  readonly masterWorkspaceRoot?: string | null;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
   readonly pendingHandoff?: HandoffEndpoints | null;
   /** Thread states that close the feed: background work, then snooze or settle. */
@@ -1478,6 +1484,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
     <>
       <AssistantMarkdownBlocks
         markdown={liveMarkdown}
+        environmentId={props.environmentId}
         onCopyThought={props.onCopyThought}
         onCiteText={
           props.onCiteAssistantText && props.citationSource
@@ -1547,6 +1554,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
 // Folds split first, so an artifact card inside a fold stays inside it.
 function AssistantMarkdownBlocks(props: {
   readonly markdown: string;
+  readonly environmentId: EnvironmentId;
   readonly citationPath?: string;
   readonly onCiteText?: (text: string, path: string) => void;
   readonly onCopyThought?: () => void;
@@ -1563,6 +1571,7 @@ function AssistantMarkdownBlocks(props: {
     | undefined;
 }) {
   const m = useMessages();
+  const openLinkedThread = useOpenLinkedThread();
   const { blocks, definitions } = useMemo(() => {
     const blocks = splitMarkdownDetails(props.markdown, m).map((block) =>
       block.kind === "details"
@@ -1606,30 +1615,47 @@ function AssistantMarkdownBlocks(props: {
         );
       }
       if (segment.markdown.trim().length === 0) return null;
-      const markdownProps = {
-        markdown: renderCodexInlineDirectivesAsMarkdown(
-          withReferenceDefinitions(segment.markdown, definitions),
-        ),
-        skills: props.skills,
-        models: props.models,
-        textStyle: props.markdownStyles.nativeTextStyle,
-        onCopyThought: props.onCopyThought,
-        onCiteText: props.onCiteText
-          ? (text: string) =>
-              props.onCiteText?.(text, `${props.citationPath ?? ""}${blockIndex}:${segmentIndex}`)
-          : undefined,
-        ...props.linkHandlers,
-        renderImage: props.renderImage,
-      };
-      return props.readAloud ? (
-        <ReadAloudMarkdownText
-          key={`markdown:${offset}`}
-          {...markdownProps}
-          readAloud={props.readAloud}
-        />
-      ) : (
-        <SelectableMarkdownText key={`markdown:${offset}`} {...markdownProps} />
-      );
+      const replyBlocks = splitThreadReplyEmbedBlocks(segment.markdown);
+      return replyBlocks.map((replyBlock) => {
+        const subOffset = offset + replyBlock.sourceOffset;
+        if (replyBlock.kind === "reply-embed") {
+          return (
+            <ThreadReplyEmbedDrawer
+              key={`reply-embed:${subOffset}`}
+              environmentId={props.environmentId}
+              link={replyBlock.link}
+              label={replyBlock.label}
+              textStyle={props.markdownStyles.nativeTextStyle}
+              onOpenThread={openLinkedThread}
+            />
+          );
+        }
+        if (replyBlock.markdown.trim().length === 0) return null;
+        const markdownProps = {
+          markdown: renderCodexInlineDirectivesAsMarkdown(
+            withReferenceDefinitions(replyBlock.markdown, definitions),
+          ),
+          skills: props.skills,
+          models: props.models,
+          textStyle: props.markdownStyles.nativeTextStyle,
+          onCopyThought: props.onCopyThought,
+          onCiteText: props.onCiteText
+            ? (text: string) =>
+                props.onCiteText?.(text, `${props.citationPath ?? ""}${blockIndex}:${segmentIndex}`)
+            : undefined,
+          ...props.linkHandlers,
+          renderImage: props.renderImage,
+        };
+        return props.readAloud ? (
+          <ReadAloudMarkdownText
+            key={`markdown:${subOffset}`}
+            {...markdownProps}
+            readAloud={props.readAloud}
+          />
+        ) : (
+          <SelectableMarkdownText key={`markdown:${subOffset}`} {...markdownProps} />
+        );
+      });
     });
   });
 }
@@ -2139,6 +2165,7 @@ type AssistantMessageRowProps = {
   readonly formatMessageTime: (input: string) => string;
   readonly iconSubtleColor: string | ColorValue;
   readonly replyActionSize: { readonly button: number; readonly icon: number };
+  readonly memoryUpdates?: ReadonlyArray<MasterMemoryUpdate> | undefined;
 };
 
 /**
@@ -2196,6 +2223,12 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
         onPressPreview={props.onPressPreview}
         onPlaybackStart={props.onPlaybackStart}
       />
+      {showAssistantMeta && !message.streaming && props.memoryUpdates?.length ? (
+        <MasterMemoryUpdatePills
+          environmentId={props.environmentId}
+          updates={props.memoryUpdates}
+        />
+      ) : null}
       {showAssistantMeta ? (
         <View className="mt-1 flex-row items-center gap-1">
           <CopyTextButton
@@ -2310,6 +2343,10 @@ function renderFeedEntry(
     readonly threadTitle: string;
     readonly workflowOpening: WorkflowOpening | null;
     readonly userMessageGrouping: GroupedThreadFeedRow["userMessageGrouping"];
+    readonly masterMemoryUpdatesByRun: ReadonlyMap<
+      string,
+      ReadonlyArray<MasterMemoryUpdate>
+    > | null;
     readonly m: ReturnType<typeof useMessages>;
   },
 ) {
@@ -3085,6 +3122,9 @@ function renderFeedEntry(
         formatMessageTime={props.formatMessageTime}
         iconSubtleColor={iconSubtleColor}
         replyActionSize={props.replyActionSize}
+        memoryUpdates={
+          message.runId ? props.masterMemoryUpdatesByRun?.get(message.runId) : undefined
+        }
       />
     );
   }
@@ -4483,6 +4523,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     expandedWorkGroups,
     revealedMessageId,
   );
+  const masterMemoryUpdatesByRun = props.isMasterThread
+    ? collectMasterMemoryUpdatesByRun(props.feed, props.masterWorkspaceRoot ?? null)
+    : null;
   const presentedFeed = appendGuestPendingMessages(
     appendPendingTurn(basePresentedFeed, { zen: props.toolCallVisibility === "zen" }, m),
     guestShare,
@@ -5302,6 +5345,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             skills: props.skills,
             workspaceRoot: props.workspaceRoot,
             workflowOpening,
+            masterMemoryUpdatesByRun,
           })}
           {props.worktreeSetup && info.index === setupAnchorIndex ? (
             <WorktreeSetupCard

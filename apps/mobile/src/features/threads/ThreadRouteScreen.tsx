@@ -693,6 +693,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
 function ThreadRouteHeader(
   props: Omit<ComponentProps<typeof ThreadHeader>, "subtitle"> & {
     readonly project: EnvironmentProject | null;
+    readonly workspaceName?: string | null;
     readonly statusLabel: string | null;
     readonly statusAccent: boolean;
     readonly environmentLabel: string | null;
@@ -701,13 +702,22 @@ function ThreadRouteHeader(
 ) {
   const projects = useProjects();
   const projectGroupingSettings = useMobileProjectGroupingSettings();
-  const { project, statusLabel, statusAccent, environmentLabel, originLabel, ...headerProps } =
-    props;
+  const {
+    project,
+    workspaceName,
+    statusLabel,
+    statusAccent,
+    environmentLabel,
+    originLabel,
+    ...headerProps
+  } = props;
   const projectTitle = project
     ? resolveProjectDisplayTitle(project, projects, projectGroupingSettings)
     : null;
+  const workspaceLabel = workspaceName && workspaceName !== projectTitle ? workspaceName : null;
   const subtitle =
-    statusLabel ?? [projectTitle, environmentLabel, originLabel].filter(Boolean).join(" · ");
+    statusLabel ??
+    [workspaceLabel, projectTitle, environmentLabel, originLabel].filter(Boolean).join(" · ");
   return (
     <ThreadHeader
       {...headerProps}
@@ -1600,6 +1610,23 @@ function ThreadRouteContent(
     selectedThreadDetail.runs.findLast((run) => run.workspacePreparation !== undefined)
       ?.workspacePreparation?.type === "worktree";
   const serverConfig = routeEnvironmentRuntime?.serverConfig ?? null;
+  const isMasterThread =
+    selectedThreadProject?.isMaster === true && selectedThread.lineage.sideChat !== true;
+  const masterWorkspaceRoot =
+    serverConfig?.masterWorkspaceRoot ??
+    (isMasterThread ? selectedThreadProject?.workspaceRoot : null) ??
+    null;
+  const activeWorkspaceName =
+    !isMasterThread && selectedThread.activeWorkspace?.name
+      ? selectedThread.activeWorkspace.name
+      : null;
+  const handleOpenMasterBrain = () => {
+    navigation.navigate("MasterBrain", {
+      environmentId: String(selectedThread.environmentId),
+    });
+  };
+  const canResetMasterContext =
+    isMasterThread && selectedThread.latestRun !== null && canOperateThread;
   return (
     <>
       {inspectorHeader}
@@ -1626,6 +1653,7 @@ function ThreadRouteContent(
               {...(selectedThreadListed ? { thread: selectedThread } : {})}
               title={selectedThread.title}
               project={selectedThreadProject}
+              workspaceName={activeWorkspaceName}
               statusLabel={threadStatusLabel}
               statusAccent={syncingMessages}
               environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
@@ -1637,9 +1665,17 @@ function ThreadRouteContent(
               inspectorMode={inspectorMode}
               onOpenFilesInspector={handleOpenFilesInspector}
               onReturnToThread={props.onReturnToThread}
+              isMasterThread={isMasterThread}
+              onOpenMasterBrain={isMasterThread ? handleOpenMasterBrain : undefined}
+              onResetMasterContext={
+                canResetMasterContext ? () => void composer.onResetMasterContext() : undefined
+              }
             />
           )
         }
+        isMasterThread={isMasterThread}
+        masterWorkspaceRoot={masterWorkspaceRoot}
+        onResetMasterContext={canResetMasterContext ? composer.onResetMasterContext : undefined}
         canOperateThread={canOperateThread}
         selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
         selectedThreadDetailRef={selectedThreadDetailRef}

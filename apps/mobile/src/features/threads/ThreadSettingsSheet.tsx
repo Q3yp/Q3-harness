@@ -7,7 +7,17 @@ import { T, useGT, useLocale, useMessages, plural, part } from "gt-react-native"
 import * as Dialog from "../../components/ui/Dialog";
 import { createV5StackNavigator as createNativeStackNavigator } from "../../native/createV5StackNavigator";
 import { useSheetStackOptions } from "../layout/nested-stacks";
-import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ProviderInstanceId,
+  type MasterCatalogSlug,
+  type ThreadActiveWorkspace,
+} from "@t3tools/contracts";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   modelFavoriteChanges,
   modelPreferencesMigrationPatch,
@@ -98,6 +108,8 @@ import { useSelectedThreadWorktree } from "../../state/use-selected-thread-workt
 import { providerWorkspaceSnapshotRefresh } from "../../state/provider-workspace-snapshot-refresh";
 import { threadAllowsProviderSwitch } from "../../state/thread-provider-switching";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
+import { filesystemEnvironment } from "../../state/filesystem";
+import { threadEnvironment } from "../../state/threads";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useNewTaskFlow } from "./new-task-flow-provider";
@@ -307,6 +319,13 @@ type ThreadSettingsSessionProps = {
   readonly onUpdateOptionSelections: (selections: ReadonlyArray<ProviderOptionSelection>) => void;
   readonly runtimeMode: RuntimeMode;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
+  readonly isMasterThread?: boolean;
+  readonly activeWorkspace?: ThreadActiveWorkspace | null;
+  readonly onUpdateActiveWorkspace?: (workspace: ThreadActiveWorkspace | null) => void;
+  readonly attachedWorkflows?: ReadonlyArray<MasterCatalogSlug>;
+  readonly onUpdateAttachedWorkflows?: (slugs: ReadonlyArray<MasterCatalogSlug>) => void;
+  readonly attachedSubagents?: ReadonlyArray<MasterCatalogSlug>;
+  readonly onUpdateAttachedSubagents?: (slugs: ReadonlyArray<MasterCatalogSlug>) => void;
 };
 
 /** The composer draft the sheet edits: the thread's own, or a queued message being edited. */
@@ -342,6 +361,13 @@ type ThreadSettingsSessionValue = {
   readonly toggleProvider: (providerKey: string) => void;
   /** The provider whose catalog for this folder the picker keeps fresh. */
   readonly workspaceScan: { readonly instanceId: ProviderInstanceId; readonly cwd: string } | null;
+  readonly isMasterThread: boolean;
+  readonly activeWorkspace: ThreadActiveWorkspace | null;
+  readonly onUpdateActiveWorkspace?: (workspace: ThreadActiveWorkspace | null) => void;
+  readonly attachedWorkflows: ReadonlyArray<MasterCatalogSlug>;
+  readonly onUpdateAttachedWorkflows?: (slugs: ReadonlyArray<MasterCatalogSlug>) => void;
+  readonly attachedSubagents: ReadonlyArray<MasterCatalogSlug>;
+  readonly onUpdateAttachedSubagents?: (slugs: ReadonlyArray<MasterCatalogSlug>) => void;
 };
 
 const ThreadSettingsSessionContext = createContext<ThreadSettingsSessionValue | null>(null);
@@ -607,6 +633,16 @@ function ThreadSettingsSessionProvider(
     toggleProvider,
     toggleFavorite,
     workspaceScan,
+    isMasterThread: props.isMasterThread === true,
+    activeWorkspace: props.isMasterThread === true ? null : (props.activeWorkspace ?? null),
+    onUpdateActiveWorkspace:
+      props.isMasterThread === true ? undefined : props.onUpdateActiveWorkspace,
+    attachedWorkflows: props.isMasterThread === true ? [] : (props.attachedWorkflows ?? []),
+    onUpdateAttachedWorkflows:
+      props.isMasterThread === true ? undefined : props.onUpdateAttachedWorkflows,
+    attachedSubagents: props.isMasterThread === true ? [] : (props.attachedSubagents ?? []),
+    onUpdateAttachedSubagents:
+      props.isMasterThread === true ? undefined : props.onUpdateAttachedSubagents,
   } satisfies ThreadSettingsSessionValue;
 
   return (
@@ -830,6 +866,40 @@ function ThreadSettingsOptionsItem(props: {
         .get(session.environmentId)
         ?.providers.find((provider) => provider.instanceId === session.providerInstanceId) ?? null)
     : null;
+  const workspacesQuery = useEnvironmentQuery(
+    !session.isMasterThread && session.environmentId && session.onUpdateActiveWorkspace
+      ? filesystemEnvironment.listAgentWorkspaces({
+          environmentId: session.environmentId,
+          input: {},
+        })
+      : null,
+  );
+  const catalogQuery = useEnvironmentQuery(
+    !session.isMasterThread &&
+      session.environmentId &&
+      (session.onUpdateAttachedWorkflows || session.onUpdateAttachedSubagents)
+      ? filesystemEnvironment.listMasterCatalog({
+          environmentId: session.environmentId,
+          input: {},
+        })
+      : null,
+  );
+  const workspaces = workspacesQuery.data?.workspaces ?? [];
+  const catalogWorkflows = catalogQuery.data?.workflows ?? [];
+  const catalogSubagents = catalogQuery.data?.subagents ?? [];
+  const showWorkspaceRow =
+    !session.isMasterThread &&
+    session.onUpdateActiveWorkspace !== undefined &&
+    (workspaces.length > 0 || session.activeWorkspace !== null);
+  const showWorkflowsRow =
+    !session.isMasterThread &&
+    session.onUpdateAttachedWorkflows !== undefined &&
+    (catalogWorkflows.length > 0 || session.attachedWorkflows.length > 0);
+  const showSubagentsRow =
+    !session.isMasterThread &&
+    session.onUpdateAttachedSubagents !== undefined &&
+    (catalogSubagents.length > 0 || session.attachedSubagents.length > 0);
+  const hasExtraRows = showWorkspaceRow || showWorkflowsRow || showSubagentsRow;
 
   return (
     <View className="px-[10px] pt-[10px] pb-[12px]">
@@ -916,7 +986,7 @@ function ThreadSettingsOptionsItem(props: {
         })}
         <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
           <OptionMenu
-            isLast
+            isLast={!hasExtraRows}
             label={gt({ context: "agent permission mode setting" })`Runtime`}
             value={(() => {
               const label = session.runtimeModeChoices.find(
@@ -934,6 +1004,120 @@ function ThreadSettingsOptionsItem(props: {
             }))}
           />
         </Animated.View>
+        {showWorkspaceRow ? (
+          <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
+            <OptionMenu
+              isLast={!showWorkflowsRow && !showSubagentsRow}
+              label={gt`Workspace`}
+              value={session.activeWorkspace?.name ?? gt`None`}
+              choices={[
+                {
+                  id: "__none__",
+                  label: gt`None`,
+                  selected: session.activeWorkspace === null,
+                  onPress: () => session.onUpdateActiveWorkspace?.(null),
+                },
+                ...workspaces.map((workspace) => ({
+                  id: workspace.path,
+                  label: workspace.name,
+                  description: workspace.description || workspace.path,
+                  selected: session.activeWorkspace?.path === workspace.path,
+                  onPress: () =>
+                    session.onUpdateActiveWorkspace?.({
+                      name: workspace.name,
+                      path: workspace.path,
+                    }),
+                })),
+              ]}
+            />
+          </Animated.View>
+        ) : null}
+        {showWorkflowsRow ? (
+          <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
+            <OptionMenu
+              isLast={!showSubagentsRow}
+              label={gt`Workflows`}
+              value={
+                session.attachedWorkflows.length === 0
+                  ? gt`None`
+                  : session.attachedWorkflows.length === 1
+                    ? (catalogWorkflows.find((w) => w.slug === session.attachedWorkflows[0])
+                        ?.name ?? session.attachedWorkflows[0])
+                    : gt`${{ count: session.attachedWorkflows.length }} attached`
+              }
+              choices={[
+                ...(session.attachedWorkflows.length > 0
+                  ? [
+                      {
+                        id: "__clear__",
+                        label: gt`Clear all`,
+                        selected: false,
+                        onPress: () => session.onUpdateAttachedWorkflows?.([]),
+                      },
+                    ]
+                  : []),
+                ...catalogWorkflows.map((workflow) => {
+                  const selected = session.attachedWorkflows.includes(workflow.slug);
+                  return {
+                    id: workflow.slug,
+                    label: workflow.name,
+                    description: workflow.description || workflow.relativePath,
+                    selected,
+                    onPress: () => {
+                      const next = selected
+                        ? session.attachedWorkflows.filter((slug) => slug !== workflow.slug)
+                        : [...session.attachedWorkflows, workflow.slug];
+                      session.onUpdateAttachedWorkflows?.(next);
+                    },
+                  };
+                }),
+              ]}
+            />
+          </Animated.View>
+        ) : null}
+        {showSubagentsRow ? (
+          <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
+            <OptionMenu
+              isLast
+              label={gt`Subagents`}
+              value={
+                session.attachedSubagents.length === 0
+                  ? gt`None`
+                  : session.attachedSubagents.length === 1
+                    ? (catalogSubagents.find((s) => s.slug === session.attachedSubagents[0])
+                        ?.name ?? session.attachedSubagents[0])
+                    : gt`${{ count: session.attachedSubagents.length }} attached`
+              }
+              choices={[
+                ...(session.attachedSubagents.length > 0
+                  ? [
+                      {
+                        id: "__clear__",
+                        label: gt`Clear all`,
+                        selected: false,
+                        onPress: () => session.onUpdateAttachedSubagents?.([]),
+                      },
+                    ]
+                  : []),
+                ...catalogSubagents.map((subagent) => {
+                  const selected = session.attachedSubagents.includes(subagent.slug);
+                  return {
+                    id: subagent.slug,
+                    label: subagent.name,
+                    description: subagent.description || subagent.relativePath,
+                    selected,
+                    onPress: () => {
+                      const next = selected
+                        ? session.attachedSubagents.filter((slug) => slug !== subagent.slug)
+                        : [...session.attachedSubagents, subagent.slug];
+                      session.onUpdateAttachedSubagents?.(next);
+                    },
+                  };
+                }),
+              ]}
+            />
+          </Animated.View>
+        ) : null}
       </Animated.View>
     </View>
   );
@@ -1284,11 +1468,19 @@ export function ThreadSettingsPickerScreen(props: ThreadSettingsSessionProps) {
 export function ExistingThreadSettingsRouteScreen({
   route,
 }: StaticScreenProps<ExistingThreadSettingsRouteParams>) {
+  const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
   // Reads the same environmentId/threadId params as the Thread route beneath it.
-  const { selectedThread, selectedThreadDetailRef, selectedEnvironmentRuntime } =
-    useThreadSelection();
+  const {
+    selectedThread,
+    selectedThreadProject,
+    selectedThreadDetailRef,
+    selectedEnvironmentRuntime,
+  } = useThreadSelection();
+  const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata, {
+    reportFailure: false,
+  });
   const { selectedThreadCwd } = useSelectedThreadWorktree();
   // Streamed text would otherwise re-render the whole model picker on every delta.
   const structure = useQuietThreadStructure(selectedThreadDetailRef);
@@ -1324,6 +1516,29 @@ export function ExistingThreadSettingsRouteScreen({
   );
   const updateModelSelection = (selection: ModelSelection) =>
     selectThreadModel(route.params, selection, m);
+  const isMasterThread = selectedThreadProject?.isMaster === true;
+  const applyMetadataUpdate = (patch: {
+    readonly activeWorkspace?: ThreadActiveWorkspace | null;
+    readonly attachedWorkflows?: ReadonlyArray<MasterCatalogSlug>;
+    readonly attachedSubagents?: ReadonlyArray<MasterCatalogSlug>;
+  }) => {
+    if (isMasterThread) return;
+    void updateMetadata({
+      environmentId: selectedThread.environmentId,
+      input: {
+        threadId: selectedThread.id,
+        ...patch,
+      },
+    }).then((result) => {
+      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        Dialog.alert(
+          gt`Could not update thread`,
+          errorDisplayMessage(error, m) ?? gt`Please try again.`,
+        );
+      }
+    });
+  };
 
   return (
     <ThreadSettingsPickerScreen
@@ -1331,6 +1546,19 @@ export function ExistingThreadSettingsRouteScreen({
       environmentId={selectedThread.environmentId}
       projectId={selectedThread.projectId}
       cwd={selectedThreadCwd}
+      isMasterThread={isMasterThread}
+      {...(!isMasterThread
+        ? {
+            activeWorkspace: selectedThread.activeWorkspace ?? null,
+            onUpdateActiveWorkspace: (activeWorkspace) => applyMetadataUpdate({ activeWorkspace }),
+            attachedWorkflows: selectedThread.attachedWorkflows ?? [],
+            onUpdateAttachedWorkflows: (attachedWorkflows) =>
+              applyMetadataUpdate({ attachedWorkflows }),
+            attachedSubagents: selectedThread.attachedSubagents ?? [],
+            onUpdateAttachedSubagents: (attachedSubagents) =>
+              applyMetadataUpdate({ attachedSubagents }),
+          }
+        : {})}
       {...(lockedProviderInstanceId ? { lockedProviderInstanceId } : {})}
       providerGroups={groupByProvider(modelOptions)}
       selectedModel={modelSelection}
@@ -1357,12 +1585,24 @@ export function ExistingThreadSettingsRouteScreen({
 export function NewTaskThreadSettingsRouteScreen() {
   const flow = useNewTaskFlow();
   const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
+  const isMasterThread = flow.selectedProject?.isMaster === true;
 
   return (
     <ThreadSettingsPickerScreen
       environmentId={flow.selectedEnvironmentId}
       projectId={flow.selectedProject?.id ?? null}
       cwd={flow.workspaceCwd}
+      isMasterThread={isMasterThread}
+      {...(!isMasterThread
+        ? {
+            activeWorkspace: flow.activeWorkspace,
+            onUpdateActiveWorkspace: flow.setActiveWorkspace,
+            attachedWorkflows: flow.attachedWorkflows,
+            onUpdateAttachedWorkflows: flow.setAttachedWorkflows,
+            attachedSubagents: flow.attachedSubagents,
+            onUpdateAttachedSubagents: flow.setAttachedSubagents,
+          }
+        : {})}
       providerGroups={flow.providerGroups}
       selectedModel={flow.selectedModel}
       prompt={flow.prompt}

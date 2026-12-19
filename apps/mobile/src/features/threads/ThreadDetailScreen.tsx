@@ -383,6 +383,9 @@ export interface ThreadDetailScreenProps {
   readonly onSubmitUserInput: () => Promise<unknown>;
   readonly onDismissUserInput: () => Promise<unknown>;
   readonly showContent?: boolean;
+  readonly isMasterThread?: boolean;
+  readonly masterWorkspaceRoot?: string | null;
+  readonly onResetMasterContext?: () => Promise<boolean>;
 }
 
 // iOS questions overlay the controls; Android questions stack with child approvals.
@@ -1175,6 +1178,7 @@ function ThreadDetailBody(
     else if (consumeCommand()) fork(target);
   };
   const freshSessionAvailable =
+    !props.isMasterThread &&
     canRunThreadCommand &&
     props.selectedThread.latestRun != null &&
     props.serverConfig?.environment.capabilities.freshContext === true;
@@ -1795,6 +1799,8 @@ function ThreadDetailBody(
     threadId: props.selectedThread.id,
     detailRef: props.selectedThreadDetailRef,
     workspaceRoot: props.threadCwd,
+    isMasterThread: props.isMasterThread,
+    masterWorkspaceRoot: props.masterWorkspaceRoot,
     childThreadInputs,
     onOpenAgents: hasSubagents
       ? () => {
@@ -2307,6 +2313,17 @@ function ThreadDetailBody(
                         {...(freshSessionAvailable
                           ? {
                               onFreshSession: () => setFreshSessionPending(selectedThreadKey, true),
+                            }
+                          : {})}
+                        {...(props.isMasterThread &&
+                        !props.draftMode &&
+                        canRunThreadCommand &&
+                        props.selectedThread.latestRun != null &&
+                        props.onResetMasterContext
+                          ? {
+                              onResetContext: () => {
+                                void props.onResetMasterContext?.();
+                              },
                             }
                           : {})}
                         offersSideChat={props.offersSideChat && canRunThreadCommand}

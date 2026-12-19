@@ -773,13 +773,31 @@ export function NewTaskDraftScreen(props: {
   };
 
   const environmentControl = (
-    <DraftEnvironmentControl
-      connectionState={connectionState}
-      label={selectedEnvironmentLabel}
-      machineKind={resolveEnvironmentMachineKind(selectedEnvironmentServerConfig)}
-      disabled={isComposerInteractionLocked}
-      onChooseEnvironment={() => openContextPicker("NewTaskEnvironment")}
-    />
+    <View className="flex-row flex-wrap items-center justify-center gap-x-1 gap-y-1">
+      {flow.activeWorkspace && !selectedProject.isMaster ? (
+        <ComposerInlineControl
+          accessibilityHint={gt`Opens task settings to change or clear workspace`}
+          accessibilityLabel={gt`Workspace: ${{ workspace: flow.activeWorkspace.name }}`}
+          chevronDirection="right"
+          disabled={isComposerInteractionLocked}
+          icon="cube"
+          label={flow.activeWorkspace.name}
+          onPress={() => {
+            if (isComposerInteractionLocked) return;
+            promptInputRef.current?.blur();
+            void KeyboardController.dismiss({ animated: true });
+            navigation.navigate("NewTaskThreadSettings");
+          }}
+        />
+      ) : null}
+      <DraftEnvironmentControl
+        connectionState={connectionState}
+        label={selectedEnvironmentLabel}
+        machineKind={resolveEnvironmentMachineKind(selectedEnvironmentServerConfig)}
+        disabled={isComposerInteractionLocked}
+        onChooseEnvironment={() => openContextPicker("NewTaskEnvironment")}
+      />
+    </View>
   );
   const shareUnavailableNotice = isIncomingShareUnavailable ? (
     <Text textRole="footnote" className="text-center text-foreground-muted">

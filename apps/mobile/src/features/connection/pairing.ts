@@ -6,6 +6,9 @@ import { markedTextEnglish, type MarkedText } from "@t3tools/client-runtime/erro
 
 const MOBILE_PAIRING_URL_PARAM = "pairingUrl";
 const MOBILE_PAIRING_DEEP_LINK_PROTOCOLS = new Set([
+  "q3harness:",
+  "q3harness-dev:",
+  "q3harness-preview:",
   "t3code:",
   "t3code-dev:",
   "t3code-preview:",

@@ -2580,6 +2580,27 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
               />
             ) : null}
           </View>
+          {thread.activeWorkspace?.name && !props.project?.isMaster ? (
+            <View className="flex-row items-center gap-1 rounded-full bg-subtle px-2 py-0.5">
+              <SymbolView
+                name="cube"
+                size={10}
+                tintColorClassName={
+                  selected ? selectedThreadRowColors.mutedIconTintClassName : "accent-primary-text"
+                }
+                type="monochrome"
+              />
+              <Text
+                className={cn(
+                  "max-w-[84px] text-2xs font-t3-medium",
+                  selected ? selectedThreadRowColors.mutedForegroundClassName : "text-primary-text",
+                )}
+                numberOfLines={1}
+              >
+                {thread.activeWorkspace.name}
+              </Text>
+            </View>
+          ) : null}
           {pinnedRow ? (
             <SymbolView
               name="pin"

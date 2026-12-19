@@ -4,6 +4,7 @@ import { getMessages, msg } from "gt-react-native";
 
 import {
   EnvironmentId as EnvironmentIdSchema,
+  MasterCatalogSlug as MasterCatalogSlugSchema,
   ModelSelection as ModelSelectionSchema,
   ComposerContextId,
   ComposerContextRecord,
@@ -15,13 +16,16 @@ import {
   ProviderInteractionMode as ProviderInteractionModeSchema,
   ProviderOptionSelection as ProviderOptionSelectionSchema,
   RuntimeMode as RuntimeModeSchema,
+  ThreadActiveWorkspace as ThreadActiveWorkspaceSchema,
   type EnvironmentId,
+  type MasterCatalogSlug,
   type ModelSelection,
   type ProjectId,
   type ProviderInteractionMode,
   type ProviderOptionSelection,
   type RuntimeMode,
   type ScopedThreadRef,
+  type ThreadActiveWorkspace,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -514,6 +518,9 @@ export interface ComposerDraft {
   readonly freshContext?: boolean;
   readonly workspaceSelection?: ComposerDraftWorkspaceSelection;
   readonly project?: ComposerDraftProject;
+  readonly activeWorkspace?: ThreadActiveWorkspace | null;
+  readonly attachedWorkflows?: ReadonlyArray<MasterCatalogSlug>;
+  readonly attachedSubagents?: ReadonlyArray<MasterCatalogSlug>;
 }
 
 export interface ComposerDraftProject {
@@ -556,6 +563,9 @@ export type ComposerDraftSettingsUpdate = Pick<
   | "freshContext"
   | "workspaceSelection"
   | "project"
+  | "activeWorkspace"
+  | "attachedWorkflows"
+  | "attachedSubagents"
 >;
 
 const ComposerDraftWorkspaceSelectionSchema = Schema.Struct({
@@ -591,6 +601,9 @@ const ComposerDraftSchema = Schema.Struct({
   freshContext: Schema.optional(Schema.Boolean),
   workspaceSelection: Schema.optional(ComposerDraftWorkspaceSelectionSchema),
   project: Schema.optional(ComposerDraftProjectSchema),
+  activeWorkspace: Schema.optional(Schema.NullOr(ThreadActiveWorkspaceSchema)),
+  attachedWorkflows: Schema.optional(Schema.Array(MasterCatalogSlugSchema)),
+  attachedSubagents: Schema.optional(Schema.Array(MasterCatalogSlugSchema)),
 });
 
 const PersistedComposerDraftsSchema = Schema.Struct({

@@ -3,11 +3,13 @@ import {
   MessageId,
   ThreadId,
   type ChatAttachment,
+  type MasterCatalogSlug,
   type ModelSelection,
   type OrchestrationMessageContext,
   type ProjectId,
   type ProviderInteractionMode,
   type RuntimeMode,
+  type ThreadActiveWorkspace,
 } from "@t3tools/contracts";
 import {
   deriveThreadTitleSeed,
@@ -40,6 +42,9 @@ export interface ProjectThreadStartTurnSpec {
   readonly startFromOrigin: boolean;
   /** Tracked repositories a new worktree takes, by path; absent leaves the choice to the server. */
   readonly worktreeRepositories?: ReadonlyArray<string>;
+  readonly activeWorkspace?: ThreadActiveWorkspace | null;
+  readonly attachedWorkflows?: ReadonlyArray<MasterCatalogSlug>;
+  readonly attachedSubagents?: ReadonlyArray<MasterCatalogSlug>;
 }
 
 export function buildProjectThreadStartTurnInput(
@@ -75,6 +80,13 @@ export function buildProjectThreadStartTurnInput(
         interactionMode: spec.interactionMode,
         branch: spec.branch,
         worktreePath: isWorktree ? null : spec.worktreePath,
+        ...(spec.activeWorkspace !== undefined ? { activeWorkspace: spec.activeWorkspace } : {}),
+        ...(spec.attachedWorkflows && spec.attachedWorkflows.length > 0
+          ? { attachedWorkflows: [...spec.attachedWorkflows] }
+          : {}),
+        ...(spec.attachedSubagents && spec.attachedSubagents.length > 0
+          ? { attachedSubagents: [...spec.attachedSubagents] }
+          : {}),
         createdAt: spec.createdAt,
       },
       ...(isWorktree

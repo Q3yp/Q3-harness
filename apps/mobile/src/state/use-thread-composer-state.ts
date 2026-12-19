@@ -108,6 +108,7 @@ import {
 } from "./use-composer-drafts";
 import {
   isClearComposerCommand,
+  isNewSessionComposerCommand,
   parseMasterDreamCommand,
   parseSideChatCommand,
 } from "@t3tools/shared/composerTrigger";
@@ -270,6 +271,10 @@ export function useThreadComposerState(input: {
   });
   const editQueuedRun = useAtomCommand(threadEnvironment.editQueuedRun, {
     label: "edit queued message",
+    reportFailure: false,
+  });
+  const resetThreadContext = useAtomCommand(threadEnvironment.resetContext, {
+    label: "reset master context",
     reportFailure: false,
   });
   const [isSavingQueuedEdit, setIsSavingQueuedEdit] = useState(false);
@@ -647,6 +652,33 @@ export function useThreadComposerState(input: {
     scheduleUnusedComposerAttachmentCleanup(draft.attachments);
   };
 
+  const onResetMasterContext = async () => {
+    const thread = selectedThreadShell;
+    if (!thread || !isMasterThread) return false;
+    if (
+      selectedEnvironmentRuntime?.connectionState === "connected" &&
+      !readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)
+    ) {
+      return false;
+    }
+    const threadKey = scopedThreadKey(thread.environmentId, thread.id);
+    setFreshSessionPending(threadKey, false);
+    clearThreadComposerError(threadKey);
+    const result = await resetThreadContext({
+      environmentId: thread.environmentId,
+      input: { threadId: thread.id },
+    });
+    if (result._tag === "Failure") {
+      const error = squashAtomCommandFailure(result);
+      Dialog.alert(
+        resolve(msg("Could not reset Master context")),
+        errorDisplayMessage(error, resolve) ?? resolve(msg("Try again.")),
+      );
+      return false;
+    }
+    return true;
+  };
+
   const onSendMessage = async (
     followUpOverride?: ActiveTurnComposerAction,
     beforeDispatch?: (
@@ -823,9 +855,23 @@ export function useThreadComposerState(input: {
       }
       return null;
     }
+    // Master `/new` resets server-side context immediately and unlocks provider switching.
+    if (
+      beforeDispatch === undefined &&
+      isMasterThread &&
+      thread.latestRun != null &&
+      attachments.length === 0 &&
+      draft.context === undefined &&
+      isNewSessionComposerCommand(text)
+    ) {
+      clearComposerDraftContent(threadKey);
+      await onResetMasterContext();
+      return null;
+    }
     // A redirect's text answers its approval, so /clear there is that text, not the command.
     if (
       beforeDispatch === undefined &&
+      !isMasterThread &&
       selectedEnvironmentRuntime?.serverConfig?.environment.capabilities.freshContext === true &&
       thread.latestRun != null &&
       attachments.length === 0 &&
@@ -1155,6 +1201,8 @@ export function useThreadComposerState(input: {
     onRemoveDraftImage,
     onSendMessage,
     onSendCommand,
+    onResetMasterContext,
+    isMasterThread,
     sideChatUnavailableReason,
   };
 }

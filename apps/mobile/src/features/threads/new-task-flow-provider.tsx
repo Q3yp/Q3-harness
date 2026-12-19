@@ -12,10 +12,12 @@ import React, { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import type {
   EnvironmentId,
+  MasterCatalogSlug,
   ModelSelection,
   ProviderOptionSelection,
   RuntimeMode,
   ServerProvider,
+  ThreadActiveWorkspace,
 } from "@t3tools/contracts";
 import {
   CommandId,
@@ -182,6 +184,12 @@ type NewTaskFlowContextValue = {
   readonly availableBranches: ReadonlyArray<VcsRef>;
   readonly currentCheckoutBranchName: string | null;
   readonly runtimeMode: RuntimeMode;
+  readonly activeWorkspace: ThreadActiveWorkspace | null;
+  readonly attachedWorkflows: ReadonlyArray<MasterCatalogSlug>;
+  readonly attachedSubagents: ReadonlyArray<MasterCatalogSlug>;
+  readonly setActiveWorkspace: (workspace: ThreadActiveWorkspace | null) => void;
+  readonly setAttachedWorkflows: (slugs: ReadonlyArray<MasterCatalogSlug>) => void;
+  readonly setAttachedSubagents: (slugs: ReadonlyArray<MasterCatalogSlug>) => void;
   readonly expandedProvider: string | null;
   readonly environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
@@ -892,9 +900,40 @@ export function NewTaskFlowProvider(
           ? { startFromOrigin: true }
           : {}),
         ...(mode === "worktree" ? worktreeCreation(workspaceSelection.repositories) : {}),
+        ...(!selectedProject.isMaster && draft.activeWorkspace !== undefined
+          ? { activeWorkspace: draft.activeWorkspace }
+          : {}),
+        ...(!selectedProject.isMaster && draft.attachedWorkflows?.length
+          ? { attachedWorkflows: draft.attachedWorkflows }
+          : {}),
+        ...(!selectedProject.isMaster && draft.attachedSubagents?.length
+          ? { attachedSubagents: draft.attachedSubagents }
+          : {}),
       },
       createdAt: metadata.createdAt,
     };
+  };
+
+  const activeWorkspace = selectedProject?.isMaster
+    ? null
+    : (selectedProjectDraft.activeWorkspace ?? null);
+  const attachedWorkflows = selectedProject?.isMaster
+    ? []
+    : (selectedProjectDraft.attachedWorkflows ?? []);
+  const attachedSubagents = selectedProject?.isMaster
+    ? []
+    : (selectedProjectDraft.attachedSubagents ?? []);
+  const setActiveWorkspace = (workspace: ThreadActiveWorkspace | null) => {
+    if (!selectedProjectDraftKey || selectedProject?.isMaster) return;
+    updateComposerDraftSettings(selectedProjectDraftKey, { activeWorkspace: workspace });
+  };
+  const setAttachedWorkflows = (slugs: ReadonlyArray<MasterCatalogSlug>) => {
+    if (!selectedProjectDraftKey || selectedProject?.isMaster) return;
+    updateComposerDraftSettings(selectedProjectDraftKey, { attachedWorkflows: [...slugs] });
+  };
+  const setAttachedSubagents = (slugs: ReadonlyArray<MasterCatalogSlug>) => {
+    if (!selectedProjectDraftKey || selectedProject?.isMaster) return;
+    updateComposerDraftSettings(selectedProjectDraftKey, { attachedSubagents: [...slugs] });
   };
 
   const scratchEnvironments = connectedEnvironments.filter(
@@ -1013,6 +1052,12 @@ export function NewTaskFlowProvider(
     availableBranches,
     currentCheckoutBranchName,
     runtimeMode,
+    activeWorkspace,
+    attachedWorkflows,
+    attachedSubagents,
+    setActiveWorkspace,
+    setAttachedWorkflows,
+    setAttachedSubagents,
     expandedProvider,
     environments,
     selectedProject,

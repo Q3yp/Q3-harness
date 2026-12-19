@@ -8,19 +8,23 @@ import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   EnvironmentId,
   IsoDateTime,
+  MasterCatalogSlug,
   MessageId,
   ModelSelection,
   OrchestrationMessageContext,
   ProjectId,
   ProviderInteractionMode,
   RuntimeMode,
+  ThreadActiveWorkspace,
   ThreadId,
+  type MasterCatalogSlug as MasterCatalogSlugType,
   type ModelSelection as ModelSelectionType,
   type ProjectId as ProjectIdType,
   type ProviderInteractionMode as ProviderInteractionModeType,
   type RuntimeMode as RuntimeModeType,
   type ServerProvider,
   type ServerProviderModel,
+  type ThreadActiveWorkspace as ThreadActiveWorkspaceType,
 } from "@t3tools/contracts";
 import {
   shouldRetryThreadOutboxDelivery,
@@ -56,6 +60,9 @@ const QueuedThreadCreationSchema = Schema.Struct({
   pullRequestReference: Schema.optional(Schema.String),
   repositories: Schema.optional(Schema.Array(Schema.String)),
   startsFromRepositoryDefaults: Schema.optional(Schema.Boolean),
+  activeWorkspace: Schema.optional(Schema.NullOr(ThreadActiveWorkspace)),
+  attachedWorkflows: Schema.optional(Schema.Array(MasterCatalogSlug)),
+  attachedSubagents: Schema.optional(Schema.Array(MasterCatalogSlug)),
 });
 
 export const QueuedThreadMessageSchema = Schema.Struct({
@@ -94,6 +101,9 @@ export interface QueuedThreadCreation {
   readonly repositories?: ReadonlyArray<string>;
   /** The project folder is no Git repository, so a new worktree needs no base branch. */
   readonly startsFromRepositoryDefaults?: boolean;
+  readonly activeWorkspace?: ThreadActiveWorkspaceType | null;
+  readonly attachedWorkflows?: ReadonlyArray<MasterCatalogSlugType>;
+  readonly attachedSubagents?: ReadonlyArray<MasterCatalogSlugType>;
 }
 
 export interface QueuedThreadMessage {

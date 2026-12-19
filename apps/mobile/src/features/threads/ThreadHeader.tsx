@@ -53,6 +53,9 @@ export function ThreadHeader(props: {
   readonly cwd: string | null;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
+  readonly isMasterThread?: boolean;
+  readonly onOpenMasterBrain?: () => void;
+  readonly onResetMasterContext?: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -123,10 +126,26 @@ export function ThreadHeader(props: {
           : { title: gt({ context: "verb, thread action" })`Settle`, icon: "checkmark" };
     titleMenu.push({ id, ...action, onPress: () => void triage[id](thread) });
   }
+  if (props.isMasterThread && props.onResetMasterContext) {
+    titleMenu.push({
+      id: "resetContext",
+      title: gt`Reset context (/new)`,
+      icon: "arrow.clockwise",
+      onPress: props.onResetMasterContext,
+    });
+  }
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = [];
+  if (props.isMasterThread && props.onOpenMasterBrain) {
+    actions.push({
+      accessibilityLabel: gt`Master Brain`,
+      icon: "brain",
+      separateBackground: false,
+      onPress: props.onOpenMasterBrain,
+    });
+  }
   if (props.hasThreadCwd) {
     actions.push({
       accessibilityLabel: filesVisible ? gt`Close files` : gt`Open files`,

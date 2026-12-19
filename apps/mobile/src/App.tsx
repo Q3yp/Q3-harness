@@ -156,6 +156,9 @@ function getAppStateFromPath(path: string, options: Parameters<typeof getStateFr
 const appLinking = {
   prefixes: [
     Linking.createURL("/"),
+    "q3harness://",
+    "q3harness-dev://",
+    "q3harness-preview://",
     "t3code://",
     "t3code-dev://",
     "t3code-preview://",

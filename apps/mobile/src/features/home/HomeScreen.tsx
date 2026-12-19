@@ -137,6 +137,9 @@ import {
   useThreadListSelection,
   type BulkThreadListHandlers,
 } from "../threads/ThreadListSelectionBar";
+import { isMasterDerivedChildShell, isMasterThreadShell } from "../master/masterHelpers";
+import { MasterSlotSection } from "../master/MasterSlotSection";
+import { useMasterAssistant } from "../master/useMasterAssistant";
 
 interface HomeScreenProps {
   /** Whether this list is the one on screen; see `useHomeRouteVisible`. */
@@ -395,6 +398,23 @@ export function HomeScreen(props: HomeScreenProps) {
   });
 
   const { projects, selectedEnvironmentId, projectGroupingMode } = props;
+  const master = useMasterAssistant({
+    projects,
+    threads: props.threads,
+    selectedEnvironmentId,
+    onOpenThread: props.onOpenThread,
+  });
+  const showMasterSlot =
+    !hasSearchQuery &&
+    props.selectedProjectKey === null &&
+    (master.masterEnvironmentId !== null || master.masterThreads.length > 0);
+  const regularThreads = showMasterSlot
+    ? props.threads.filter(
+        (thread) =>
+          !isMasterThreadShell(thread, master.masterProjectKeys) &&
+          !isMasterDerivedChildShell(thread, master.masterProjectKeys),
+      )
+    : props.threads;
   const projectScopes = useMemo(
     () =>
       buildHomeProjectScopes(
@@ -491,7 +511,7 @@ export function HomeScreen(props: HomeScreenProps) {
     toggleProjectFolder,
   } = useThreadListShelfPreferences();
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
-  const listedThreadGroups = readListedThreadGroups(props.threads);
+  const listedThreadGroups = readListedThreadGroups(regularThreads);
   const {
     projectFolders,
     scopeByKey: folderScopeByKey,
@@ -501,7 +521,7 @@ export function HomeScreen(props: HomeScreenProps) {
   } = useThreadListProjectFolders({
     enabled: boringSidebarEnabled,
     projectScopes,
-    threads: props.threads,
+    threads: regularThreads,
     filterScope: scopedProjectGroup,
     collapsedKeys: collapsedProjectFolderKeys,
     selectedThreadKey,
@@ -532,7 +552,7 @@ export function HomeScreen(props: HomeScreenProps) {
     olderSettledShelf,
     olderSettledFailed,
   } = useThreadList({
-    threads: props.threads,
+    threads: regularThreads,
     pendingTasks: props.pendingTasks,
     environmentId: props.selectedEnvironmentId,
     projectRefs: scopedProjectGroup === null ? null : scopedProjectGroup.projectRefs,
@@ -605,7 +625,8 @@ export function HomeScreen(props: HomeScreenProps) {
   });
   const homeListItems = insertThreadListShelfSpacer(threadListItems);
   const hasAnyThreads =
-    props.threads.some((thread) => thread.archivedAt === null) ||
+    showMasterSlot ||
+    regularThreads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
     threadListLayout.settledCount > 0 ||
     (boringSidebarEnabled &&
@@ -997,6 +1018,24 @@ export function HomeScreen(props: HomeScreenProps) {
 
   const topSpacer = Platform.OS === "ios" ? undefined : <HomeTopContentSpacer />;
 
+  const masterSlotElement = showMasterSlot ? (
+    <MasterSlotSection
+      visible={showMasterSlot}
+      pane={sidebarSurface ? "sidebar" : "screen"}
+      selectedThreadKey={selectedThreadKey}
+      masterThreads={master.masterThreads}
+      derivedByMasterKey={master.derivedByMasterKey}
+      orphanedDerived={master.orphanedDerived}
+      unreadBrainChangeCount={master.unreadBrainChangeCount}
+      provisioning={master.provisioning}
+      onOpenPrimaryMaster={master.openPrimaryMaster}
+      onStartNewMasterSession={master.startNewMasterSession}
+      onOpenMasterBrain={master.openMasterBrain}
+      onSelectThread={selectThread}
+      onSettleThread={handleSettleThread}
+    />
+  ) : null;
+
   const listHeader = (
     <>
       {topSpacer}
@@ -1027,6 +1066,7 @@ export function HomeScreen(props: HomeScreenProps) {
           }
         />
       ) : null}
+      {masterSlotElement}
     </>
   );
 
@@ -1074,6 +1114,11 @@ export function HomeScreen(props: HomeScreenProps) {
       <View className={containerClassName}>
         <ScreenContent surface="screen">
           <View className="flex-1">
+            {showMasterSlot ? (
+              <View style={{ paddingTop: ANDROID_LIST_TOP_SPACER_HEIGHT }}>
+                {masterSlotElement}
+              </View>
+            ) : null}
             <View
               className="flex-1 items-center justify-center px-4"
               style={{ paddingBottom: insets.bottom }}

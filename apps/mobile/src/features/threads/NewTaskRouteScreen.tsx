@@ -17,7 +17,8 @@ import {
   groupIconFallbacks,
   pickableProjectGroups,
 } from "@t3tools/client-runtime/state/project-grouping";
-import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { findProjectByPath, isScratchProject } from "@t3tools/client-runtime/state/projects";
+import type { AgentWorkspaceSummary } from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -34,9 +35,15 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { useProjects, useServerConfigs } from "../../state/entities";
+import { filesystemEnvironment } from "../../state/filesystem";
 import { projectEnvironment } from "../../state/projects";
+import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { retargetSavedNewTaskDraft } from "../../state/use-composer-drafts";
+import {
+  createNewTaskDraft,
+  retargetSavedNewTaskDraft,
+  updateComposerDraftSettings,
+} from "../../state/use-composer-drafts";
 import { useRemoteConnectionStatus } from "../../state/use-remote-environment-registry";
 import type { WorkspaceState } from "../../state/workspaceModel";
 import type { MessageResolver } from "../../i18n/messages";
@@ -174,7 +181,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const m = useMessages();
   const projects = useProjects();
   const [searchText, setSearchText] = useState("");
-  const { projectScopes, selectedEnvironmentId, setProject } = useNewTaskFlow();
+  const { projectScopes, selectedEnvironmentId, setProject, setActiveWorkspace } = useNewTaskFlow();
   const { state: catalogState } = useWorkspaceState();
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
@@ -214,8 +221,10 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const serverConfigs = useServerConfigs();
   const listScopes = pickableProjectGroups(projectScopes).filter(
     (scope) =>
-      !scope.projects.every((project) =>
-        isScratchProject(project, serverConfigs.get(project.environmentId)?.scratchWorkspaceRoot),
+      !scope.projects.every(
+        (project) =>
+          project.isMaster === true ||
+          isScratchProject(project, serverConfigs.get(project.environmentId)?.scratchWorkspaceRoot),
       ),
   );
   const visibleScopes = filterProjectScopes(listScopes, searchText);
@@ -245,6 +254,28 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
         })
       : null;
   const canStartScratch = scratchOption?.ready === true;
+  const workspaceQueryEnvId =
+    selectedEnvironmentId ??
+    scratchOption?.environmentId ??
+    connectedEnvironments.find((env) => env.connectionState === "connected")?.environmentId ??
+    null;
+  const workspacesQuery = useEnvironmentQuery(
+    workspaceQueryEnvId !== null && connectedEnvironmentIds.has(workspaceQueryEnvId)
+      ? filesystemEnvironment.listAgentWorkspaces({
+          environmentId: workspaceQueryEnvId,
+          input: {},
+        })
+      : null,
+  );
+  const normalizedWorkspaceSearch = searchText.trim().toLowerCase();
+  const visibleWorkspaces = (workspacesQuery.data?.workspaces ?? []).filter((ws) => {
+    if (normalizedWorkspaceSearch.length === 0) return true;
+    return (
+      ws.name.toLowerCase().includes(normalizedWorkspaceSearch) ||
+      ws.description.toLowerCase().includes(normalizedWorkspaceSearch) ||
+      ws.path.toLowerCase().includes(normalizedWorkspaceSearch)
+    );
+  });
   const pendingScratchRef = useRef<AbortController | null>(null);
   const cancelPendingScratch = useCallback(() => {
     pendingScratchRef.current?.abort();
@@ -335,6 +366,62 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
     if (pendingScratchRef.current === request) pendingScratchRef.current = null;
   }
 
+  async function selectAgentWorkspace(workspace: AgentWorkspaceSummary): Promise<void> {
+    if (!workspaceQueryEnvId || pendingScratchRef.current) return;
+    const envProjects = projects.filter(
+      (project) => project.environmentId === workspaceQueryEnvId && project.isMaster !== true,
+    );
+    let targetProject = findProjectByPath(envProjects, workspace.path) ?? null;
+    if (!targetProject) {
+      const request = new AbortController();
+      pendingScratchRef.current = request;
+      const result = await openScratch({ environmentId: workspaceQueryEnvId, input: {} });
+      if (pendingScratchRef.current === request) pendingScratchRef.current = null;
+      if (request.signal.aborted || result._tag === "Failure") {
+        if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+          const error = squashAtomCommandFailure(result);
+          Dialog.alert(
+            gt`Could not open workspace`,
+            errorDisplayMessage(error, m) ?? gt`Please try again.`,
+          );
+        }
+        return;
+      }
+      targetProject = result.value;
+    }
+
+    const activeWorkspace = { name: workspace.name, path: workspace.path };
+    const root = navigation.getState()?.routeNames.includes("NewTaskProject")
+      ? navigation
+      : navigation.getParent();
+    const rootState = root?.getState();
+    const threadRoute = rootState?.routes[rootState.index - 1];
+    if (routeDraftId === undefined && isDraftThreadRoute(threadRoute)) {
+      setProject(targetProject);
+      setActiveWorkspace(activeWorkspace);
+      root?.goBack();
+      return;
+    }
+
+    const draftKey = createNewTaskDraft({
+      environmentId: targetProject.environmentId,
+      projectId: targetProject.id,
+    });
+    updateComposerDraftSettings(draftKey, { activeWorkspace });
+    const draftId = draftKey.slice("new-task:".length);
+    selectDetail({
+      name: "Thread",
+      params: {
+        draft: {
+          environmentId: String(targetProject.environmentId),
+          projectId: String(targetProject.id),
+          draftId,
+          incomingShareId: incomingShare?.id,
+        },
+      },
+    });
+  }
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- navigates to the incoming share's reserved destination draft once its project loads and the screen is focused
   useEffect(() => {
     const destination = incomingShare?.destination;
@@ -395,6 +482,42 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
               : {}),
           }}
         >
+          {visibleWorkspaces.length > 0 ? (
+            <View className="gap-1.5">
+              <Text className="px-2 text-xs font-t3-medium uppercase tracking-wide text-foreground-muted">
+                <T>Agent Workspaces</T>
+              </Text>
+              <View
+                collapsable={false}
+                className={cn(
+                  "overflow-hidden bg-grouped-card",
+                  Platform.OS === "android" ? "rounded-[28px]" : "rounded-[24px]",
+                )}
+              >
+                {visibleWorkspaces.map((workspace, index) => (
+                  <View
+                    key={workspace.path}
+                    className={index > 0 ? "border-t border-border-subtle" : undefined}
+                  >
+                    <NavigationRow
+                      className="bg-grouped-card"
+                      title={workspace.name}
+                      subtitle={workspace.description || workspace.path}
+                      onPress={() => void selectAgentWorkspace(workspace)}
+                      leading={
+                        <SymbolView
+                          name="cube"
+                          size={18}
+                          tintColorClassName="accent-primary-text"
+                          type="monochrome"
+                        />
+                      }
+                    />
+                  </View>
+                ))}
+              </View>
+            </View>
+          ) : null}
           {scratchOption !== null && listScopes.length > 0 ? (
             Platform.OS === "android" ? (
               <View collapsable={false} className="overflow-hidden rounded-[28px] bg-grouped-card">

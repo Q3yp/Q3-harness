@@ -1255,6 +1255,15 @@ export function createThreadOutboxDelivery(): {
           ...(workspace.repositories === undefined
             ? {}
             : { worktreeRepositories: workspace.repositories }),
+          ...(creation.activeWorkspace !== undefined
+            ? { activeWorkspace: creation.activeWorkspace }
+            : {}),
+          ...(creation.attachedWorkflows !== undefined
+            ? { attachedWorkflows: creation.attachedWorkflows }
+            : {}),
+          ...(creation.attachedSubagents !== undefined
+            ? { attachedSubagents: creation.attachedSubagents }
+            : {}),
         },
         m,
       ),

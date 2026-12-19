@@ -117,6 +117,9 @@ import { RecentSearchList } from "../home/RecentSearchList";
 import { useRememberThreadSearch } from "../home/useThreadSearchHistory";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useThreadListSelection } from "./ThreadListSelectionBar";
+import { isMasterDerivedChildShell, isMasterThreadShell } from "../master/masterHelpers";
+import { MasterSlotSection } from "../master/MasterSlotSection";
+import { useMasterAssistant } from "../master/useMasterAssistant";
 
 type SidebarListItem =
   | ThreadListRowItem
@@ -336,7 +339,24 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     toggleProjectFolder,
   } = useThreadListShelfPreferences();
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
-  const listedThreadGroups = readListedThreadGroups(launchingThreads);
+  const master = useMasterAssistant({
+    projects,
+    threads: launchingThreads,
+    selectedEnvironmentId: options.selectedEnvironmentId,
+    onOpenThread: props.onOpenThread,
+  });
+  const showMasterSlot =
+    !searching &&
+    selectedProjectScope === null &&
+    (master.masterEnvironmentId !== null || master.masterThreads.length > 0);
+  const regularLaunchingThreads = showMasterSlot
+    ? launchingThreads.filter(
+        (thread) =>
+          !isMasterThreadShell(thread, master.masterProjectKeys) &&
+          !isMasterDerivedChildShell(thread, master.masterProjectKeys),
+      )
+    : launchingThreads;
+  const listedThreadGroups = readListedThreadGroups(regularLaunchingThreads);
   const {
     projectFolders,
     scopeByKey: folderScopeByKey,
@@ -346,7 +366,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   } = useThreadListProjectFolders({
     enabled: boringSidebarEnabled,
     projectScopes,
-    threads: launchingThreads,
+    threads: regularLaunchingThreads,
     filterScope: selectedProjectScope,
     collapsedKeys: collapsedProjectFolderKeys,
     selectedThreadKey,
@@ -376,7 +396,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     olderSettledShelf,
     olderSettledFailed,
   } = useThreadList({
-    threads: launchingThreads,
+    threads: regularLaunchingThreads,
     pendingTasks,
     environmentId: options.selectedEnvironmentId,
     projectRefs: selectedProjectScope === null ? null : selectedProjectScope.projectRefs,
@@ -758,7 +778,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   };
   const header = (
     <WorkspaceListHeader
-      accessibilityLabel={gt`${{ appName: "T3 Code" }}, Threads`}
+      accessibilityLabel={gt`${{ appName: "Q3 Harness" }}, Threads`}
       onOpenEnvironments={props.onOpenEnvironmentSettings}
       onOpenSettings={props.onOpenSettings}
       search={{
@@ -846,6 +866,24 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     />
   );
 
+  const masterSlotHeader = showMasterSlot ? (
+    <MasterSlotSection
+      visible={showMasterSlot}
+      pane="sidebar"
+      selectedThreadKey={selectedThreadKey}
+      masterThreads={master.masterThreads}
+      derivedByMasterKey={master.derivedByMasterKey}
+      orphanedDerived={master.orphanedDerived}
+      unreadBrainChangeCount={master.unreadBrainChangeCount}
+      provisioning={master.provisioning}
+      onOpenPrimaryMaster={master.openPrimaryMaster}
+      onStartNewMasterSession={master.startNewMasterSession}
+      onOpenMasterBrain={master.openMasterBrain}
+      onSelectThread={handleSelectThread}
+      onSettleThread={settleThread}
+    />
+  ) : undefined;
+
   if (Platform.OS === "ios") {
     return (
       <>
@@ -870,6 +908,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 itemsAreEqual={sidebarItemsAreEqual}
                 keyExtractor={(item) => item.key}
                 renderItem={renderListItem}
+                ListHeaderComponent={masterSlotHeader}
                 automaticallyAdjustsScrollIndicatorInsets
                 // The column lays the list under its bar, glass or solid; UIKit insets it past both.
                 contentInsetAdjustmentBehavior="automatic"
@@ -919,7 +958,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         }}
       >
         {listItems.length === 0 ? (
-          <View className="flex-1 items-center justify-center">{listEmpty}</View>
+          <View className="flex-1">
+            {masterSlotHeader ? <View className="pt-2">{masterSlotHeader}</View> : null}
+            <View className="flex-1 items-center justify-center">{listEmpty}</View>
+          </View>
         ) : (
           <SwipeableScrollGateProvider enabled={swipeEnabled}>
             <GestureDetector gesture={sidebarScrollGesture}>
@@ -940,6 +982,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 itemsAreEqual={sidebarItemsAreEqual}
                 keyExtractor={(item) => item.key}
                 renderItem={renderListItem}
+                ListHeaderComponent={masterSlotHeader}
                 contentContainerStyle={{
                   paddingBottom: androidListPaddingBottom,
                   paddingTop: 6,

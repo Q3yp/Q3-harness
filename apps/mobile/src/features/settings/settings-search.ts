@@ -187,6 +187,14 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`login`,
     msg({ context: "settings search keyword" })`auth`,
   ],
+  SettingsAgentWorkspaces: [
+    msg({ context: "settings search keyword" })`agent workspaces`,
+    msg({ context: "settings search keyword" })`master assistant`,
+    msg({ context: "settings search keyword" })`master brain`,
+    msg({ context: "settings search keyword" })`auto-dream`,
+    msg({ context: "settings search keyword" })`dream`,
+    "AGENTS.md",
+  ],
   SettingsEnvironmentSourceControl: [
     "git",
     msg({ context: "settings search keyword" })`pull requests`,
