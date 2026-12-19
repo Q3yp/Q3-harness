@@ -167,6 +167,7 @@ function LabsWarningPoint(props: {
 
 function LabsSettings() {
   const m = useMessages();
+  const groupTint = useAtomValue(preferencesAtom, (prefs) => prefs.sidebarThreadGroupTint);
   const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
   const environments = useConnectedEnvironments();
   const fastCheckout = environments.filter(
@@ -190,6 +191,11 @@ function LabsSettings() {
           title={m(msg("Boring sidebar (group by project)"))}
           value={boringSidebarEnabled}
           onChange={(value) => void savePreferences({ boringSidebarEnabled: value })}
+        />
+        <ToggleRow
+          title={m(msg("Group color background"))}
+          value={groupTint}
+          onChange={(value) => void savePreferences({ sidebarThreadGroupTint: value })}
         />
       </GroupedSection>
       {fastCheckout.length === 0 ? null : (

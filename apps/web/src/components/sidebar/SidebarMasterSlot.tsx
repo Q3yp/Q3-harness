@@ -30,7 +30,6 @@ interface SidebarMasterSlotProps {
   readonly isMasterDraftRouteActive: boolean;
   readonly isOpening: boolean;
   readonly timestampFormat: TimestampFormat;
-  readonly snoozeNow: string;
   readonly renamingThreadKey: string | null;
   readonly renamingTitle: string;
   readonly canOperateThreads: (
@@ -69,7 +68,6 @@ export function SidebarMasterSlot({
   isMasterDraftRouteActive,
   isOpening,
   timestampFormat,
-  snoozeNow,
   renamingThreadKey,
   renamingTitle,
   canOperateThreads,
@@ -284,7 +282,6 @@ export function SidebarMasterSlot({
                 draggable={false}
                 contextDrag={false}
                 timestampFormat={timestampFormat}
-                snoozeNow={snoozeNow}
                 onToggle={() =>
                   setManualToggle({
                     routeKey: routeRowThreadKey,

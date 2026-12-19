@@ -1,3 +1,4 @@
+import "../../composer-markdown-math";
 import { useAtomValue } from "@effect/atom-react";
 import { isKnownModelPresetToken } from "@t3tools/client-runtime/composer-model-presets";
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
@@ -19,7 +20,7 @@ import {
 } from "lucide-react";
 import type { ReactElement, ReactNode } from "react";
 
-import { splitPromptIntoComposerSegments } from "~/composer-editor-mentions";
+import { splitPromptIntoComposerSegments } from "@t3tools/client-runtime/composer-editor/mentions";
 import { composerFileNeedsReattach } from "~/composerDraftStore";
 import type {
   ComposerDraftContextRecord,
@@ -29,6 +30,7 @@ import { ContextChip, ContextChipLabel } from "../ContextChip";
 import { ContextChipShell } from "../contextChipParts";
 import { InertModelPresetChip, modelPresetNamesAtom } from "./ModelPresetChip";
 import { PierreEntryIcon } from "./PierreEntryIcon";
+import { SavedSecretChip } from "./SavedSecretChip";
 import { SkillChipIcon } from "./SkillInlineText";
 
 type Theme = "light" | "dark";
@@ -101,6 +103,8 @@ function renderSegments(
         ) : (
           segment.source
         );
+      case "secret":
+        return <SavedSecretChip key={key} name={segment.name} />;
       case "citation":
         return (
           <ContextChip key={key} kind="citation">

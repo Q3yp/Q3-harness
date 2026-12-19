@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { mSource, msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
@@ -11,7 +12,9 @@ import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import { useProjects, useQuietThreadShell, useServerConfigs } from "~/state/entities";
+import { Atom } from "effect/reactivity";
+import { useProjects, useServerConfigs } from "~/state/entities";
+import { environmentThreadShells } from "~/state/threads";
 import type {
   ContextMenuItem,
   EnvironmentId,
@@ -614,6 +617,7 @@ function RightPanelEmptyState(props: {
       data-workspace-focus-default
       tabIndex={0}
       onKeyDown={handleKeyDown}
+      role="group"
       aria-label={gt`Open a surface`}
       data-surface-launcher-keys={
         props.open ? availableActions.map((action) => action.shortcut).join("") : undefined
@@ -697,6 +701,7 @@ function RightPanelEmptyState(props: {
                 reason={action.disabledReason}
                 trigger={
                   <div
+                    role="button"
                     tabIndex={0}
                     aria-disabled="true"
                     className="flex h-8 w-full cursor-default items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm opacity-50"
@@ -901,18 +906,33 @@ function sideChatTabState(shell: EnvironmentThreadShell | null) {
   return threadRuntimeIsActive(shell.runtime) ? "running" : null;
 }
 
+const NO_THREAD_SHELL = Atom.make<EnvironmentThreadShell | null>(null);
+const selectSideChatTabKind = (
+  shell: EnvironmentThreadShell | null,
+): "subagent" | "dream" | "side" =>
+  shell !== null && shell.lineage.sideChat !== true
+    ? "subagent"
+    : shell?.lineage.sideChatKind === "dream"
+      ? "dream"
+      : "side";
+const selectSideChatTabTitle = (shell: EnvironmentThreadShell | null) =>
+  shell === null
+    ? null
+    : shell.lineage.sideChat === true
+      ? shell.title
+      : formatSubagentDisplayTitle(shell.title);
+
 // Static dots: a side chat or subagent tab can stay open for a whole run.
 function SideChatTabIcon(props: { environmentId: EnvironmentId | null; threadId: ThreadId }) {
-  const shell = useQuietThreadShell(
-    props.environmentId === null ? null : scopeThreadRef(props.environmentId, props.threadId),
-  );
-  const state = sideChatTabState(shell);
-  const Icon =
-    shell !== null && shell.lineage.sideChat !== true
-      ? Bot
-      : shell?.lineage.sideChatKind === "dream"
-        ? MoonIcon
-        : MessagesSquare;
+  const shellAtom =
+    props.environmentId === null
+      ? NO_THREAD_SHELL
+      : environmentThreadShells.quietThreadShellAtom(
+          scopeThreadRef(props.environmentId, props.threadId),
+        );
+  const state = useAtomValue(shellAtom, sideChatTabState);
+  const tabKind = useAtomValue(shellAtom, selectSideChatTabKind);
+  const Icon = tabKind === "subagent" ? Bot : tabKind === "dream" ? MoonIcon : MessagesSquare;
   return (
     <>
       <Icon className="size-3 shrink-0" />
@@ -1170,18 +1190,15 @@ function RightPanelTab(
       strip.style.removeProperty("--selected-tab-drag-transform");
     };
   }, [groupTranslation, tabListRef]);
-  const sideChatShell = useQuietThreadShell(
+  const sideChatShellAtom =
     surface.kind === "thread" && props.environmentId !== null
-      ? scopeThreadRef(props.environmentId, surface.threadId)
-      : null,
-  );
-  const title =
-    sideChatShell === null
-      ? props.title
-      : sideChatShell.lineage.sideChat === true
-        ? sideChatShell.title
-        : formatSubagentDisplayTitle(sideChatShell.title);
-  const sideChatState = sideChatTabState(sideChatShell);
+      ? environmentThreadShells.quietThreadShellAtom(
+          scopeThreadRef(props.environmentId, surface.threadId),
+        )
+      : NO_THREAD_SHELL;
+  const sideChatTitle = useAtomValue(sideChatShellAtom, selectSideChatTabTitle);
+  const title = sideChatTitle ?? props.title;
+  const sideChatState = useAtomValue(sideChatShellAtom, sideChatTabState);
   const subagentsTabState =
     surface.kind !== "subagents" ||
     props.subagentsStatus === null ||
@@ -1219,6 +1236,7 @@ function RightPanelTab(
               type="button"
               className="cursor-pointer flex size-4 shrink-0 items-center justify-center rounded-sm hover:bg-muted"
               aria-label={audio === "muted" ? gt`Unmute ${{ title }}` : gt`Mute ${{ title }}`}
+              onPointerDown={(event) => event.stopPropagation()}
               onClick={(event) => {
                 event.stopPropagation();
                 void previewBridge
@@ -1284,7 +1302,7 @@ function RightPanelTab(
             >
               <span
                 className={cn("truncate", isPreviewFileSurface(surface) && "italic")}
-                dir={sideChatShell === null ? undefined : textDirection(title)}
+                dir={sideChatTitle === null ? undefined : textDirection(title)}
               >
                 {title}
               </span>
@@ -1297,7 +1315,7 @@ function RightPanelTab(
                 environmentId={props.environmentId}
                 title={title}
               />
-            ) : sideChatShell === null ? (
+            ) : sideChatTitle === null ? (
               title
             ) : (
               <div dir={textDirection(title)}>{title}</div>

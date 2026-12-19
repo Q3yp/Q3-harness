@@ -1,3 +1,4 @@
+import "./composer-markdown-math";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { parseAtMentionQuery } from "@t3tools/shared/composerTrigger";
 import type {
@@ -5,21 +6,20 @@ import type {
   EnvironmentId,
   ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
+import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
 import type { ComposerPathSearchTarget } from "@t3tools/client-runtime/state/threads";
 import {
   serializeAssistantCitation,
   withAssistantCitationComment,
 } from "@t3tools/shared/assistantCitations";
 import {
-  detectComposerPullRequestTrigger,
-  detectComposerPathTrigger,
-  detectComposerSkillTrigger,
-  isPathWord,
+  detectComposerTrigger as sharedDetectComposerTrigger,
+  type ComposerTriggerKind as SharedComposerTriggerKind,
 } from "@t3tools/shared/composerTrigger";
 import {
   splitPromptIntoComposerSegments,
   type ComposerPromptSegment,
-} from "./composer-editor-mentions";
+} from "@t3tools/client-runtime/composer-editor/mentions";
 
 import {
   resolveShortcutCommand,
@@ -27,21 +27,23 @@ import {
   type ShortcutMatchContext,
 } from "./keybindings";
 
-export type ComposerTriggerKind =
-  | "path"
-  | "pull-request"
-  | "slash-command"
-  | "skill"
-  | "subagent-preset";
-export type ComposerSlashCommand = "model" | "side" | "btw" | "init" | "dream" | "new" | "clear";
-export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
-
+export type ComposerTriggerKind = SharedComposerTriggerKind | "subagent-preset";
 export interface ComposerTrigger {
   kind: ComposerTriggerKind;
   query: string;
   rangeStart: number;
   rangeEnd: number;
 }
+export type ComposerSlashCommand =
+  | "model"
+  | "side"
+  | "btw"
+  | "init"
+  | "dream"
+  | "new"
+  | "clear"
+  | "fork";
+export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
 
 export function isPathSuggestionCurrent(
   searchTarget: ComposerPathSearchTarget,
@@ -61,16 +63,6 @@ export function formatAssistantCitationForComposer(citation: AssistantCitation, 
   return `${serializeAssistantCitation(withAssistantCitationComment(citation, comment))} `;
 }
 
-export function composerRequiresModifier(
-  sendShortcut: ClientSettings["sendShortcut"] | undefined,
-  prompt: string,
-) {
-  return (
-    sendShortcut === "mod-enter" ||
-    (sendShortcut === "mod-enter-multiline" && /[\r\n]/.test(prompt))
-  );
-}
-
 export function composerSubmissionIntentForKey(input: {
   event: ShortcutEventLike & { isComposing?: boolean; keyCode?: number; repeat?: boolean };
   keybindings: ResolvedKeybindingsConfig;
@@ -78,6 +70,8 @@ export function composerSubmissionIntentForKey(input: {
   context: Partial<ShortcutMatchContext> | (() => Partial<ShortcutMatchContext>);
   platform?: string;
   isSoftwareKeyboardOpen: boolean;
+  /** Whether the client can show a software keyboard at all, open or not. */
+  hasSoftwareKeyboard: boolean;
   isDraftThread: boolean;
   isRunning?: boolean;
   sendShortcut?: ClientSettings["sendShortcut"];
@@ -87,7 +81,9 @@ export function composerSubmissionIntentForKey(input: {
   if (event.isComposing || event.keyCode === 229 || event.repeat) return null;
   // A software keyboard's Enter has no physical key behind it, so its `code` is empty. Android
   // resizes both viewports for the keyboard, which the viewport check reads as a window resize.
-  const isSoftwareKeyboardEnter = input.isSoftwareKeyboardOpen || event.code === "";
+  // Dictation and macro tools on a computer inject Enter with an empty `code` too, and theirs sends.
+  const isSoftwareKeyboardEnter =
+    input.isSoftwareKeyboardOpen || (input.hasSoftwareKeyboard && event.code === "");
   if (isSoftwareKeyboardEnter && event.key === "Enter" && !event.metaKey && !event.ctrlKey)
     return null;
   const command = resolveShortcutCommand(event, input.keybindings, {
@@ -135,18 +131,6 @@ export function composerSubmissionIntentForKey(input: {
 function clampCursor(text: string, cursor: number): number {
   if (!Number.isFinite(cursor)) return text.length;
   return Math.max(0, Math.min(text.length, Math.floor(cursor)));
-}
-
-function isWhitespace(char: string): boolean {
-  return /\s/.test(char);
-}
-
-function tokenStartForCursor(text: string, cursor: number): number {
-  let index = cursor - 1;
-  while (index >= 0 && !isWhitespace(text[index] ?? "")) {
-    index -= 1;
-  }
-  return index + 1;
 }
 
 export function expandCollapsedComposerCursor(
@@ -260,22 +244,14 @@ export function collapseExpandedComposerCursor(
 }
 
 export function detectComposerTrigger(text: string, cursorInput: number): ComposerTrigger | null {
+  const shared = sharedDetectComposerTrigger(text, cursorInput);
+  if (shared !== null && shared.kind !== "path") return shared;
   const cursor = clampCursor(text, cursorInput);
-  const tokenStart = tokenStartForCursor(text, cursor);
-  const token = text.slice(tokenStart, cursor);
-  if (token.startsWith("/")) {
-    if (isPathWord(text, tokenStart, cursor, isWhitespace)) return null;
-    return {
-      kind: "slash-command",
-      query: token.slice(1),
-      rangeStart: tokenStart,
-      rangeEnd: cursor,
-    };
+  let tokenStart = cursor;
+  while (tokenStart > 0 && !/\s/.test(text[tokenStart - 1] ?? "")) {
+    tokenStart -= 1;
   }
-  const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor);
-  if (pullRequestTrigger) return pullRequestTrigger;
-  const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
-  if (skillTrigger !== undefined) return skillTrigger;
+  const token = text.slice(tokenStart, cursor);
   if (token.startsWith("^") && text.slice(0, tokenStart).trim() === "") {
     return {
       kind: "subagent-preset",
@@ -284,7 +260,7 @@ export function detectComposerTrigger(text: string, cursorInput: number): Compos
       rangeEnd: cursor,
     };
   }
-  return detectComposerPathTrigger(token, tokenStart, cursor);
+  return shared;
 }
 
 export function pastedPathQueryLength(
@@ -307,9 +283,7 @@ export function composerStateAtPromptEnd(
   const cursor = collapseExpandedComposerCursor(text, text.length, literalText);
   return {
     cursor,
-    trigger: literalText
-      ? null
-      : detectComposerTrigger(text, expandCollapsedComposerCursor(text, cursor)),
+    trigger: literalText ? null : detectComposerTrigger(text, text.length),
   };
 }
 

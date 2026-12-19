@@ -9,7 +9,7 @@ import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/sh
 import { fileBasename } from "@t3tools/shared/path";
 
 import type { EnvironmentProject, EnvironmentThreadShell } from "./state/models.ts";
-import { threadSearchSubject, type ThreadSearchShell } from "./state/threadSearch.ts";
+import type { ThreadOpenLedger, ThreadSearchShell } from "./state/threadSearch.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -76,6 +76,8 @@ export function matchComposerThreadItems(
     /** Recency is measured against this time. */
     now: number;
     allowEmptyQuery?: boolean;
+    /** This client's own opens, which rank like the palette's. */
+    threadOpens: ThreadOpenLedger;
   },
   resolve: M = mSource,
 ): ComposerThreadItem[] {
@@ -103,7 +105,7 @@ export function matchComposerThreadItems(
           .sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))
           .slice(0, COMPOSER_THREAD_RESULT_LIMIT)
       : rankSearchItems(candidates, (shell, options) =>
-          scoreThreadSearch(query, threadSearchSubject(shell, null), input.now, {
+          scoreThreadSearch(query, input.threadOpens.subject(shell, null), input.now, {
             ...options,
             picks: false,
           }),
