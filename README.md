@@ -4,115 +4,136 @@
 
 <h1 align="center">Q3Harness</h1>
 
-<p align="center">An unofficial fork based on the T3 Code source code, adding a permanent Master assistant, agent workspaces, model presets, and memory consolidation.</p>
+<p align="center">Give Master one request across projects while each workspace and repository keeps its own rules.</p>
 
 > **Notice:** Q3Harness is an independent, unofficial fork derived from the MIT-licensed [T3 Code](https://github.com/pingdotgg/t3code) source code. It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc.
 
 <p align="center">
+  <a href="https://github.com/Q3yp/Q3-harness/releases">Releases</a> ·
+  <a href="#getting-started">Getting started</a> ·
   <a href="./docs/README.md">Docs</a>
 </p>
 
 <p align="center">
-  <a href="https://t3.codes">
-    <img src="./.github/readme/hero.webp" width="100%" alt="T3 Code on desktop with a finished Claude thread, next to the phone app asking to approve a command from Codex" />
-  </a>
+  <img src="./.github/readme/q3harness-master.webp" width="100%" alt="Q3Harness Master thread coordinating three parallel Beacon project threads across API, dashboard, and docs, with grouped sidebar threads, inline reply cards, and the Brain and Dream panel" />
 </p>
 
-T3 Code runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from your phone.
+In the screenshot above, one request to **Master** fixes Beacon's 12-second webhook retry across three repositories: API, dashboard, and docs. Master starts a visible thread in each repository, lets each thread follow its own workspace and project rules, and brings the verification summary back to one conversation.
 
-It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, T3 Code can control it.
+Q3Harness builds on T3 Code's multi-agent runtime, git worktrees, diff review, remote access, and [supported local providers](./docs/user/install.md#providers) (including [ACP](./docs/user/providers-acp.md) agents). It adds four pieces on top.
 
-## What you get
+## How Q3Harness works
 
-- **Your subscriptions.** T3 Code does not resell tokens. It drives the agents you are already signed in to.
-- **Every agent in one place.** Change models in the middle of a thread. Let Claude hand a task to Codex.
-- **Desktop, web, and phone.** One server, and every client shows the same threads. There are apps for iOS and Android.
-- **Remote ready.** Run agents on any machine. Connect over your local network, Tailscale, or [T3 Connect](./docs/user/remote-access.md).
-- **Git built in.** Each thread can work in its own worktree. Review the diff, then commit, push, and open a pull request with one button.
-- **Fast.** Performance is a feature here. We measure it, and we treat a dropped frame as a bug.
-- **Open.** Source code is MIT licensed. If you don't like something, fork it under your own branding (see [Trademarks and forks](#trademarks-and-forks)).
+### Master
 
-## Install
+**Master** is a persistent cross-project orchestrator pinned at the top of the sidebar. It launches real, visible project threads grouped under that Master session in the sidebar so you can inspect or steer any of them directly, while leaving code edits and repository mechanics to those threads.
 
-### Desktop app
+When a child reply is worth reading in place, Master can optionally embed it as a collapsible card you can expand inline, open side by side in split view, or jump into as a full thread.
 
-[Download T3 Code](https://t3.codes/download) for macOS, Windows, or Linux. You can also use a package manager:
+### Agent Workspaces
 
-| Platform       | Command                                                              |
-| -------------- | -------------------------------------------------------------------- |
-| macOS          | `brew install --cask t3-code`                                        |
-| Windows        | `winget install T3Tools.T3Code` or `scoop install extras/t3code`     |
-| Arch Linux     | `yay -S t3code-bin`                                                  |
-| Nix            | `nix profile add github:NixOS/nixpkgs/nixos-unstable#t3code`         |
-| Debian, Ubuntu | `.deb` from [Releases](https://github.com/pingdotgg/t3code/releases) |
+An **Agent Workspace** is a folder for a body of work (such as `engineering`, `docs`, or `design`) with a top-level `AGENTS.md`. Every thread sees the registered workspace catalog, even when started with **No project**.
 
-If you haven't added the Extras bucket, run `scoop bucket add extras` before installing with Scoop.
+Threads opened inside a registered workspace inherit its top-level `AGENTS.md` automatically as governing instructions. Threads started outside a workspace can activate the matching workspace in-turn. Domain instructions stay scoped to that workspace while repository-local rules (`AGENTS.md`, `CLAUDE.md`, project settings) continue to apply inside each repo.
 
-### Command line
+### Named model presets (`@`, `+/-`, `^`)
 
-This installs the `t3` command. Run `t3` to start the server and open the web app.
+Define model and option shortcuts per environment in **Settings → Providers**. No presets are built in; names such as `quick` and `review` below are examples you configure against your own providers and models.
 
-```bash
-curl -fsSL https://t3.codes/install.sh | sh
+- Type `@name` in the composer to switch model and saved options on send.
+- Append `+` or `-` to nudge supported reasoning effort up or down from the preset's saved level, clamped to the model's range. For example, if `@quick` is saved at Sol Low, `@quick+` previews and selects Medium, and `@quick++` selects High.
+- Start a message with `^name <task>` (for example, `^review What's still untested?`) to launch a user-initiated subagent with recent parent context (up to the 5 most recent user messages and the latest assistant reply) that reports back to the main thread.
+
+### Bounded memory and Dream
+
+Master keeps its own state as plain Markdown files in its dedicated folder, inspectable beside chat with diff history:
+
+- `constitution/CONSTITUTION.md` sets Master's boundaries and update principles and is treated as fixed during self-updates (modified only by you or Q3Harness upgrades).
+- Context is separated across `SOUL.md` (identity), `AGENT.md` (cross-task judgment), `USER.md` (user portrait), `INTERACTIONS.md` (explicit collaboration and routing defaults), and `MEMORY.md` (revisable working notes). Domain and repo specifics stay in their workspace or repository `AGENTS.md` instead of being copied into shared Master memory.
+- Always-on `MEMORY.md` is capped at 200 lines / 25 KB.
+- `/dream` runs a fresh-context review pass against the Constitution to merge, revise, or prune Master's files instead of only appending. Run `/dream` manually, or turn on automatic background passes in **Settings → Workspaces** (runs when Master is idle after 24 hours and 5 completed dispatched tasks).
+
+These boundaries slow down instruction bloat and drift rather than making drift impossible; every mutable file is plain Markdown you can edit or prune directly in the Brain inspector.
+
+## Getting started
+
+Check [GitHub Releases](https://github.com/Q3yp/Q3-harness/releases) for published Q3Harness builds. If a build for your platform is not available there, run Q3Harness from source below. Official App Store and Google Play listings belong to upstream T3 Code, not Q3Harness.
+
+### Prerequisites
+
+- At least one supported coding agent installed and signed in on your machine (for example `claude auth login` or `codex login`; see [Provider setup](./docs/user/install.md#providers)).
+- [Vite+](https://viteplus.dev/guide/) (`vp`), which provides the pinned Node.js version from `package.json`:
+
+```sh
+# macOS / Linux
+curl -fsSL https://vite.plus | bash
 ```
-
-On Windows, in PowerShell:
 
 ```powershell
-irm https://t3.codes/install.ps1 | iex
+# Windows (PowerShell)
+irm https://vite.plus/ps1 | iex
 ```
 
-To try it once without an install, run `npx t3@latest`.
+### Run from source
 
-### Phone
+macOS / Linux:
 
-Get the app from the [App Store](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) or [Google Play](https://play.google.com/store/apps/details?id=com.t3tools.t3code). Then follow [remote access](./docs/user/remote-access.md) to connect it to your computer.
+```sh
+git clone https://github.com/Q3yp/Q3-harness.git
+cd Q3-harness
+vp i
+vp run dev
+```
 
-### Sign in to an agent
+Windows (PowerShell, with long paths enabled so `.repos/` checks out cleanly):
 
-T3 Code needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
+```powershell
+git clone -c core.longpaths=true https://github.com/Q3yp/Q3-harness.git
+cd Q3-harness
+vp i
+vp run dev
+```
 
-[Provider setup](./docs/user/install.md#providers) has the steps for each agent. [Install T3 Code](./docs/user/install.md) covers nightly builds, AppImage, WSL, and NixOS.
+- `vp run dev` starts the server and web client and prints a local pairing URL. Open that URL in your browser to authenticate.
+- `vp run dev:desktop` runs the Electron desktop app locally.
+- Unsigned local desktop builds write to `release/` via `vp run dist:desktop:dmg`, `vp run dist:desktop:linux`, or `vp run dist:desktop:win` (see [Desktop artifacts](./docs/operations/00_development.md#desktop-artifacts) for platform prerequisites).
+- Mobile source lives in [`apps/mobile`](./apps/mobile/README.md) if you want to build it from source.
 
-## "Wait, what are you selling me?"
+### First-use setup
 
-Nothing. We built T3 Code because we wanted the best possible development experience with agents. We were inspired by existing solutions like the Codex desktop app, Conductor, Claude Desktop and Cursor Glass, but none met our bar.
+1. Open **Settings → Providers** to confirm your local agent CLI is detected and signed in. Add named presets here if you want `@name`, `+/-`, and `^name` shortcuts.
+2. Click **Master** at the top of the sidebar and run `/init`. You do not need to preconfigure a workspace first: Master inspects your existing projects, workspaces, and global prompt files read-only, then proposes workspaces and initial preferences for you to confirm before writing anything.
 
-We wanted something performant, remote-ready, and truly open. If we ever go the wrong direction, we want you to have everything you need to fork the source code and build the tool that you want, under your own name and branding.
+If you prefer to create a workspace manually first, put a top-level `AGENTS.md` in a folder above related projects:
 
-## Documentation
+```text
+~/workspaces/engineering/
+├── AGENTS.md
+├── beacon-api/
+└── beacon-web/
+```
 
-- [Install and first run](./docs/user/install.md)
-- [Remote access from a phone or another machine](./docs/user/remote-access.md)
-- [Permission modes](./docs/user/permission-modes.md)
-- [Source control](./docs/user/source-control.md)
-- [Connect outside agents over MCP](./docs/user/outside-agents.md)
-- [FAQ](./docs/user/faq.md)
+Give that `AGENTS.md` YAML frontmatter with a lowercase-hyphen `name`, a single-line `description`, and shared rules for the folder:
 
-[All docs](./docs/README.md) has the full list.
+```markdown
+---
+name: engineering
+description: Backend services, web apps, and shared engineering standards.
+---
 
-## Contributing
+Verify behavior changes against real tests or live runs before reporting done, and leave unrelated files untouched.
+```
 
-We have limited review capacity. Small, focused fixes are the most likely to be merged. Features need an approved discussion first.
+Then register `~/workspaces/engineering` in **Settings → Workspaces**. Any project under that folder inherits those rules automatically while keeping its own repo-local instructions.
 
-- Read [CONTRIBUTING.md](./CONTRIBUTING.md) before you report a bug or open a pull request.
-- Put feature requests in [Ideas](https://github.com/pingdotgg/t3code/discussions/categories/ideas).
-- Build from source with the [development runbook](./docs/operations/00_development.md#first-checkout). The [architecture overview](./docs/internals/01_architecture.md) explains how it works.
-- Get help in [Discord](https://discord.gg/jn4EGJjrvv).
+## Documentation and upstream scope
 
-## License
+Most guides in [`./docs/`](./docs/README.md) are inherited from upstream T3 Code and remain useful references for shared features such as [providers](./docs/user/install.md#providers), [permission modes](./docs/user/permission-modes.md), [source control](./docs/user/source-control.md), [remote access](./docs/user/remote-access.md), and [local development](./docs/operations/00_development.md).
 
-The source code in this repository is licensed under the [MIT License](./LICENSE).
+Links and instructions inside those inherited docs that point to `t3.codes`, official `t3` binaries or package managers, App Store or Google Play listings, upstream Discord, or [`CONTRIBUTING.md`](./CONTRIBUTING.md) apply to upstream [T3 Code](https://github.com/pingdotgg/t3code), not Q3Harness.
 
-## Trademarks and forks
+## License and trademarks
 
-The MIT license applies **only to the source code**. It does not grant any rights to T3 Tools, Inc.'s trademarks, branding, or trade dress, including the **T3 Code** name, wordmark, logos, and application icons.
-
-If you fork, redistribute, or build on T3 Code's source code:
-
-- **Use your own branding.** Replace the T3 Code name, wordmark, logos, and application icons in any public fork, redistributed build, website, package, or app store listing.
-- **Be explicitly clear that your project is unofficial.** Do not use the T3 Code name, wordmark, logo, or branding in your own projects without making it unmistakably clear that your project is unofficial and not affiliated with or endorsed by T3 Tools, Inc.
-
-Using our name, wordmark, logo, or branding in a way that suggests official status or affiliation is trademark infringement and unlawful. **Any project indicating or implying that it is an official version of T3 Code when it is not will be pursued to the full extent of the law.**
-
-See [TRADEMARK.md](./TRADEMARK.md) for the full trademark and branding policy.
+- Source code in this repository is licensed under the [MIT License](./LICENSE).
+- Q3Harness is an independent, unofficial fork based on the [T3 Code](https://github.com/pingdotgg/t3code) source code by T3 Tools, Inc.
+- The MIT License applies **only to the source code**. It does not grant any rights to T3 Tools, Inc.'s trademarks, branding, or trade dress, including the **T3 Code**, **T3 Connect**, and **T3 Tools** names, wordmarks, logos, and application icons. If you fork or redistribute this repository further, keep your own branding and make unofficial status explicit. See [TRADEMARK.md](./TRADEMARK.md) for the full upstream trademark and branding policy.
