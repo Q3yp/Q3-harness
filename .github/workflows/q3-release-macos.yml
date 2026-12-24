@@ -1,0 +1,284 @@
+name: Q3Harness v0.1.21 macOS Build
+
+on:
+  push:
+    branches:
+      - ci/release-v0.1.21-macos
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: q3-release-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  Q3_SOURCE_REF: 23427ab2e879807b902daabb23cddbe9350dfa8b
+  Q3_VERSION: 0.1.21
+
+jobs:
+  build_bundle:
+    name: Build JS bundle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout pinned public source
+        shell: bash
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 origin "$Q3_SOURCE_REF"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -c checkout.workers=0 checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$Q3_SOURCE_REF"
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+
+      - name: Build desktop/server/web JS bundle
+        shell: bash
+        env:
+          APP_VERSION: ${{ env.Q3_VERSION }}
+          T3CODE_TELEMETRY_CHANNEL: dev
+          T3CODE_DESKTOP_UPDATE_REPOSITORY: Q3yp/Q3-harness
+        run: vp run build:desktop:bundle
+
+      - name: Stage web asset manifest
+        shell: bash
+        run: |
+          manifest=apps/server/dist/client/.vite/manifest.json
+          if [[ -f "$manifest" ]]; then
+            cp "$manifest" apps/server/dist/client/vite-manifest.release.json
+          fi
+
+      - name: Upload JS bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: js-bundle
+          path: |
+            apps/server/dist
+            apps/desktop/dist-electron
+          if-no-files-found: error
+          retention-days: 3
+
+  desktop_mac:
+    name: Build & Verify macOS ${{ matrix.arch }}
+    needs: [build_bundle]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+            rust_target: aarch64-apple-darwin
+            macho_arch: arm64
+            save_pnpm_store: true
+          - arch: x64
+            runner: macos-26-intel
+            rust_target: x86_64-apple-darwin
+            macho_arch: x86_64
+            save_pnpm_store: false
+    steps:
+      - name: Report host environment and select Xcode 26
+        shell: bash
+        run: |
+          set -euo pipefail
+          uname -a
+          sw_vers
+          ls -d /Applications/Xcode*.app || true
+          xcode26=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          if [[ -n "$xcode26" ]]; then
+            echo "Selecting $xcode26"
+            sudo xcode-select -s "$xcode26"
+          fi
+          xcodebuild -version
+          xcrun --show-sdk-version
+          df -h
+
+      - name: Checkout pinned public source
+        shell: bash
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 origin "$Q3_SOURCE_REF"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -c checkout.workers=0 checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$Q3_SOURCE_REF"
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/desktop... --filter=t3... --filter=@t3tools/scripts...
+          save-pnpm-store: ${{ matrix.save_pnpm_store }}
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: ${{ matrix.rust_target }}
+
+      - name: Download JS bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: js-bundle
+          path: apps
+
+      - name: Restore web asset manifest
+        shell: bash
+        run: |
+          client=apps/server/dist/client
+          if [[ -f "$client/vite-manifest.release.json" ]]; then
+            mkdir -p "$client/.vite"
+            mv "$client/vite-manifest.release.json" "$client/.vite/manifest.json"
+          fi
+
+      - name: Build resource monitor
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target "${{ matrix.rust_target }}"
+          rm -rf "native/resource-monitor/target/${{ matrix.rust_target }}/release/deps" \
+                 "native/resource-monitor/target/${{ matrix.rust_target }}/release/build" \
+                 "native/resource-monitor/target/${{ matrix.rust_target }}/release/incremental" \
+                 native/resource-monitor/target/release/deps \
+                 native/resource-monitor/target/release/build
+
+      - name: Package macOS DMG (unsigned, ad-hoc signed, no auto-update feed)
+        shell: bash
+        env:
+          T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: "true"
+          T3CODE_DESKTOP_UPDATE_REPOSITORY: disabled
+        run: |
+          set -euo pipefail
+          vp run dist:desktop:artifact \
+            --platform mac \
+            --target dmg \
+            --arch "${{ matrix.arch }}" \
+            --build-version "$Q3_VERSION" \
+            --skip-build \
+            --verbose
+
+      - name: Verify macOS DMG contents, identity, architectures, signature, and launch
+        shell: bash
+        run: |
+          set -euo pipefail
+          dmg="$GITHUB_WORKSPACE/release/Q3Harness-${Q3_VERSION}-${{ matrix.arch }}.dmg"
+          test -f "$dmg"
+          shasum -a 256 "$dmg"
+
+          mount="$RUNNER_TEMP/q3-dmg-verify"
+          mkdir -p "$mount"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg"
+          trap 'hdiutil detach "$mount" -force >/dev/null || true' EXIT
+
+          app="$mount/Q3Harness.app"
+          test -d "$app"
+
+          bundle_id=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$app/Contents/Info.plist")
+          bundle_name=$(/usr/libexec/PlistBuddy -c "Print :CFBundleName" "$app/Contents/Info.plist")
+          bundle_ver=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist")
+          bundle_exe=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$app/Contents/Info.plist")
+          echo "Bundle ID: $bundle_id | Name: $bundle_name | Version: $bundle_ver | Executable: $bundle_exe"
+          test "$bundle_id" = "io.github.q3yp.q3harness"
+          test "$bundle_ver" = "$Q3_VERSION"
+          test "$bundle_exe" = "Q3Harness"
+
+          # Ensure no auto-update feed pointing upstream (or anywhere) is bundled
+          test ! -e "$app/Contents/Resources/app-update.yml"
+
+          # Verify Mach-O architectures for main binary and native helpers
+          expected="${{ matrix.macho_arch }}"
+          for bin in \
+            "$app/Contents/MacOS/$bundle_exe" \
+            "$app/Contents/Resources/resource-monitor/t3-resource-monitor" \
+            "$app/Contents/Resources/apple-speech/t3-apple-speech"; do
+            test -f "$bin"
+            archs=$(lipo -archs "$bin")
+            echo "Mach-O $bin => $archs"
+            [[ " $archs " == *" $expected "* ]]
+          done
+
+          # Verify unpacked Mach-O native addons and dylibs match target architecture
+          while IFS= read -r -d '' addon; do
+            ftype=$(file -b "$addon")
+            if [[ "$ftype" == *"Mach-O"* ]]; then
+              archs=$(lipo -archs "$addon")
+              echo "Mach-O addon $addon => $archs"
+              [[ " $archs " == *" $expected "* ]]
+            else
+              echo "Non-Mach-O addon skipped: $addon ($ftype)"
+            fi
+          done < <(find "$app/Contents/Resources/app.asar.unpacked" \( -name '*.node' -o -name '*.dylib' \) -print0)
+
+          # Report and verify ad-hoc signature state
+          codesign -dvv "$app" 2>&1 || true
+          codesign --verify --verbose=2 "$app"
+          codesign --verify --deep --strict --verbose=2 "$app" 2>&1 || echo "WARN: deep strict verify noted nested unsigned/prebuild files (expected for unnotarized ad-hoc build)"
+          spctl --assess --type execute --verbose=4 "$app" 2>&1 || true
+
+          # Smoke-test resource monitor helper directly on target host
+          MONITOR="$app/Contents/Resources/resource-monitor/t3-resource-monitor" \
+          EXPECTED_ARCH="${{ matrix.arch == 'arm64' && 'aarch64' || 'x86_64' }}" \
+          node --input-type=module <<'EOF'
+          import { spawn } from "node:child_process";
+          const monitor = spawn(process.env.MONITOR, { stdio: ["pipe", "pipe", "inherit"] });
+          monitor.stdout.setEncoding("utf8");
+          let output = "";
+          const exited = new Promise((resolve) => monitor.on("close", resolve));
+          const hello = await new Promise((resolve, reject) => {
+            monitor.on("error", reject);
+            monitor.on("close", () => reject(new Error(`Resource monitor exited before hello: ${output}`)));
+            monitor.stdout.on("data", (chunk) => {
+              output += chunk;
+              const end = output.indexOf("\n");
+              if (end !== -1) resolve(JSON.parse(output.slice(0, end)));
+            });
+          });
+          if (hello.type !== "hello" || hello.arch !== process.env.EXPECTED_ARCH) {
+            throw new Error(`Unexpected hello: ${JSON.stringify(hello)}`);
+          }
+          const send = (msg) => monitor.stdin.write(`${JSON.stringify({ version: hello.version, ...msg })}\n`);
+          send({ type: "configure", rootPid: process.pid, sampleIntervalMs: 1000 });
+          send({ type: "sampleNow", requestId: "verify" });
+          monitor.stdin.end();
+          const exitCode = await exited;
+          const sample = output.split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l)).find((m) => m.requestId === "verify");
+          if (exitCode !== 0 || sample?.type !== "snapshot" || !sample.processes.some((p) => p.pid === process.pid)) {
+            throw new Error(`Resource monitor failed (${exitCode}): ${output}`);
+          }
+          console.log(`macOS resource monitor OK: arch=${hello.arch}, sampled=${sample.scannedProcessCount} processes`);
+          EOF
+
+          # Real launch check against seeded DB
+          node scripts/smoke-desktop-app.ts \
+            --executable "$app/Contents/MacOS/$bundle_exe" \
+            --artifacts-dir "$RUNNER_TEMP/desktop-launch-check"
+
+      - name: Upload launch failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac-launch-failure-${{ matrix.arch }}
+          path: ${{ runner.temp }}/desktop-launch-check
+          if-no-files-found: ignore
+          retention-days: 3
+
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-mac-${{ matrix.arch }}
+          path: release/Q3Harness-${{ env.Q3_VERSION }}-${{ matrix.arch }}.dmg
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
