@@ -1,0 +1,121 @@
+name: Q3Harness v0.1.21 Android ARM64 Build
+
+on:
+  push:
+    branches:
+      - ci/release-v0.1.21-android
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: q3-release-android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  Q3_SOURCE_REF: 23427ab2e879807b902daabb23cddbe9350dfa8b
+  Q3_VERSION: 0.1.21
+
+jobs:
+  mobile_android_arm64:
+    name: Build Android ARM64 APK (updates disabled)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout pinned public source
+        shell: bash
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 origin "$Q3_SOURCE_REF"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -c checkout.workers=0 checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$Q3_SOURCE_REF"
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Accept Android SDK licenses
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/mobile...
+
+      - name: Prebuild and assemble Android arm64-v8a release APK (expo-updates disabled)
+        shell: bash
+        env:
+          APP_VARIANT: production
+          T3CODE_MOBILE_UPDATES_ENABLED: "0"
+          T3CODE_MOBILE_VERSION: ${{ env.Q3_VERSION }}
+          EXPO_NO_GIT_STATUS: "1"
+          EXPO_NO_TYPESCRIPT_SETUP: "1"
+          NODE_OPTIONS: "--max-old-space-size=4096"
+          ORG_GRADLE_PROJECT_reactNativeArchitectures: arm64-v8a
+        run: |
+          set -euo pipefail
+          cd apps/mobile
+          ./node_modules/.bin/expo prebuild --clean --platform android --no-install
+          cd android
+          ./gradlew :app:assembleRelease \
+            -PreactNativeArchitectures=arm64-v8a \
+            -x lintVitalAnalyzeRelease \
+            -x lintVitalRelease \
+            --no-daemon
+          ls -lh app/build/outputs/apk/release/
+
+      - name: Verify built APK metadata (updates disabled, Q3 identity, arm64-v8a only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=$(ls apps/mobile/android/app/build/outputs/apk/release/*.apk | head -n 1)
+          test -f "$apk"
+          aapt2=$(find "$ANDROID_HOME/build-tools" -name aapt2 -type f | sort -V | tail -n 1)
+          badging=$("$aapt2" dump badging "$apk")
+          echo "$badging" | head -n 20
+          echo "$badging" | grep -F "package: name='io.github.q3yp.q3harness'"
+          echo "$badging" | grep -F "versionName='0.1.21'"
+          manifest=$("$aapt2" dump xmltree "$apk" --file AndroidManifest.xml)
+          if echo "$manifest" | grep -F 'android:debuggable'; then
+            echo "ERROR: APK is debuggable!" >&2
+            exit 1
+          fi
+          # Verify expo-updates is disabled in AndroidManifest.xml and assets/app.config
+          if echo "$manifest" | grep -A 2 'expo.modules.updates.ENABLED' | grep -F '=true'; then
+            echo "ERROR: expo.modules.updates.ENABLED is still true!" >&2
+            exit 1
+          fi
+          echo "$manifest" | grep -A 2 'expo.modules.updates.ENABLED' || echo "expo.modules.updates.ENABLED absent (disabled)"
+          unzip -p "$apk" assets/app.config | node -e '
+            const fs = require("node:fs");
+            const cfg = JSON.parse(fs.readFileSync(0, "utf8"));
+            console.log("app.config updates:", JSON.stringify(cfg.updates));
+            if (cfg.updates?.enabled !== false) {
+              throw new Error("Expected updates.enabled === false");
+            }
+          '
+          # Verify only arm64-v8a native libs
+          abis=$(unzip -Z1 "$apk" 'lib/*' | cut -d/ -f2 | sort -u)
+          echo "APK ABIs: $abis"
+          test "$abis" = "arm64-v8a"
+          cp "$apk" "$GITHUB_WORKSPACE/Q3Harness-${Q3_VERSION}-android-arm64-unsigned.apk"
+
+      - name: Upload unsigned Android ARM64 APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mobile-android-arm64-unsigned
+          path: Q3Harness-${{ env.Q3_VERSION }}-android-arm64-unsigned.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
