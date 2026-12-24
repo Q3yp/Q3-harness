@@ -9,7 +9,6 @@
 > **Notice:** Q3Harness is an independent, unofficial fork derived from the MIT-licensed [T3 Code](https://github.com/pingdotgg/t3code) source code. It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc.
 
 <p align="center">
-  <a href="https://github.com/Q3yp/Q3-harness/releases">Releases</a> ·
   <a href="#getting-started">Getting started</a> ·
   <a href="./docs/README.md">Docs</a>
 </p>
@@ -57,7 +56,7 @@ These boundaries slow down instruction bloat and drift rather than making drift 
 
 ## Getting started
 
-Check [GitHub Releases](https://github.com/Q3yp/Q3-harness/releases) for published Q3Harness builds. If a build for your platform is not available there, run Q3Harness from source below. Official App Store and Google Play listings belong to upstream T3 Code, not Q3Harness.
+Run Q3Harness from source using the steps below. Official App Store and Google Play listings belong to upstream T3 Code, not Q3Harness.
 
 ### Prerequisites
 
