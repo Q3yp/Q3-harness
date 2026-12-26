@@ -5,8 +5,8 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
   TurnItemId,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";

@@ -18,7 +18,7 @@ import {
   pickableProjectGroups,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { findProjectByPath, isScratchProject } from "@t3tools/client-runtime/state/projects";
-import type { AgentWorkspaceSummary } from "@t3tools/contracts";
+import type { AgentWorkspaceSummary } from "@t3tools/contracts/agentWorkspace";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -36,6 +36,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { useProjects, useServerConfigs } from "../../state/entities";
 import { filesystemEnvironment } from "../../state/filesystem";
+import { readNewThreadProject } from "../../state/new-thread-project";
 import { projectEnvironment } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -340,7 +341,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
 
   function chooseProject(project: EnvironmentProject): void {
     cancelPendingScratch();
-    void selectProject(project);
+    void selectProject(readNewThreadProject(project));
   }
 
   async function startScratch(): Promise<void> {
@@ -465,7 +466,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
         onSearchTextChange={setSearchText}
       />
 
-      <ScreenContent>
+      <ScreenContent avoidsKeyboard>
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
           showsVerticalScrollIndicator={false}

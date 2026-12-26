@@ -1,14 +1,16 @@
 import {
   IsoDateTime,
-  MasterChangeHistoryEntry,
   NonNegativeInt,
   TrimmedNonEmptyString,
-  type MasterChangeFileDiff,
-  type MasterChangeHistoryKind,
-  type OrchestrationV2TurnItem,
   type RunId,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  MasterChangeHistoryEntry,
+  type MasterChangeFileDiff,
+  type MasterChangeHistoryKind,
+} from "@t3tools/contracts/master";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import {
   isMasterManagedRelativePath,

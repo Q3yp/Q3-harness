@@ -1,12 +1,9 @@
+import { CommandId, MessageId, ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
-  MessageId,
-  ThreadId,
   isListedThreadLineage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import {
   DEFAULT_DREAM_PROMPT,
   parseMasterDreamCommand,

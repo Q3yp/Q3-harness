@@ -5,27 +5,35 @@ import {
 } from "@t3tools/client-runtime/state/attachments";
 import {
   CommandId,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
   EnvironmentId,
   IsoDateTime,
-  MasterCatalogSlug,
   MessageId,
-  ModelSelection,
-  OrchestrationMessageContext,
   ProjectId,
+  ThreadId,
+  type ProjectId as ProjectIdType,
+} from "@t3tools/contracts/baseSchemas";
+import { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import {
+  ModelSelection,
+  type ModelSelection as ModelSelectionType,
+} from "@t3tools/contracts/modelSelection";
+import { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import {
+  DEFAULT_PROVIDER_INTERACTION_MODE,
   ProviderInteractionMode,
   RuntimeMode,
-  ThreadActiveWorkspace,
-  ThreadId,
-  type MasterCatalogSlug as MasterCatalogSlugType,
-  type ModelSelection as ModelSelectionType,
-  type ProjectId as ProjectIdType,
   type ProviderInteractionMode as ProviderInteractionModeType,
   type RuntimeMode as RuntimeModeType,
-  type ServerProvider,
-  type ServerProviderModel,
+} from "@t3tools/contracts/providerPolicy";
+import {
+  ThreadActiveWorkspace,
   type ThreadActiveWorkspace as ThreadActiveWorkspaceType,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentWorkspace";
+import {
+  MasterCatalogSlug,
+  type MasterCatalogSlug as MasterCatalogSlugType,
+} from "@t3tools/contracts/master";
+import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 import {
   shouldRetryThreadOutboxDelivery,
   type ThreadOutboxDeliveryAction,
@@ -63,6 +71,7 @@ const QueuedThreadCreationSchema = Schema.Struct({
   activeWorkspace: Schema.optional(Schema.NullOr(ThreadActiveWorkspace)),
   attachedWorkflows: Schema.optional(Schema.Array(MasterCatalogSlug)),
   attachedSubagents: Schema.optional(Schema.Array(MasterCatalogSlug)),
+  group: Schema.optional(ThreadGroup),
 });
 
 export const QueuedThreadMessageSchema = Schema.Struct({
@@ -82,6 +91,7 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   runtimeMode: Schema.optional(RuntimeMode),
   interactionMode: Schema.optional(ProviderInteractionMode),
   creation: Schema.optional(QueuedThreadCreationSchema),
+  sourceDraftKey: Schema.optional(Schema.String),
   createdAt: IsoDateTime,
 });
 
@@ -104,6 +114,8 @@ export interface QueuedThreadCreation {
   readonly activeWorkspace?: ThreadActiveWorkspaceType | null;
   readonly attachedWorkflows?: ReadonlyArray<MasterCatalogSlugType>;
   readonly attachedSubagents?: ReadonlyArray<MasterCatalogSlugType>;
+  /** The group the new thread joins, as the draft stored it. */
+  readonly group?: ThreadGroup;
 }
 
 export interface QueuedThreadMessage {
@@ -125,6 +137,8 @@ export interface QueuedThreadMessage {
   /** Starts a new provider session (`/clear`). */
   readonly freshContext?: boolean;
   readonly creation?: QueuedThreadCreation;
+  /** The new-task draft this was sent from, so a relaunch can drop a copy the kill left on disk. */
+  readonly sourceDraftKey?: string;
   readonly createdAt: string;
 }
 

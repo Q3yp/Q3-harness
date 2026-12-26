@@ -1,8 +1,8 @@
 import type {
   AgentWorkspaceSummary,
-  EnvironmentId,
   ThreadActiveWorkspace,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentWorkspace";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { normalizeProjectPathForComparison, workspaceRelativeFilePath } from "@t3tools/shared/path";
 
 const WORKSPACE_SCOPE_PREFIX = "agent-workspace:";

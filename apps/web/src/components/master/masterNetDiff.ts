@@ -1,10 +1,9 @@
-import {
-  NonNegativeInt,
-  TrimmedNonEmptyString,
-  type MasterChangeFileDiff,
-  type MasterChangeFileStatus,
-  type MasterChangeHistoryEntry,
-} from "@t3tools/contracts";
+import { NonNegativeInt, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type {
+  MasterChangeFileDiff,
+  MasterChangeFileStatus,
+  MasterChangeHistoryEntry,
+} from "@t3tools/contracts/master";
 import { applyPatch, createTwoFilesPatch, parsePatch, reversePatch } from "diff";
 
 function normalizeNewlines(value: string): string {

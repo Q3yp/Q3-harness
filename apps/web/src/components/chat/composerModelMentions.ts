@@ -1,6 +1,7 @@
 import { rankComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { rankComposerModelPresets } from "@t3tools/client-runtime/composer-model-presets";
-import type { ModelPreset, ProviderInstanceId } from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ModelPreset } from "@t3tools/contracts/settings";
 
 import { describeModelPreset } from "../../modelPresets";
 import { isProviderInstancePickerReady, type ProviderInstanceEntry } from "../../providerInstances";

@@ -1,16 +1,18 @@
+import type { ThreadActiveWorkspace } from "@t3tools/contracts/agentWorkspace";
 import {
   type CommandId,
   type NodeId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2InternalCommand,
-  type OrchestrationV2Run,
-  type OrchestrationV2TurnItem,
   type ProviderThreadId,
   type ProviderTurnId,
   type RunId,
-  type ThreadActiveWorkspace,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2InternalCommand,
+  OrchestrationV2Run,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import type * as DateTime from "effect/DateTime";
 

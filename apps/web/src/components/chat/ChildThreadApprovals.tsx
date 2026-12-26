@@ -1,5 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ChildThreadApproval } from "@t3tools/client-runtime/state/thread-requests";
 import {
   fullAccessOverrideExplanation,
@@ -23,6 +25,7 @@ import {
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { ApprovalText } from "./ApprovalText";
+import { InlineButton } from "../ui/button";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
 
@@ -30,11 +33,13 @@ function ChildApproval({
   entry,
   projectTitle,
   onOpenSplit,
+  onOpenThread,
   pagination,
 }: {
   entry: ChildThreadApproval;
   projectTitle?: string | undefined;
   onOpenSplit?: (() => void) | undefined;
+  onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
   pagination?:
     | {
         readonly index: number;
@@ -52,7 +57,11 @@ function ChildApproval({
   const [error, setError] = useState<string | null>(null);
   const { approval } = entry;
   const sourceLabel = projectTitle ? `[${projectTitle}] ${entry.title}` : entry.title;
-
+  const childLink = (
+    <InlineButton onClick={() => onOpenThread(entry.thread.threadId, entry.thread.environmentId)}>
+      {sourceLabel}
+    </InlineButton>
+  );
   return (
     <section
       aria-label={gt`Approval from ${{ title: sourceLabel }}`}
@@ -61,7 +70,7 @@ function ChildApproval({
       <div className="mb-2 flex items-center justify-between gap-2">
         <p className="min-w-0 truncate font-medium">
           <T>
-            Approval needed from <Var>{sourceLabel}</Var>
+            Approval needed from <Var>{childLink}</Var>
           </T>
         </p>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -159,9 +168,11 @@ function ChildApproval({
 export function ChildThreadApprovals({
   threadRef,
   isMasterThread = false,
+  onOpenThread,
 }: {
   threadRef: ScopedThreadRef | null;
   isMasterThread?: boolean;
+  onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
 }) {
   const childApprovals = useAtomValue(childThreadApprovalsAtom(isMasterThread ? null : threadRef));
   const masterApprovals = useAtomValue(
@@ -205,6 +216,7 @@ export function ChildThreadApprovals({
         entry={activeEntry}
         projectTitle={projectTitleFor(activeEntry)}
         onOpenSplit={isMasterThread ? () => openInSplit(activeEntry.thread) : undefined}
+        onOpenThread={onOpenThread}
         pagination={
           approvals.length > 1
             ? {

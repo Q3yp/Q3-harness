@@ -1,20 +1,20 @@
 import { it as effectIt } from "@effect/vitest";
 import { describe, expect, it } from "vite-plus/test";
+import type { AgentWorkspaceCatalog, AgentWorkspaceName } from "@t3tools/contracts/agentWorkspace";
+import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
-  type AgentWorkspaceCatalog,
-  type AgentWorkspaceName,
-  AuthFilesystemReadScope,
-  AuthOrchestrationReadScope,
   EnvironmentId,
   IsoDateTime,
+  NonNegativeInt,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import {
   MasterCatalogSlug,
   type MasterListCatalogResult,
   type MasterListChangeHistoryResult,
-  NonNegativeInt,
-  type ServerConfigStreamEvent,
-  TrimmedNonEmptyString,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/master";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ServerConfigStreamEvent } from "@t3tools/contracts/server";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -23,7 +23,8 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -190,6 +191,21 @@ describe("filesystem browse model", () => {
     ).toEqual({
       name: "\u{1f1fa}\u{1f1f8} ",
       isComplete: false,
+    });
+    // Accents fold like the visible list, but a name spelled as typed wins.
+    expect(getFilesystemBrowseTabCompletion([entry("Café")], "cafe")).toEqual({
+      name: "Café",
+      isComplete: true,
+    });
+    expect(
+      getFilesystemBrowseTabCompletion([entry("Café-a"), entry("Cafe\u0301-b")], "cafe"),
+    ).toEqual({
+      name: "Café-",
+      isComplete: false,
+    });
+    expect(getFilesystemBrowseTabCompletion([entry("cafe-old"), entry("Café")], "cafe")).toEqual({
+      name: "cafe-old",
+      isComplete: true,
     });
   });
 });

@@ -1,10 +1,8 @@
 import type { DraftId } from "~/composerDraftStore";
 import { useComposerDraftStore } from "~/composerDraftStore";
-import {
-  resolveEnvironmentMachineKind,
-  type AgentWorkspaceSummary,
-  type ScopedProjectRef,
-} from "@t3tools/contracts";
+import type { AgentWorkspaceSummary } from "@t3tools/contracts/agentWorkspace";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { T, useGT, Var } from "gt-react";

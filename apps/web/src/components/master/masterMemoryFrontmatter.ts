@@ -1,4 +1,4 @@
-import type { RunId } from "@t3tools/contracts";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
 import { toolGroupAction } from "@t3tools/client-runtime/work-log/presentation";
 import {
   classifyMasterManagedPath,

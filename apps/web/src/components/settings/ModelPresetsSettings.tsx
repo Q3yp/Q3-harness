@@ -1,13 +1,13 @@
 import { hasTrailingModelPresetEffortModifier } from "@t3tools/client-runtime/composer-model-presets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
-  type EnvironmentId,
   MAX_MODEL_PRESETS,
   MODEL_PRESET_NAME_PATTERN,
   type ModelPreset,
   ModelPresetName,
-  type ModelSelection,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";

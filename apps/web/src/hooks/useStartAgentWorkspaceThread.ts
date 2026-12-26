@@ -1,9 +1,9 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type {
   AgentWorkspaceSummary,
-  EnvironmentId,
   ThreadActiveWorkspace,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentWorkspace";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { activeWorkspaceFromSummary, findExactAgentWorkspaceProject } from "~/lib/agentWorkspaces";
 import { useProjects } from "~/state/entities";

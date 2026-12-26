@@ -1,11 +1,6 @@
-import {
-  type OrchestrationV2Notification,
-  MessageId,
-  ProviderDriverKind,
-  ProviderThreadId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { MessageId, ProviderThreadId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Notification } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -41,14 +36,20 @@ export interface ProviderContinuationRequest {
 
 export interface TrackedProviderContinuationRequest {
   readonly request: ProviderContinuationRequest;
+  /** Call once the work the request starts is tracked elsewhere. */
   readonly release: () => void;
+  /** The request's dispatch committed or failed. */
+  readonly settle: () => void;
 }
 
 /** The default drops requests; share the live layer with the worker that drains them. */
 export class ProviderContinuationRequests extends Context.Reference<{
   readonly offer: (request: ProviderContinuationRequest) => Effect.Effect<void>;
-  readonly take: Effect.Effect<ProviderContinuationRequest>;
-  readonly takeTracked?: Effect.Effect<TrackedProviderContinuationRequest>;
+  readonly take: Effect.Effect<TrackedProviderContinuationRequest>;
+  /** Counts a run that is on its way for the thread. Call the result once it is active or failed. */
+  readonly track?: (threadId: ThreadId) => () => void;
+  /** Ends when the next run on its way for the thread settles. Undefined when there is none. */
+  readonly settled?: (threadId: ThreadId) => Effect.Effect<void> | undefined;
   /** True while at least one offered continuation for `threadId` has not finished dispatching. */
   readonly hasPendingForThread?: (threadId: ThreadId) => boolean;
   /** Resolves once every currently pending continuation for `threadId` finishes dispatching. */
@@ -62,29 +63,30 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const quiescence = yield* Quiescence;
     const queue = yield* Queue.unbounded<TrackedProviderContinuationRequest>();
-    const pendingByThread = new Map<
+    const open = new Map<
       ThreadId,
-      { count: number; readonly idle: Deferred.Deferred<void> }
+      { count: number; next: Deferred.Deferred<void>; readonly idle: Deferred.Deferred<void> }
     >();
-    const takeTracked = Queue.take(queue);
-    const trackThread = (threadId: ThreadId) => {
-      const existing = pendingByThread.get(threadId);
-      if (existing !== undefined) {
-        existing.count += 1;
-      } else {
-        pendingByThread.set(threadId, { count: 1, idle: Deferred.makeUnsafe<void>() });
-      }
-      let released = false;
+    const track = (threadId: ThreadId) => {
+      const entry = open.get(threadId) ?? {
+        count: 0,
+        next: Deferred.makeUnsafe<void>(),
+        idle: Deferred.makeUnsafe<void>(),
+      };
+      entry.count += 1;
+      open.set(threadId, entry);
+      let settledOnce = false;
       return () => {
-        if (released) return;
-        released = true;
-        const current = pendingByThread.get(threadId);
-        if (current === undefined) return;
-        current.count -= 1;
-        if (current.count <= 0) {
-          pendingByThread.delete(threadId);
-          Deferred.doneUnsafe(current.idle, Exit.void);
+        if (settledOnce) return;
+        settledOnce = true;
+        const settled = entry.next;
+        entry.count -= 1;
+        entry.next = Deferred.makeUnsafe<void>();
+        if (entry.count <= 0) {
+          open.delete(threadId);
+          Deferred.doneUnsafe(entry.idle, Exit.void);
         }
+        Deferred.doneUnsafe(settled, Exit.void);
       };
     };
     return {
@@ -92,31 +94,30 @@ export const layer = Layer.effect(
         request: ProviderContinuationRequest,
       ) {
         return Effect.suspend(() => {
-          const releaseQuiescence = quiescence.enqueue();
-          const releaseThread = trackThread(request.threadId);
-          let released = false;
-          const release = () => {
-            if (released) return;
-            released = true;
-            releaseThread();
-            releaseQuiescence();
-          };
-          return Queue.offer(queue, { request, release }).pipe(
-            Effect.onInterrupt(() => Effect.sync(release)),
+          const release = quiescence.enqueue();
+          const settle = track(request.threadId);
+          return Queue.offer(queue, { request, release, settle }).pipe(
+            Effect.onInterrupt(() =>
+              Effect.sync(() => {
+                release();
+                settle();
+              }),
+            ),
             Effect.asVoid,
           );
         });
       }),
-      take: Effect.map(takeTracked, ({ request, release }) => {
-        release();
-        return request;
-      }),
-      takeTracked,
-      hasPendingForThread: (threadId) => pendingByThread.has(threadId),
+      take: Queue.take(queue),
+      track,
+      settled: (threadId: ThreadId) => {
+        const entry = open.get(threadId);
+        return entry === undefined ? undefined : Deferred.await(entry.next);
+      },
+      hasPendingForThread: (threadId) => open.has(threadId),
       awaitIdleForThread: Effect.fn("ProviderContinuationRequests.awaitIdleForThread")(function* (
         threadId: ThreadId,
       ) {
-        const entry = pendingByThread.get(threadId);
+        const entry = open.get(threadId);
         if (entry !== undefined) {
           yield* Deferred.await(entry.idle);
         }

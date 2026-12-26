@@ -8,14 +8,11 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
-import {
-  isListedThreadLineage,
-  type EnvironmentId,
-  type ModelSelection,
-  type ProjectId,
-  type ScopedProjectRef,
-  type ThreadActiveWorkspace,
-} from "@t3tools/contracts";
+import type { ThreadActiveWorkspace } from "@t3tools/contracts/agentWorkspace";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
 import type { ComposerThreadDraftState, DraftThreadEnvMode } from "../composerDraftStore";
 
 function threadCreatedMs(thread: Pick<EnvironmentThreadShell, "createdAt" | "updatedAt">): number {

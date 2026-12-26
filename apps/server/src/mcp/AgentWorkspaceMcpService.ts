@@ -12,10 +12,9 @@ import {
   type AgentWorkspaceMcpListResult,
   type AgentWorkspaceRegisterResult,
   type AgentWorkspaceUnregisterResult,
-  type ProjectId,
   type ThreadActiveWorkspace,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentWorkspace";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";

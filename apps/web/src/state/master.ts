@@ -1,12 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  AuthFilesystemReadScope,
-  type EnvironmentId,
-  type MasterChangeHistoryEntry,
-  type MasterSubagentEntry,
-  type MasterWorkflowEntry,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  MasterChangeHistoryEntry,
+  MasterSubagentEntry,
+  MasterWorkflowEntry,
+} from "@t3tools/contracts/master";
+import * as Atom from "effect/reactivity/Atom";
 
 import { filesystemEnvironment } from "./filesystem";
 import { useEnvironmentQuery } from "./query";

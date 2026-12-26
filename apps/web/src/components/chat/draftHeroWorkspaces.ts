@@ -1,8 +1,8 @@
 import type {
   AgentWorkspaceSummary,
-  EnvironmentId,
   ThreadActiveWorkspace,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentWorkspace";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { flattenEntriesByAgentWorkspace, workspacePathsEqual } from "~/lib/agentWorkspaces";
 import type { SidebarProjectPickerEntry } from "~/sidebarProjectGrouping";

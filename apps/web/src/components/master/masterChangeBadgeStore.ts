@@ -1,4 +1,5 @@
-import type { EnvironmentId, MasterChangeHistoryEntry } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { MasterChangeHistoryEntry } from "@t3tools/contracts/master";
 import { masterSectionForRelativePath } from "@t3tools/shared/masterPaths";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";

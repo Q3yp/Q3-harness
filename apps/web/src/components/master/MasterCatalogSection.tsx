@@ -1,9 +1,6 @@
-import type {
-  EnvironmentId,
-  MasterSubagentEntry,
-  MasterWorkflowEntry,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { MasterSubagentEntry, MasterWorkflowEntry } from "@t3tools/contracts/master";
 import { part, plural, T, useGT } from "gt-react";
 import { ArrowLeftIcon, CheckIcon, PlusIcon, Trash2Icon } from "lucide-react";
 

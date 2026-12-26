@@ -1,10 +1,9 @@
-import {
-  AuthOrchestrationOperateScope,
-  type AgentWorkspaceSummary,
-  type EnvironmentId,
-  type ThreadActiveWorkspace,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type {
+  AgentWorkspaceSummary,
+  ThreadActiveWorkspace,
+} from "@t3tools/contracts/agentWorkspace";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,

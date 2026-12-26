@@ -1,8 +1,6 @@
-import {
-  AuthFilesystemWriteScope,
-  type EnvironmentId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { normalizeLineBreaks, type FileContents, type PostRenderPhase } from "@pierre/diffs";
 import {
   Editor,
@@ -11,7 +9,6 @@ import {
   type EditorOptions,
 } from "@pierre/diffs/edit";
 import { EditProvider, File, Virtualizer } from "@pierre/diffs/react";
-import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { T } from "gt-react";
 import {
@@ -31,6 +28,7 @@ import { cn, isMacPlatform } from "~/lib/utils";
 import { useEnvironmentScope } from "~/state/session";
 import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
+import { markdownPieces } from "./markdownPieces";
 import { projectFileCacheKey } from "./fileContentRevision";
 import {
   changeFileSaveSession,
@@ -149,9 +147,16 @@ function InlineEditableMarkdownEditor(props: {
       editor.getEditState()?.document?.clearHistory();
       return;
     }
-    if (file.contents === getProjectFileContents(environmentId, cwd, relativePath)) return;
+    const previousContents = getProjectFileContents(environmentId, cwd, relativePath);
+    if (file.contents === previousContents) return;
     setEditedContents(file.contents);
-    setProjectFileQueryData(environmentId, cwd, relativePath, file.contents);
+    setProjectFileQueryData(
+      environmentId,
+      cwd,
+      relativePath,
+      file.contents,
+      previousContents ?? externalFile.contents,
+    );
     changeFileSaveSession(saveTarget, file.contents);
   };
 
@@ -390,7 +395,13 @@ export function EditableMarkdownSurface(props: {
             ?.contents ?? contents;
         const nextContents = setMarkdownTaskChecked(currentContents, markerOffset, checked);
         if (nextContents === currentContents) return;
-        setProjectFileQueryData(props.environmentId, props.cwd, props.relativePath, nextContents);
+        setProjectFileQueryData(
+          props.environmentId,
+          props.cwd,
+          props.relativePath,
+          nextContents,
+          currentContents,
+        );
         changeFileSaveSession(saveTarget, nextContents);
       };
 
@@ -414,7 +425,8 @@ export function EditableMarkdownSurface(props: {
         </div>
       ) : (
         <ChunkedMarkdown
-          {...splitMarkdown(contents, undefined, { math })}
+          text={contents}
+          pieces={markdownPieces(contents, math)}
           cwd={props.cwd}
           relativePath={props.relativePath}
           threadRef={props.threadRef}

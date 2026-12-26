@@ -1,10 +1,10 @@
 import {
   IsoDateTime,
   TrimmedNonEmptyString,
-  type MasterChangeHistoryEntry,
   type RunId,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { MasterChangeHistoryEntry } from "@t3tools/contracts/master";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 import * as DateTime from "effect/DateTime";

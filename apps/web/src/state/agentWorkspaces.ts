@@ -1,4 +1,5 @@
-import type { AgentWorkspaceCatalog, EnvironmentId } from "@t3tools/contracts";
+import type { AgentWorkspaceCatalog } from "@t3tools/contracts/agentWorkspace";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { filesystemEnvironment } from "./filesystem";
 import { useEnvironmentQuery } from "./query";

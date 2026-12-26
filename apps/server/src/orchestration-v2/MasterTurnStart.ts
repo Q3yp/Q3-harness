@@ -1,9 +1,5 @@
-import {
-  isListedThreadLineage,
-  type ProjectId,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { parseMasterDreamCommand, parseMasterInitCommand } from "@t3tools/shared/composerTrigger";
 import * as DateTime from "effect/DateTime";

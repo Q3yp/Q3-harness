@@ -4,11 +4,9 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import { toolGroupAction } from "@t3tools/client-runtime/work-log/presentation";
 import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
-import {
-  isListedThreadLineage,
-  type MasterChangeHistoryEntry,
-  type RunId,
-} from "@t3tools/contracts";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
+import type { MasterChangeHistoryEntry } from "@t3tools/contracts/master";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
 import {
   classifyMasterManagedPath,
   resolveMasterRelativePath,

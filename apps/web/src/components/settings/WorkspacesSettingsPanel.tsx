@@ -1,8 +1,6 @@
-import {
-  AuthSettingsWriteScope,
-  type AgentWorkspaceSummary,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import type { AgentWorkspaceSummary } from "@t3tools/contracts/agentWorkspace";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,

@@ -1,5 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
   BotIcon,
@@ -18,11 +19,7 @@ import { cn } from "~/lib/utils";
 import { useRightPanelStore, type MasterBrainTarget } from "~/rightPanelStore";
 import { useMasterProjectDreamShells, useProjects } from "~/state/entities";
 import { useEnvironmentMasterCatalog, useEnvironmentMasterChangeHistory } from "~/state/master";
-import {
-  formatDateTimeTimestamp,
-  formatRelativeTime,
-  formatShortTimestamp,
-} from "~/timestampFormat";
+import { formatDateTimeTimestamp, formatShortTimestamp } from "~/timestampFormat";
 import { ThreadDetailsControl } from "../chat/ThreadDetailsControl";
 import { ThreadDetailsSection } from "../chat/ThreadDetailsSection";
 import { ThreadRelationshipsPanel } from "../chat/ThreadRelationshipsControl";
@@ -360,7 +357,7 @@ export const MasterDetailsCards = memo(function MasterDetailsCards(props: {
               <>
                 {visibleDreamSessions.map((session) => {
                   const compactTime =
-                    formatRelativeTime(session.updatedAt, undefined, messages)?.value ??
+                    formatRelativeTimeLabel(session.updatedAt, messages) ||
                     formatShortTimestamp(session.updatedAt, timestampFormat);
                   const fullTime = formatDateTimeTimestamp(session.updatedAt, timestampFormat);
                   return (

@@ -1,9 +1,6 @@
 import type { FileDiffMetadata } from "@pierre/diffs/types";
-import type {
-  EnvironmentId,
-  MasterChangeFileDiff,
-  MasterChangeHistoryEntry,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { MasterChangeFileDiff, MasterChangeHistoryEntry } from "@t3tools/contracts/master";
 import { T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, ChevronRightIcon, MoonIcon } from "lucide-react";
 import { useEffect, useState } from "react";

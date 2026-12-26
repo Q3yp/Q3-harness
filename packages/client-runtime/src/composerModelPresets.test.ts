@@ -1,9 +1,7 @@
-import {
-  ProviderInstanceId,
-  type ModelCapabilities,
-  type ModelPreset,
-  type ModelSelection,
-} from "@t3tools/contracts";
+import type { ModelCapabilities } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ModelPreset } from "@t3tools/contracts/settings";
 import { DEFAULT_VARIANT_CHOICE_ID } from "@t3tools/shared/model";
 import { describe, expect, it } from "vite-plus/test";
 

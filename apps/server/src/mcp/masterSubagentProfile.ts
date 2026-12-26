@@ -1,15 +1,13 @@
+import { mergeThreadToolOverrides, type ThreadToolOverrides } from "@t3tools/contracts/agentTools";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { MasterSubagentEntry } from "@t3tools/contracts/master";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  isRuntimeModeAbove,
-  mergeThreadToolOverrides,
-  type MasterSubagentEntry,
-  type ModelSelection,
   type OrchestratorMcpDelegateTaskInput,
   OrchestratorMcpFailure,
-  type ProjectId,
-  type ProviderInstanceId,
-  type RuntimeMode,
-  type ThreadToolOverrides,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestratorMcp";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { isRuntimeModeAbove, type RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 

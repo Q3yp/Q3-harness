@@ -8,7 +8,7 @@ import * as NodeURL from "node:url";
 import type {
   OrchestrationV2NativeChildStep,
   OrchestrationV2NativeChildWork,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import type {
   AcpBackgroundCommandActivity,
   AcpBackgroundCommandTaskProgress,
@@ -36,6 +36,7 @@ import {
 const STEP_METADATA = 5;
 const METADATA_TOOL_CALL = 4;
 const STEP_PLANNER_RESPONSE = 20;
+const PLANNER_REPLY_TEXT = 1;
 const PLANNER_TOOL_CALLS = 7;
 const STEP_INVOKE_SUBAGENT = 143;
 const INVOKE_SPECS = 9;
@@ -197,11 +198,18 @@ const decodeInvokeRecord = safely((payload): InvokeRecord | undefined => {
   };
 });
 
-/** Whether a protobuf `PLANNER_RESPONSE` step payload contains tool calls; `undefined` if unreadable. */
-export const antigravityPlannerStepHasToolCalls = safely((payload): boolean | undefined => {
+/** What a protobuf `PLANNER_RESPONSE` step payload answered; `undefined` if unreadable. */
+export const antigravityPlannerStepReply = safely((payload) => {
   const planner = message(payload, STEP_PLANNER_RESPONSE);
   if (planner === undefined) return undefined;
-  return messages(planner, PLANNER_TOOL_CALLS).length > 0;
+  return {
+    hasToolCalls: messages(planner, PLANNER_TOOL_CALLS).length > 0,
+    // Every turn end reads this; bytes stop at the first word instead of decoding a long reply.
+    blank:
+      message(planner, PLANNER_REPLY_TEXT)?.every(
+        (byte) => byte === 0x20 || (byte >= 0x09 && byte <= 0x0d),
+      ) === true,
+  };
 });
 
 const plannerInvokeCallIds = safely((payload): ReadonlyArray<string> => {
@@ -725,6 +733,34 @@ const SWARM_ASSIGNMENT_HEADER =
   /^You have just started\. Your assignment \(recorded on the board as #[^)]+\):\s*/u;
 const ASSIGNED_SLICE_PREFIX = /^Assigned slice:\s*/u;
 const TOOL_TEXT_TRUNCATED_PREFIX = "[Earlier output truncated]\n\n";
+const TRUNCATION_MARKER = /<truncated \d+ bytes>/;
+const CUT_PROBE_LENGTH = 64;
+// A byte cut can split a multibyte character, so the probes stay clear of the cut edge.
+const CUT_EDGE_SLACK = 4;
+
+/**
+ * Whether a step whose long content the runtime cut in the middle is the envelope around
+ * `launchPrompt`: the text on both sides of the cut marker must come from the prompt.
+ */
+function isCutLaunchEnvelope(step: TranscriptStep, launchPrompt: string): boolean {
+  const content = step.content;
+  if (content === undefined || step.truncated_fields?.includes("content") !== true) return false;
+  const marker = TRUNCATION_MARKER.exec(content);
+  if (marker === null) return false;
+  const head = content.slice(0, marker.index).trimEnd().slice(0, -CUT_EDGE_SLACK);
+  const tail = content
+    .slice(marker.index + marker[0].length)
+    .trimStart()
+    .slice(CUT_EDGE_SLACK);
+  const headProbe = head.slice(-CUT_PROBE_LENGTH);
+  const tailProbe = tail.slice(0, CUT_PROBE_LENGTH);
+  return (
+    headProbe.length === CUT_PROBE_LENGTH &&
+    tailProbe.length === CUT_PROBE_LENGTH &&
+    launchPrompt.includes(headProbe) &&
+    launchPrompt.includes(tailProbe)
+  );
+}
 
 function parseTranscriptSteps(contents: string): ReadonlyArray<TranscriptStep> {
   return contents.split("\n").flatMap((line) => {
@@ -820,7 +856,9 @@ function headMatchesCappedPrompt(
 function matchesLaunchPrompt(step: TranscriptStep, launchPrompt: string): boolean {
   const content = step.content ?? "";
   if (content === "") return false;
-  if (allParagraphsIn(launchPrompt, content)) return true;
+  if (allParagraphsIn(launchPrompt, content) || isCutLaunchEnvelope(step, launchPrompt)) {
+    return true;
+  }
 
   const body = unwrapOpeningSystemMessage(content);
   const cappedHead = launchPrompt.endsWith("…")

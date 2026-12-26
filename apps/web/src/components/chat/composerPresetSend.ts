@@ -11,15 +11,12 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import type {
-  EnvironmentId,
-  ModelPreset,
-  ModelSelection,
-  ProviderDriverKind,
-  RuntimeMode,
-  ServerProviderModel,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
+import type { ModelPreset } from "@t3tools/contracts/settings";
 
 import type { MessageResolver } from "~/i18n/messages";
 import { formatModelPresetSwitchLabel } from "../../modelPresets";

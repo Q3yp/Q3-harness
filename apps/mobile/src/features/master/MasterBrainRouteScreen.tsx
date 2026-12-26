@@ -6,12 +6,9 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthFilesystemWriteScope,
-  AuthOrchestrationOperateScope,
-  EnvironmentId,
-  type MasterChangeHistoryEntry,
-} from "@t3tools/contracts";
+import { AuthFilesystemWriteScope, AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { MasterChangeHistoryEntry } from "@t3tools/contracts/master";
 import { DEFAULT_DREAM_PROMPT } from "@t3tools/shared/composerTrigger";
 import { isMasterConstitutionRelativePath } from "@t3tools/shared/masterPaths";
 import * as Haptics from "expo-haptics";
@@ -280,6 +277,7 @@ export function MasterBrainRouteScreen(props: MasterBrainRouteProps) {
       {
         text: DEFAULT_DREAM_PROMPT,
         attachments: [],
+        draftAttachments: [],
         titleSeed: gt`Dream consolidation`,
       },
       {

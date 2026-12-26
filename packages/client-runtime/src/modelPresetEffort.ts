@@ -1,9 +1,9 @@
 import type {
   ModelCapabilities,
-  ModelSelection,
   ProviderOptionDescriptor,
   ProviderOptionSelection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   DEFAULT_VARIANT_CHOICE_ID,
   getProviderOptionCurrentLabel,

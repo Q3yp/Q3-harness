@@ -1,4 +1,4 @@
-import { CommandId, ProjectId } from "@t3tools/contracts";
+import { CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { MASTER_CONSTITUTION_RELATIVE_PATH } from "@t3tools/provider-core/server/runtimeInstructions";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";

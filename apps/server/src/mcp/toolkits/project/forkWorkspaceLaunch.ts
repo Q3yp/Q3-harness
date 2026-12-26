@@ -1,8 +1,6 @@
-import {
-  OrchestratorMcpFailure,
-  type ProjectId,
-  type ThreadActiveWorkspace,
-} from "@t3tools/contracts";
+import type { ThreadActiveWorkspace } from "@t3tools/contracts/agentWorkspace";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 

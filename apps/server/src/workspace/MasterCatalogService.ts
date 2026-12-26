@@ -1,15 +1,13 @@
+import { ThreadToolOverrides } from "@t3tools/contracts/agentTools";
+import { IsoDateTime, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
-  IsoDateTime,
   MasterCatalogSlug,
   MasterSubagentEntry,
   MasterWorkflowEntry,
-  ProviderInteractionMode,
-  ProviderInstanceId,
-  ProviderOptionSelections,
-  RuntimeMode,
-  ThreadToolOverrides,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/master";
+import { ProviderOptionSelections } from "@t3tools/contracts/model";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   extractMarkdownHeadingAndSummary,
   humanizeMarkdownSlug,

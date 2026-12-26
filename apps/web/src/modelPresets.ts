@@ -3,12 +3,10 @@ import {
   type ModelPresetEffortAdjustment,
 } from "@t3tools/client-runtime/composer-model-presets";
 import { isReasoningControl } from "@t3tools/client-runtime/model-traits";
-import type {
-  ModelPreset,
-  ModelSelection,
-  ProviderDriverKind,
-  ServerProviderModel,
-} from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
+import type { ModelPreset } from "@t3tools/contracts/settings";
 import { getProviderOptionCurrentLabel, getProviderOptionDescriptors } from "@t3tools/shared/model";
 
 import { getProviderModelCapabilities } from "./providerModels";

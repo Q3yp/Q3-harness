@@ -1,4 +1,5 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
 import * as Haptics from "expo-haptics";
 import { T, part, plural, useGT } from "gt-react-native";
 import { useState } from "react";
@@ -10,7 +11,6 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { cn } from "../../lib/cn";
 import { scopedThreadKey } from "../../lib/scopedEntities";
-import { resolveThreadListRowStatus } from "../threads/threadList";
 
 interface MasterSlotSectionProps {
   readonly visible: boolean;
