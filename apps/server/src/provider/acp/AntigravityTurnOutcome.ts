@@ -94,6 +94,7 @@ const TRANSPORT_ERROR_LINE =
 const NATIVE_SESSION_ID = /^[\w-]+$/;
 
 interface LastStep {
+  readonly idx: number;
   readonly type: number;
   readonly status: number | null;
   readonly payload: Uint8Array | null;
@@ -155,20 +156,19 @@ const lastStepAfter =
          FROM steps WHERE idx > ? ORDER BY idx DESC LIMIT 1`,
       )
       .get(MAX_ERROR_PAYLOAD_BYTES, index);
-    if (typeof row?.type !== "number") return undefined;
+    if (typeof row?.type !== "number" || typeof row.idx !== "number") return undefined;
     const status = typeof row.status === "number" ? row.status : null;
     // A DONE planner step with tool calls still expects tool execution, not turn completion.
     let plannerFinal = row.type === PLANNER_RESPONSE_STEP_TYPE && status === DONE_STEP_STATUS;
     // A steer's reply only counts once agy has read the steer.
     if (plannerFinal && steered) {
       plannerFinal =
-        typeof row.idx === "number" &&
         database
           .prepare("SELECT 1 FROM steps WHERE idx > ? AND idx < ? AND step_type = ? LIMIT 1")
           .get(index, row.idx, USER_INPUT_STEP_TYPE) !== undefined;
     }
     if (plannerFinal && hasFormat) {
-      if (row.format !== 0 || typeof row.idx !== "number") {
+      if (row.format !== 0) {
         plannerFinal = false;
       } else {
         const full = database
@@ -186,6 +186,7 @@ const lastStepAfter =
         .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
         .get(turnStartIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
     return {
+      idx: row.idx,
       type: row.type,
       status,
       payload: row.payload instanceof Uint8Array ? row.payload : null,
@@ -374,9 +375,11 @@ interface PromptBaseline {
   readonly sessionId: string;
   readonly identity: { readonly dev: number; readonly ino: number } | undefined;
   readonly startIndex: number;
+  settledIdentity?: { readonly dev: number; readonly ino: number } | undefined;
+  settledStepIndex?: number | undefined;
 }
 
-// Where each check's prompt started, so a prompt-steer can read the whole turn.
+// Where each check's prompt started and where it settled, so steers and continuations share exact bounds.
 const promptBaselines = new WeakMap<PromptOutcomeCheck, PromptBaseline>();
 
 /**
@@ -389,6 +392,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   profileDirectory: string,
   sessionId: string,
   turnStart?: PromptOutcomeCheck,
+  options?: { readonly afterTurn?: PromptOutcomeCheck },
 ) {
   const typedOnly: PromptOutcomeCheck = (result) =>
     DateTime.now.pipe(Effect.map((now) => turnFailure(result.stopReason, undefined, now)));
@@ -410,7 +414,11 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         );
         return present ? undefined : { root, identity: undefined, startIndex: -1 };
       }
-      return { root, identity: database.info, startIndex: undefined };
+      return {
+        root,
+        identity: database.info,
+        startIndex: undefined,
+      };
     },
     catch: sessionLogError,
   }).pipe(Effect.orElseSucceed(() => undefined));
@@ -418,8 +426,23 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     yield* Effect.logWarning("The Antigravity session log is not this session's own file.");
     return typedOnly;
   }
+  const afterBaseline =
+    options?.afterTurn === undefined ? undefined : promptBaselines.get(options.afterTurn);
+  const afterIdentity = afterBaseline?.settledIdentity ?? afterBaseline?.identity;
+  const inheritedStartIndex =
+    afterBaseline !== undefined &&
+    afterBaseline.root === before.root &&
+    afterBaseline.sessionId === sessionId &&
+    afterBaseline.settledStepIndex !== undefined &&
+    (afterIdentity === undefined ||
+      (before.identity !== undefined &&
+        afterIdentity.dev === before.identity.dev &&
+        afterIdentity.ino === before.identity.ino))
+      ? afterBaseline.settledStepIndex
+      : undefined;
   const startIndex =
     before.startIndex ??
+    inheritedStartIndex ??
     (yield* readSteps(NodePath.join(before.root, ...segments), lastStepIndex).pipe(
       Effect.map((index) => index ?? -1),
       Effect.orElseSucceed(() => undefined),
@@ -441,9 +464,15 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         turnBaseline.identity.ino === before.identity.ino))
       ? turnBaseline.startIndex
       : startIndex;
+  const baseline: PromptBaseline = {
+    root: before.root,
+    sessionId,
+    identity: before.identity,
+    startIndex,
+  };
   const check: PromptOutcomeCheck = Effect.fn("AntigravityTurnOutcome.check")(function* (
     result: EffectAcpSchema.PromptResponse,
-    options?: { readonly retired?: boolean },
+    checkOptions?: { readonly retired?: boolean },
   ) {
     // The same file as before the prompt, or one this prompt created, still unlinked.
     const after = yield* Effect.tryPromise({
@@ -465,19 +494,18 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
           Effect.orElseSucceed(() => undefined),
         )
       : undefined;
+    if (after !== undefined && step !== undefined) {
+      baseline.settledIdentity = after.info;
+      baseline.settledStepIndex = Math.max(baseline.settledStepIndex ?? -1, step.idx);
+    }
     // A retired prompt's check runs long after the error, so a relative delay has no anchor.
-    const retired = options?.retired === true;
+    const retired = checkOptions?.retired === true;
     const now = retired ? undefined : yield* DateTime.now;
     const failure = turnFailure(result.stopReason, step, now);
     // The reply finished but session/prompt never answered.
     const finished = retired && failure === undefined && step?.plannerFinal === true;
     return finished ? ("completed" as const) : failure;
   });
-  promptBaselines.set(check, {
-    root: before.root,
-    sessionId,
-    identity: before.identity,
-    startIndex,
-  });
+  promptBaselines.set(check, baseline);
   return check;
 });

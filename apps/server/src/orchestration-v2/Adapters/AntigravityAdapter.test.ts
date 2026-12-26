@@ -580,6 +580,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
   const promptSettledWithBackgroundWork = yield* Queue.unbounded<void>();
   const promptCallbacks = yield* Queue.unbounded<void>();
   const inactivityChecks = yield* Queue.unbounded<"done" | "rearm" | "retired">();
+  const detachedCommandHoldChecks = yield* Queue.unbounded<"extended" | "released">();
   const parkedPollerAsleep = yield* Latch.make(false);
   const controllers: Array<FakeAcpRuntimeController> = [];
   let spawnCount = 0;
@@ -650,6 +651,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
           afterPromptSettledWithBackgroundWork: () =>
             Queue.offer(promptSettledWithBackgroundWork, undefined),
           onPromptInactivityCheck: (outcome) => Queue.offer(inactivityChecks, outcome),
+          onDetachedCommandHoldCheck: (outcome) => Queue.offer(detachedCommandHoldChecks, outcome),
           onParkedSubagentPollSleep: (asleep) =>
             Effect.asVoid(asleep ? parkedPollerAsleep.open : parkedPollerAsleep.close),
         },
@@ -694,6 +696,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
     promptSettledWithBackgroundWork,
     promptCallbacks,
     inactivityChecks,
+    detachedCommandHoldChecks,
     /** Runs the parked-subagent poller's next read; advancing during a real file read would skip it. */
     pollParkedSubagents: Effect.andThen(parkedPollerAsleep.await, TestClock.adjust("3 seconds")),
     continuation: { createdBy: "agent" as const, creationSource: "provider" as const },
@@ -711,7 +714,11 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
     readonly initialToolCalls?: ReadonlyArray<EffectAcpSchema.SessionUpdate>;
     readonly skipInitialReply?: boolean;
     readonly skipInitialUsage?: boolean;
+    readonly commandTitle?: string;
     readonly hasPendingReply?: () => Effect.Effect<boolean>;
+    readonly readBackgroundCommandActivity?: NonNullable<
+      ReturnType<typeof makeAntigravityAcpAdapterFlavor>["readBackgroundCommandActivity"]
+    >;
     readonly onFollowUpPrompt?: (input: {
       readonly attempt: number;
       readonly prompt: ReadonlyArray<EffectAcpSchema.ContentBlock>;
@@ -724,7 +731,7 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
   const command = {
     toolCallId: "call_fetch",
     kind: "execute",
-    title: "node fetch_throughput.mjs",
+    title: options.commandTitle ?? "node fetch_throughput.mjs",
     rawInput: { CommandLine: "node fetch_throughput.mjs", ...commandInput },
   } as const;
   const steered = yield* Deferred.make<void>();
@@ -737,8 +744,17 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
   const agy = yield* openAgyHarness({
     ...(options.profileDirectory ? { profileDirectory: options.profileDirectory } : {}),
     ...(options.agentVersion ? { agentVersion: options.agentVersion } : {}),
-    ...(options.hasPendingReply
-      ? { flavorOverrides: { hasPendingReply: () => options.hasPendingReply!() } }
+    ...(options.hasPendingReply || options.readBackgroundCommandActivity
+      ? {
+          flavorOverrides: {
+            ...(options.hasPendingReply
+              ? { hasPendingReply: () => options.hasPendingReply!() }
+              : {}),
+            ...(options.readBackgroundCommandActivity
+              ? { readBackgroundCommandActivity: options.readBackgroundCommandActivity }
+              : {}),
+          },
+        }
       : {}),
     runtime: {
       onPrompt: Effect.fn("runningCmd.onPrompt")(function* (payload, promptOptions, ctrl) {
@@ -4745,7 +4761,1295 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
             (event.providerThread.pendingBackgroundTasks ?? []).length === 0,
         );
       assert.isDefined(released, "the thread still awaits a command silent for 3 hours");
+      assert.isFalse(
+        yield* agy.harness.session.hasPendingBackgroundWork!,
+        "a detached command expired after 3 hours of silence must not pin idle cleanup forever",
+      );
     }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "detaches a background command launched during a continuation turn, keeps awaiting while its task log grows past 30 minutes, preserves the runtime across a follow-up turn, and wakes on completion",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* makeAgyProfile("t3-agy-cont-bg-cmd-");
+        const longCmd = {
+          toolCallId: "call_long_cfd",
+          kind: "execute" as const,
+          title: "python solve_cfd.py",
+          rawInput: { CommandLine: "python solve_cfd.py", WaitMsBeforeAsync: 10000 },
+        };
+        const writeTaskLog = (body: string) => {
+          const file = path.join(
+            profile.dir,
+            "antigravity-acp",
+            "brain",
+            SESSION_ID,
+            ".system_generated",
+            "tasks",
+            "task-20.log",
+          );
+          return fs
+            .makeDirectory(path.dirname(file), { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(file, body)));
+        };
+        const followUpUsageSent = yield* Deferred.make<void>();
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.6.2",
+            holdsFirstPrompt: true,
+            skipInitialUsage: true,
+            onFollowUpPrompt: ({ send }) =>
+              Effect.gen(function* () {
+                yield* send(u.msg("Checked status: solver still running, ~3m left."));
+                yield* profile.writePlannerStep(4, { status: 3 });
+                yield* send(AGY_USAGE);
+                yield* Deferred.succeed(followUpUsageSent, undefined);
+                return undefined;
+              }),
+          },
+        );
+
+        // Turn 1 detaches its initial command and completes when that command wakes Turn 2.
+        const turn1 = yield* agy.thread.startTurn("turn 1");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+        yield* agy.send(u.cmdDone(agy.command));
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) =>
+            e.turnItem.nativeItemRef?.nativeId === agy.command.toolCallId &&
+            e.turnItem.status === "completed",
+        );
+        assert.lengthOf(agy.offers, 1);
+        yield* agy.offers[0]!.dispatchIfCurrent!(Effect.void);
+
+        // Turn 2 (continuation) launches a long non-daemon solver and finishes its interim reply.
+        const turn2 = yield* agy.thread.startTurn("wake 1", agy.continuation);
+        yield* agy.send({
+          sessionUpdate: "tool_call",
+          ...longCmd,
+          status: "in_progress",
+        });
+        yield* profile.writeTranscript(SESSION_ID, [
+          {
+            step_index: 1,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-12-24T12:23:44Z",
+            tool_calls: [{ name: "run_command", args: { CommandLine: '"python solve_cfd.py"' } }],
+          },
+          {
+            step_index: 2,
+            type: "GENERIC",
+            status: "RUNNING",
+            created_at: "2026-12-24T12:23:51Z",
+            content: `Tool is running as a background task with task id: ${SESSION_ID}/task-20`,
+          },
+        ]);
+        yield* writeTaskLog("stage 1 started\n");
+        yield* agy.send(u.msg("Long GPU solver started in background."));
+        yield* profile.writePlannerStep(3, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn2.awaitTerminal()).status, "completed");
+
+        const pendingLongTask = [
+          {
+            taskId: longCmd.toolCallId,
+            kind: "command" as const,
+            description: longCmd.title,
+            awaited: true as const,
+          },
+        ];
+        assert.deepEqual(
+          agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
+            .pendingBackgroundTasks,
+          pendingLongTask,
+          "continuation turn must detach the long command as awaited so Master holds completion",
+        );
+        assert.equal(
+          agy.harness.turnItems(turn2).find((i) => i.nativeItemRef?.nativeId === longCmd.toolCallId)
+            ?.status,
+          "running",
+        );
+
+        // Growing task-20.log keeps the command awaited past the 30-minute hold bound.
+        yield* writeTaskLog("stage 1 started\nstage 2 converged\n");
+        yield* TestClock.adjust("30 minutes");
+        assert.equal(yield* Queue.take(agy.detachedCommandHoldChecks), "extended");
+        yield* writeTaskLog("stage 1 started\nstage 2 converged\nspecies solve running\n");
+        yield* TestClock.adjust("15 minutes");
+        yield* Effect.yieldNow;
+        assert.deepEqual(
+          agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
+            .pendingBackgroundTasks,
+          pendingLongTask,
+          "active task log progress must keep the detached command awaited past 30 minutes",
+        );
+        assert.isTrue(yield* agy.harness.session.hasPendingBackgroundWork!);
+
+        // An intervening user/Master turn finishes replying without recycling/killing agy.
+        const turn3 = yield* agy.thread.startTurn("status check");
+        yield* Deferred.await(followUpUsageSent);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn3.awaitTerminal()).status, "completed");
+        assert.equal(agy.controller().cancels(), 0);
+        assert.equal(
+          agy.spawnCount(),
+          1,
+          "follow-up turn must keep the live runtime alive while the continuation command runs",
+        );
+        assert.isTrue(yield* Deferred.isDone(agy.prompts[1]!.released!));
+        assert.deepEqual(
+          agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
+            .pendingBackgroundTasks,
+          pendingLongTask,
+        );
+
+        // When the long command finally completes, it updates its row and wakes the final turn.
+        yield* agy.send(u.cmdDone(longCmd));
+        const finishedLong = yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) =>
+            e.turnItem.nativeItemRef?.nativeId === longCmd.toolCallId &&
+            e.turnItem.status === "completed",
+        );
+        assert.equal(
+          finishedLong.turnItem.id,
+          agy.harness.turnItems(turn2).find((i) => i.nativeItemRef?.nativeId === longCmd.toolCallId)
+            ?.id,
+        );
+        assert.lengthOf(agy.offers, 2);
+        yield* agy.offers[1]!.dispatchIfCurrent!(Effect.void);
+        const turn4 = yield* agy.thread.startTurn("wake 2", agy.continuation);
+        yield* agy.send(u.msg("All charts and final report generated."));
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* turn4.awaitTerminal()).status, "completed");
+        assert.include(agy.harness.assistantText(turn4), "All charts and final report generated.");
+        assert.deepEqual(
+          agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
+            .pendingBackgroundTasks,
+          [],
+        );
+        assert.equal(agy.spawnCount(), 1);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "does not recycle the runtime on a follow-up prompt while a hold-expired command still runs",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-hold-surviving-");
+        const followUpUsageSent = yield* Deferred.make<void>();
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.6.2",
+            holdsFirstPrompt: true,
+            skipInitialUsage: true,
+            onFollowUpPrompt: ({ send }) =>
+              Effect.gen(function* () {
+                yield* send(u.msg("Still running."));
+                yield* profile.writePlannerStep(1, { status: 3 });
+                yield* send(AGY_USAGE);
+                yield* Deferred.succeed(followUpUsageSent, undefined);
+                return undefined;
+              }),
+          },
+        );
+        // Turn 1 never receives usage_update, so it settles at 30 minutes via pre-settle hold expiry.
+        const turn1 = yield* agy.thread.startTurn("turn 1");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.nativeItemRef?.nativeId === agy.command.toolCallId,
+        );
+        yield* TestClock.adjust("30 minutes");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+        assert.isTrue(yield* agy.harness.session.hasPendingBackgroundWork!);
+
+        // Follow-up Turn 2 replies and gets usage_update while Turn 1's command still holds RPC open.
+        const turn2 = yield* agy.thread.startTurn("turn 2");
+        yield* Deferred.await(followUpUsageSent);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn2.awaitTerminal()).status, "completed");
+        assert.equal(agy.controller().cancels(), 0);
+        assert.equal(
+          agy.spawnCount(),
+          1,
+          "retireFinishedSilentPrompt must not recycle agy while a hold-expired command survives",
+        );
+        assert.isTrue(yield* Deferred.isDone(agy.prompts[1]!.released!));
+
+        // Late completion still wakes the thread on the same runtime.
+        yield* agy.send(u.cmdDone(agy.command));
+        assert.lengthOf(agy.offers, 1);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "re-verifies and protects a remaining live detached command when a sibling finishes during the reply grace window",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-sibling-grace-");
+        const cmdA = {
+          toolCallId: "call_cmd_a",
+          kind: "execute" as const,
+          title: "sleep 10",
+          rawInput: { CommandLine: "sleep 10", WaitMsBeforeAsync: 500 },
+        };
+        const cmdB = {
+          toolCallId: "call_cmd_b",
+          kind: "execute" as const,
+          title: "python solve_b.py",
+          rawInput: { CommandLine: "python solve_b.py", WaitMsBeforeAsync: 500 },
+        };
+        const followUpUsageSent = yield* Deferred.make<void>();
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 500 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.6.2",
+            holdsFirstPrompt: true,
+            skipInitialUsage: true,
+            initialToolCalls: [
+              { sessionUpdate: "tool_call", ...cmdA, status: "in_progress" },
+              { sessionUpdate: "tool_call", ...cmdB, status: "in_progress" },
+            ],
+            onFollowUpPrompt: ({ send }) =>
+              Effect.gen(function* () {
+                yield* send(u.msg("Checking in."));
+                yield* profile.writePlannerStep(1, { status: 3 });
+                yield* send(AGY_USAGE);
+                yield* Deferred.succeed(followUpUsageSent, undefined);
+                return undefined;
+              }),
+          },
+        );
+        const turn1 = yield* agy.thread.startTurn("start A and B");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+        const turn2 = yield* agy.thread.startTurn("check in");
+        yield* Deferred.await(followUpUsageSent);
+        yield* TestClock.adjust("5 seconds");
+        // Command A finishes mid-grace while command B stays silent and running.
+        yield* agy.send(u.cmdDone(cmdA));
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn2.awaitTerminal()).status, "completed");
+        assert.equal(agy.spawnCount(), 1, "must not recycle runtime while sibling B still runs");
+        assert.equal(agy.controller().cancels(), 0);
+        assert.deepEqual(
+          agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
+            .pendingBackgroundTasks,
+          [
+            {
+              taskId: cmdB.toolCallId,
+              kind: "command",
+              description: cmdB.title,
+              awaited: true,
+            },
+          ],
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "does not release a detached command that received ACP progress while its disk check was in flight",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-toctou-detach-");
+        let gateNextProbe = false;
+        const probeEntered = yield* Deferred.make<void>();
+        const releaseProbe = yield* Deferred.make<void>();
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.6.2",
+            holdsFirstPrompt: true,
+            skipInitialUsage: true,
+            readBackgroundCommandActivity: () =>
+              Effect.gen(function* () {
+                if (gateNextProbe) {
+                  gateNextProbe = false;
+                  yield* Deferred.succeed(probeEntered, undefined);
+                  yield* Deferred.await(releaseProbe);
+                }
+                return {
+                  tasks: new Map([
+                    ["task-1", { token: "10:1000", command: "node fetch_throughput.mjs" }],
+                  ]),
+                };
+              }),
+          },
+        );
+        const turn1 = yield* agy.thread.startTurn("turn 1");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+        gateNextProbe = true;
+        yield* TestClock.adjust("30 minutes");
+        yield* Deferred.await(probeEntered);
+        // Fresh ACP progress lands while the 30m disk probe is still in flight.
+        yield* agy.send({
+          sessionUpdate: "tool_call_update",
+          ...agy.command,
+          status: "in_progress",
+          rawOutput: { output: "step 50/100" },
+        });
+        yield* Deferred.succeed(releaseProbe, undefined);
+        yield* TestClock.adjust("10 minutes");
+        assert.deepEqual(
+          agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
+            .pendingBackgroundTasks,
+          [
+            {
+              taskId: agy.command.toolCallId,
+              kind: "command",
+              description: agy.command.title,
+              awaited: true,
+            },
+          ],
+          "stale disk probe must not drop a command refreshed during the read",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "revalidates post-settle hold expiry after an async disk probe when the command completes mid-probe",
+    () =>
+      Effect.gen(function* () {
+        let probeCalls = 0;
+        const expiryProbeEntered = yield* Deferred.make<void>();
+        const releaseExpiryProbe = yield* Deferred.make<void>();
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          {
+            readBackgroundCommandActivity: () =>
+              Effect.gen(function* () {
+                probeCalls += 1;
+                if (probeCalls === 2) {
+                  yield* Deferred.succeed(expiryProbeEntered, undefined);
+                  yield* Deferred.await(releaseExpiryProbe);
+                }
+                return {
+                  tasks: new Map([
+                    ["task-1", { token: "10:1000", command: "node fetch_throughput.mjs" }],
+                  ]),
+                };
+              }),
+          },
+        );
+        const turn1 = yield* agy.thread.startTurn("chart");
+        yield* agy.awaitPromptSettled();
+        yield* TestClock.adjust("30 minutes");
+        yield* Deferred.await(expiryProbeEntered);
+        // Command finishes and starts streaming its closing reply while the disk probe is in flight.
+        yield* agy.send(u.cmdDone(agy.command));
+        yield* agy.send(u.msg("Chart completed right at 30m."));
+        yield* Deferred.succeed(releaseExpiryProbe, undefined);
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+        assert.include(agy.harness.assistantText(turn1), "Chart completed right at 30m.");
+        assert.isFalse(yield* agy.harness.session.hasPendingBackgroundWork!);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "tracks disk progress per command so a silent sibling releases without consuming a busy sibling's delta",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-per-task-");
+        const cmdA = {
+          toolCallId: "call_silent_a",
+          kind: "execute" as const,
+          title: "cat",
+          rawInput: { CommandLine: "cat", WaitMsBeforeAsync: 500 },
+        };
+        const cmdB = {
+          toolCallId: "call_busy_b",
+          kind: "execute" as const,
+          title: "python solve_b.py",
+          rawInput: { CommandLine: "python solve_b.py", WaitMsBeforeAsync: 500 },
+        };
+        let tokenB = "10:1000";
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 500 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.6.2",
+            holdsFirstPrompt: true,
+            skipInitialUsage: true,
+            initialToolCalls: [
+              { sessionUpdate: "tool_call", ...cmdA, status: "in_progress" },
+              { sessionUpdate: "tool_call", ...cmdB, status: "in_progress" },
+            ],
+            readBackgroundCommandActivity: () =>
+              Effect.succeed({
+                tasks: new Map([
+                  ["task-1", { token: "0:1000", command: "cat" }],
+                  ["task-2", { token: tokenB, command: "python solve_b.py" }],
+                ]),
+              }),
+          },
+        );
+        const turn1 = yield* agy.thread.startTurn("start A and B");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+        // Stagger B's deadline to +40m via ACP progress at +10m, and advance B's disk log at +20m.
+        yield* TestClock.adjust("10 minutes");
+        yield* agy.send({
+          sessionUpdate: "tool_call_update",
+          ...cmdB,
+          status: "in_progress",
+          rawOutput: { output: "epoch 1" },
+        });
+        yield* TestClock.adjust("10 minutes");
+        tokenB = "200:2000";
+
+        // At +30m, silent A is due and must release without piggybacking on B or consuming B's delta.
+        yield* TestClock.adjust("10 minutes");
+        assert.equal(yield* Queue.take(agy.detachedCommandHoldChecks), "released");
+        assert.deepEqual(
+          agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
+            .pendingBackgroundTasks,
+          [
+            {
+              taskId: cmdB.toolCallId,
+              kind: "command",
+              description: cmdB.title,
+              awaited: true,
+            },
+          ],
+        );
+
+        // At +40m, productive B is due and must see its own unconsumed tokenB advance and extend.
+        yield* TestClock.adjust("10 minutes");
+        assert.equal(yield* Queue.take(agy.detachedCommandHoldChecks), "extended");
+        assert.deepEqual(
+          agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
+            .pendingBackgroundTasks,
+          [
+            {
+              taskId: cmdB.toolCallId,
+              kind: "command",
+              description: cmdB.title,
+              awaited: true,
+            },
+          ],
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "requires positive disk termination evidence before reconciling lost ACP terminal updates and publishes cleared pending tasks durably",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-disk-reconcile-");
+        let liveTasks = new Map<string, { readonly token: string; readonly command?: string }>();
+        let terminatedTasks = new Map<string, { readonly command?: string }>();
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.6.2",
+            holdsFirstPrompt: true,
+            skipInitialUsage: true,
+            readBackgroundCommandActivity: () =>
+              Effect.succeed({ tasks: liveTasks, terminatedTasks }),
+          },
+        );
+        const turn1 = yield* agy.thread.startTurn("turn 1");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+        // Pre-flush empty transcript snapshot must NOT evict the newly detached command.
+        assert.isTrue(
+          yield* agy.harness.session.hasPendingBackgroundWork!,
+          "pre-flush empty transcript must not purge a brand-new detached command",
+        );
+
+        // Once the transcript flushes the task live, bind it and keep awaiting.
+        liveTasks = new Map([
+          ["task-1", { token: "10:1000", command: "node fetch_throughput.mjs" }],
+        ]);
+        assert.isTrue(yield* agy.harness.session.hasPendingBackgroundWork!);
+
+        // Positive termination evidence moves task-1 into terminatedTasks despite missing ACP cmdDone.
+        liveTasks = new Map();
+        terminatedTasks = new Map([["task-1", { command: "node fetch_throughput.mjs" }]]);
+        assert.isFalse(
+          yield* agy.harness.session.hasPendingBackgroundWork!,
+          "positive disk termination must release the idle runtime pin",
+        );
+        assert.isFalse(
+          yield* agy.harness.session.hasPendingBackgroundWork!,
+          "reconciled idle state must stay false across subsequent checks",
+        );
+        const clearedEvent = yield* agy.harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) =>
+            e.providerThread.pendingBackgroundTasks !== undefined &&
+            e.providerThread.pendingBackgroundTasks.length === 0,
+        );
+        assert.deepEqual(
+          clearedEvent.providerThread.pendingBackgroundTasks,
+          [],
+          "evicting a disk-terminated awaited command must publish cleared pendingBackgroundTasks",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "settles softly at inactivity timeout without recycling when a detached command from an earlier turn still runs",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-inactivity-detached-");
+        const followUpUsageSent = yield* Deferred.make<void>();
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 500 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.6.2",
+            holdsFirstPrompt: true,
+            skipInitialUsage: true,
+            onFollowUpPrompt: ({ send }) =>
+              Effect.gen(function* () {
+                // Reply with usage_update but no new planner step in SQLite, so 10s verification
+                // skips and the 15-minute inactivity watchdog decides this turn's fate.
+                yield* send(u.msg("Waiting on detached job."));
+                yield* send(AGY_USAGE);
+                yield* Deferred.succeed(followUpUsageSent, undefined);
+                return undefined;
+              }),
+          },
+        );
+        const turn1 = yield* agy.thread.startTurn("start job");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+        const turn2 = yield* agy.thread.startTurn("follow-up");
+        yield* Deferred.await(followUpUsageSent);
+        yield* TestClock.adjust("15 minutes");
+        assert.equal((yield* turn2.awaitTerminal()).status, "completed");
+        assert.equal(
+          agy.spawnCount(),
+          1,
+          "inactivity watchdog must settle softly rather than recycle agy while detached work runs",
+        );
+        assert.equal(agy.controller().cancels(), 0);
+        assert.deepEqual(
+          agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
+            .pendingBackgroundTasks,
+          [
+            {
+              taskId: agy.command.toolCallId,
+              kind: "command",
+              description: agy.command.title,
+              awaited: true,
+            },
+          ],
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "anchors continuation outcome checks after the prior turn's settled step without matching the prior turn's DONE row",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-fast-wake-");
+        const longCmd = {
+          toolCallId: "call_fast_wake_cmd",
+          kind: "execute" as const,
+          title: "python solve_fast.py",
+          rawInput: { CommandLine: "python solve_fast.py", WaitMsBeforeAsync: 500 },
+        };
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 500 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.6.2",
+            holdsFirstPrompt: true,
+            skipInitialUsage: true,
+          },
+        );
+        const turn1 = yield* agy.thread.startTurn("turn 1");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+        // Start Continuation Turn 2 BEFORE SQLite flushes Turn 2's own planner row:
+        // Turn 1's old DONE row at step 0 must NOT prematurely detach Turn 2.
+        yield* agy.send(u.cmdDone(agy.command));
+        yield* agy.offers[0]!.dispatchIfCurrent!(Effect.void);
+        const turn2 = yield* agy.thread.startTurn("wake", agy.continuation);
+        yield* agy.send({ sessionUpdate: "tool_call", ...longCmd, status: "in_progress" });
+        yield* agy.send(u.msg("Fast wake still writing planner row."));
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.lengthOf(
+          agy.harness.terminals(),
+          1,
+          "prior turn's DONE planner row must not satisfy a continuation before its own step lands",
+        );
+
+        // Once Turn 2's own planner step lands and usage closes, Turn 2 detaches cleanly.
+        yield* profile.writePlannerStep(2, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn2.awaitTerminal()).status, "completed");
+
+        // Now verify the fast-wake race: Turn 3's planner step (idx 4) commits BEFORE Turn 3 starts,
+        // right after Turn 2 settled at idx 2. Anchoring at Turn 2's settled idx 2 still observes idx 4.
+        const secondCmd = {
+          toolCallId: "call_fast_wake_cmd_2",
+          kind: "execute" as const,
+          title: "python solve_fast_2.py",
+          rawInput: { CommandLine: "python solve_fast_2.py", WaitMsBeforeAsync: 500 },
+        };
+        yield* agy.send(u.cmdDone(longCmd));
+        yield* profile.writePlannerStep(4, { status: 3 });
+        yield* agy.offers[1]!.dispatchIfCurrent!(Effect.void);
+        const turn3 = yield* agy.thread.startTurn("wake 2", agy.continuation);
+        yield* agy.send({ sessionUpdate: "tool_call", ...secondCmd, status: "in_progress" });
+        yield* agy.send(u.msg("Fast wake launched second background job."));
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn3.awaitTerminal()).status, "completed");
+        assert.deepEqual(
+          agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
+            .pendingBackgroundTasks,
+          [
+            {
+              taskId: secondCmd.toolCallId,
+              kind: "command",
+              description: secondCmd.title,
+              awaited: true,
+            },
+          ],
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "matches >8,000-char truncated ACP commands to full transcript commands instead of mistaking them for terminated",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-truncated-cmd-");
+        const fullCommand = `python -c '${"a".repeat(8_500)}'`;
+        const truncatedCommand = `${fullCommand.slice(0, 8_000)}\n\n[Command truncated]`;
+        let diskToken = "10:1000";
+        const agy = yield* openRunningCommand(
+          { CommandLine: truncatedCommand, WaitMsBeforeAsync: 500 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.6.2",
+            holdsFirstPrompt: true,
+            skipInitialUsage: true,
+            commandTitle: truncatedCommand,
+            readBackgroundCommandActivity: () =>
+              Effect.succeed({
+                tasks: new Map([["task-1", { token: diskToken, command: fullCommand }]]),
+                terminatedTasks: new Map(),
+              }),
+          },
+        );
+        const turn1 = yield* agy.thread.startTurn("long cmd");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+        diskToken = "256:2000";
+        yield* TestClock.adjust("30 minutes");
+        assert.equal(yield* Queue.take(agy.detachedCommandHoldChecks), "extended");
+        assert.isTrue(yield* agy.harness.session.hasPendingBackgroundWork!);
+        assert.deepEqual(
+          agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
+            .pendingBackgroundTasks,
+          [
+            {
+              taskId: agy.command.toolCallId,
+              kind: "command",
+              description: truncatedCommand,
+              awaited: true,
+            },
+          ],
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "binds duplicate concurrent commands 1-to-1 and does not refresh silent bound commands on unrelated continuation wakes",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-dup-bind-");
+        const duplicateCmd = "python worker.py";
+        const cmdB = {
+          toolCallId: "call_dup_b",
+          kind: "execute" as const,
+          title: duplicateCmd,
+          rawInput: { CommandLine: duplicateCmd, WaitMsBeforeAsync: 500 },
+        };
+        const unrelatedCmd = {
+          toolCallId: "call_unrelated",
+          kind: "execute" as const,
+          title: "echo ping",
+          rawInput: { CommandLine: "echo ping", WaitMsBeforeAsync: 500 },
+        };
+        let tokenB = "0:1000";
+        const agy = yield* openRunningCommand(
+          { CommandLine: duplicateCmd, WaitMsBeforeAsync: 500 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.6.2",
+            holdsFirstPrompt: true,
+            skipInitialUsage: true,
+            commandTitle: duplicateCmd,
+            readBackgroundCommandActivity: () =>
+              Effect.succeed({
+                tasks: new Map([
+                  ["task-1", { token: "0:1000", command: duplicateCmd }],
+                  ["task-2", { token: tokenB, command: duplicateCmd }],
+                ]),
+                terminatedTasks: new Map(),
+              }),
+          },
+        );
+        const turn1 = yield* agy.thread.startTurn("start duplicates");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        yield* agy.send({ sessionUpdate: "tool_call", ...cmdB, status: "in_progress" });
+        yield* agy.send({ sessionUpdate: "tool_call", ...unrelatedCmd, status: "in_progress" });
+        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+        // At +15m, unrelated command finishes and runs a continuation wake; bound silent task-1
+        // must NOT get its 30m deadline refreshed by this unrelated wake.
+        yield* TestClock.adjust("15 minutes");
+        tokenB = "4096:2000";
+        yield* agy.send(u.cmdDone(unrelatedCmd));
+        yield* agy.offers[0]!.dispatchIfCurrent!(Effect.void);
+        const wake = yield* agy.thread.startTurn("wake unrelated", agy.continuation);
+        yield* agy.send(u.msg("Unrelated command finished."));
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* wake.awaitTerminal()).status, "completed");
+
+        // At +30m from detach (+15m after the unrelated wake), task-1 releases while task-2 extends.
+        yield* TestClock.adjust("15 minutes");
+        const outcomes = [
+          yield* Queue.take(agy.detachedCommandHoldChecks),
+          yield* Queue.take(agy.detachedCommandHoldChecks),
+        ].toSorted();
+        assert.deepEqual(outcomes, ["extended", "released"]);
+        assert.deepEqual(
+          agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
+            .pendingBackgroundTasks,
+          [
+            {
+              taskId: cmdB.toolCallId,
+              kind: "command",
+              description: duplicateCmd,
+              awaited: true,
+            },
+          ],
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "does not let non-terminal in_progress updates from prior detached commands cancel follow-up verification",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-detached-progress-verify-");
+        const followUpUsageSent = yield* Deferred.make<void>();
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 500 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.6.2",
+            holdsFirstPrompt: true,
+            skipInitialUsage: true,
+            onFollowUpPrompt: ({ send }) =>
+              Effect.gen(function* () {
+                yield* send(u.msg("Still waiting on detached command."));
+                yield* profile.writePlannerStep(1, { status: 3 });
+                yield* send(AGY_USAGE);
+                yield* Deferred.succeed(followUpUsageSent, undefined);
+                return undefined;
+              }),
+          },
+        );
+        const turn1 = yield* agy.thread.startTurn("start job");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+        const turn2 = yield* agy.thread.startTurn("status check");
+        yield* Deferred.await(followUpUsageSent);
+        yield* TestClock.adjust("5 seconds");
+        // Prior detached command emits non-terminal progress mid-grace.
+        yield* agy.send({
+          sessionUpdate: "tool_call_update",
+          toolCallId: agy.command.toolCallId,
+          status: "in_progress",
+        });
+        yield* TestClock.adjust("6 seconds");
+        assert.equal(
+          (yield* turn2.awaitTerminal()).status,
+          "completed",
+          "non-terminal updates on prior detached commands must not stall follow-up verification",
+        );
+        assert.equal(agy.spawnCount(), 1);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "settles post-settle command hold after 30 minutes of silence even if replyOpen never received usage_update",
+    () =>
+      Effect.gen(function* () {
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          {
+            skipInitialUsage: true,
+          },
+        );
+        const turn1 = yield* agy.thread.startTurn("chart");
+        yield* agy.awaitPromptSettled();
+        // Assistant text opens replyOpen, but no closing usage_update ever arrives.
+        yield* agy.send(u.msg("Running chart command without closing usage_update."));
+        yield* TestClock.adjust("30 minutes");
+        assert.equal(
+          (yield* turn1.awaitTerminal()).status,
+          "completed",
+          "stale replyOpen without usage_update must not rearm post-settle hold expiry forever",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "advances the continuation outcome anchor across non-detaching continuation turns so a later continuation cannot match an earlier DONE row",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-cont-anchor-advance-");
+        const cmd2 = {
+          toolCallId: "call_cmd_2",
+          kind: "execute" as const,
+          title: "python job2.py",
+          rawInput: { CommandLine: "python job2.py", WaitMsBeforeAsync: 500 },
+        };
+        const cmd3 = {
+          toolCallId: "call_cmd_3",
+          kind: "execute" as const,
+          title: "python job3.py",
+          rawInput: { CommandLine: "python job3.py", WaitMsBeforeAsync: 500 },
+        };
+        const cmd4 = {
+          toolCallId: "call_cmd_4",
+          kind: "execute" as const,
+          title: "python job4.py",
+          rawInput: { CommandLine: "python job4.py", WaitMsBeforeAsync: 500 },
+        };
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 500 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.6.2",
+            holdsFirstPrompt: true,
+            skipInitialUsage: true,
+          },
+        );
+        // Turn 1 detaches agy.command and cmd2 at step 0.
+        const turn1 = yield* agy.thread.startTurn("turn 1");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        yield* agy.send({ sessionUpdate: "tool_call", ...cmd2, status: "in_progress" });
+        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+        // Continuation B detaches cmd3 at step 2.
+        yield* agy.send(u.cmdDone(agy.command));
+        yield* agy.offers[0]!.dispatchIfCurrent!(Effect.void);
+        const turnB = yield* agy.thread.startTurn("wake B", agy.continuation);
+        yield* agy.send({ sessionUpdate: "tool_call", ...cmd3, status: "in_progress" });
+        yield* agy.send(u.msg("B launched cmd3."));
+        yield* profile.writePlannerStep(2, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turnB.awaitTerminal()).status, "completed");
+
+        // Continuation C completes normally via 3s debounce at step 4 (no detach).
+        yield* agy.send(u.cmdDone(cmd2));
+        yield* agy.offers[1]!.dispatchIfCurrent!(Effect.void);
+        const turnC = yield* agy.thread.startTurn("wake C", agy.continuation);
+        yield* agy.send(u.msg("C summarized cmd2."));
+        yield* profile.writePlannerStep(4, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* turnC.awaitTerminal()).status, "completed");
+
+        // Continuation D starts before SQLite flushes D's own step; C's DONE row at step 4
+        // must NOT prematurely satisfy D.
+        yield* agy.send(u.cmdDone(cmd3));
+        yield* agy.offers[2]!.dispatchIfCurrent!(Effect.void);
+        const turnD = yield* agy.thread.startTurn("wake D", agy.continuation);
+        yield* agy.send({ sessionUpdate: "tool_call", ...cmd4, status: "in_progress" });
+        yield* agy.send(u.msg("D launched cmd4."));
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.lengthOf(
+          agy.harness.terminals(),
+          3,
+          "non-detaching continuation C's DONE row at step 4 must not satisfy continuation D",
+        );
+
+        // Once D writes step 6, D detaches cleanly.
+        yield* profile.writePlannerStep(6, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turnD.awaitTerminal()).status, "completed");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "orders cross-turn disk task binding by arrival sequence so a newer turn's identical command cannot steal an older unbound command's task",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-cross-turn-bind-");
+        const duplicateCmd = "python worker.py";
+        const cmdB = {
+          toolCallId: "call_turn2_worker",
+          kind: "execute" as const,
+          title: duplicateCmd,
+          rawInput: { CommandLine: duplicateCmd, WaitMsBeforeAsync: 500 },
+        };
+        let liveTasks = new Map<string, { readonly token: string; readonly command?: string }>();
+        let terminatedTasks = new Map<string, { readonly command?: string }>();
+        const followUpReady = yield* Deferred.make<void>();
+        const agy = yield* openRunningCommand(
+          { CommandLine: duplicateCmd, WaitMsBeforeAsync: 500 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.6.2",
+            holdsFirstPrompt: true,
+            skipInitialUsage: true,
+            commandTitle: duplicateCmd,
+            readBackgroundCommandActivity: () =>
+              Effect.succeed({ tasks: liveTasks, terminatedTasks }),
+            onFollowUpPrompt: ({ send }) =>
+              Effect.gen(function* () {
+                yield* send({ sessionUpdate: "tool_call", ...cmdB, status: "in_progress" });
+                yield* send(u.msg("Started second identical worker."));
+                yield* profile.writePlannerStep(1, { status: 3 });
+                yield* send(AGY_USAGE);
+                yield* Deferred.succeed(followUpReady, undefined);
+                return undefined;
+              }),
+          },
+        );
+        // Turn 1 detaches cmdA before transcript.jsonl flushes, leaving cmdA unbound.
+        const turn1 = yield* agy.thread.startTurn("start worker A");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+        // Now cmdA's disk task-1 flushes before Turn 2 launches identical cmdB.
+        liveTasks = new Map([["task-1", { token: "10:1000", command: duplicateCmd }]]);
+        const turn2 = yield* agy.thread.startTurn("start worker B");
+        yield* Deferred.await(followUpReady);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn2.awaitTerminal()).status, "completed");
+
+        // When task-1 (cmdA) terminates on disk, only cmdA may be evicted; live cmdB must stay awaited.
+        liveTasks = new Map();
+        terminatedTasks = new Map([["task-1", { command: duplicateCmd }]]);
+        assert.isTrue(
+          yield* agy.harness.session.hasPendingBackgroundWork!,
+          "terminating task-1 must evict older cmdA, never newer live cmdB",
+        );
+        const updatedEvent = yield* agy.harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) =>
+            e.providerThread.pendingBackgroundTasks?.length === 1 &&
+            e.providerThread.pendingBackgroundTasks[0]?.taskId === cmdB.toolCallId,
+        );
+        assert.deepEqual(updatedEvent.providerThread.pendingBackgroundTasks, [
+          {
+            taskId: cmdB.toolCallId,
+            kind: "command",
+            description: duplicateCmd,
+            awaited: true,
+          },
+        ]);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "reconciles a soft-settled prompt whose commands finish via mixed ACP terminal and disk termination evidence",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-mixed-terminal-reconcile-");
+        const cmdY = {
+          toolCallId: "call_cmd_y",
+          kind: "execute" as const,
+          title: "python solver_y.py",
+          rawInput: { CommandLine: "python solver_y.py", WaitMsBeforeAsync: 500 },
+        };
+        let liveTasks = new Map([
+          ["task-1", { token: "10:1000", command: "node fetch_throughput.mjs" }],
+          ["task-2", { token: "10:1000", command: "python solver_y.py" }],
+        ]);
+        let terminatedTasks = new Map<string, { readonly command?: string }>();
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 500 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.6.2",
+            holdsFirstPrompt: true,
+            skipInitialUsage: true,
+            readBackgroundCommandActivity: () =>
+              Effect.succeed({ tasks: liveTasks, terminatedTasks }),
+          },
+        );
+        const turn1 = yield* agy.thread.startTurn("start X and Y");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        yield* agy.send({ sessionUpdate: "tool_call", ...cmdY, status: "in_progress" });
+        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+        // Command X finishes normally via ACP cmdDone and its continuation wake completes.
+        liveTasks = new Map([["task-2", { token: "10:1000", command: "python solver_y.py" }]]);
+        terminatedTasks = new Map([["task-1", { command: "node fetch_throughput.mjs" }]]);
+        yield* agy.send(u.cmdDone(agy.command));
+        yield* agy.offers[0]!.dispatchIfCurrent!(Effect.void);
+        const wake = yield* agy.thread.startTurn("wake X", agy.continuation);
+        yield* agy.send(u.msg("X finished, still waiting on Y."));
+        yield* profile.writePlannerStep(2, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* wake.awaitTerminal()).status, "completed");
+        assert.isTrue(yield* agy.harness.session.hasPendingBackgroundWork!);
+
+        // Command Y finishes on disk with a lost ACP terminal update.
+        liveTasks = new Map();
+        terminatedTasks = new Map([
+          ["task-1", { command: "node fetch_throughput.mjs" }],
+          ["task-2", { command: "python solver_y.py" }],
+        ]);
+        assert.isFalse(
+          yield* agy.harness.session.hasPendingBackgroundWork!,
+          "mixed ACP-terminal X and disk-terminated Y must release pendingWirePrompts",
+        );
+        assert.isFalse(yield* agy.harness.session.hasPendingBackgroundWork!);
+        const clearedEvent = yield* agy.harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) =>
+            e.providerThread.pendingBackgroundTasks !== undefined &&
+            e.providerThread.pendingBackgroundTasks.length === 0,
+        );
+        assert.deepEqual(clearedEvent.providerThread.pendingBackgroundTasks, []);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "does not refresh an unbound silent command's 30-minute hold deadline on unrelated continuation wakes",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-unbound-no-wake-refresh-");
+        const unrelatedCmd = {
+          toolCallId: "call_unrelated_ping",
+          kind: "execute" as const,
+          title: "echo ping",
+          rawInput: { CommandLine: "echo ping", WaitMsBeforeAsync: 500 },
+        };
+        const agy = yield* openRunningCommand(
+          { CommandLine: "cat", WaitMsBeforeAsync: 500 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.6.2",
+            holdsFirstPrompt: true,
+            skipInitialUsage: true,
+            commandTitle: "cat",
+            readBackgroundCommandActivity: () =>
+              Effect.succeed({ tasks: new Map(), terminatedTasks: new Map() }),
+          },
+        );
+        const turn1 = yield* agy.thread.startTurn("start silent unbound cmd");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        yield* agy.send({ sessionUpdate: "tool_call", ...unrelatedCmd, status: "in_progress" });
+        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+        // At +15m, unrelated command finishes and triggers a continuation wake.
+        yield* TestClock.adjust("15 minutes");
+        yield* agy.send(u.cmdDone(unrelatedCmd));
+        yield* agy.offers[0]!.dispatchIfCurrent!(Effect.void);
+        const wake = yield* agy.thread.startTurn("unrelated wake", agy.continuation);
+        yield* agy.send(u.msg("Ping finished."));
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* wake.awaitTerminal()).status, "completed");
+
+        // At +30m from detach (+15m after the unrelated wake), silent unbound cat must release.
+        yield* TestClock.adjust("15 minutes");
+        assert.equal(yield* Queue.take(agy.detachedCommandHoldChecks), "released");
+        assert.deepEqual(
+          agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
+            .pendingBackgroundTasks,
+          [],
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "does not let an already-completed sibling from a detached batch steal a later identical disk task during hold checks",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-completed-sibling-no-steal-");
+        const duplicateCmd = "python worker.py";
+        const cmdB = {
+          toolCallId: "call_batch_worker_b",
+          kind: "execute" as const,
+          title: duplicateCmd,
+          rawInput: { CommandLine: duplicateCmd, WaitMsBeforeAsync: 500 },
+        };
+        let liveTasks = new Map<string, { readonly token: string; readonly command?: string }>();
+        const agy = yield* openRunningCommand(
+          { CommandLine: duplicateCmd, WaitMsBeforeAsync: 500 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.6.2",
+            holdsFirstPrompt: true,
+            skipInitialUsage: true,
+            commandTitle: duplicateCmd,
+            readBackgroundCommandActivity: () =>
+              Effect.succeed({ tasks: liveTasks, terminatedTasks: new Map() }),
+          },
+        );
+        // Turn 1 detaches both identical commands before transcript.jsonl flushes, leaving both unbound.
+        const turn1 = yield* agy.thread.startTurn("start identical batch");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        yield* agy.send({ sessionUpdate: "tool_call", ...cmdB, status: "in_progress" });
+        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+        // At +5m, cmdA completes via ACP and its wake completes.
+        yield* TestClock.adjust("5 minutes");
+        yield* agy.send(u.cmdDone(agy.command));
+        yield* agy.offers[0]!.dispatchIfCurrent!(Effect.void);
+        const wake = yield* agy.thread.startTurn("wake A", agy.continuation);
+        yield* agy.send(u.msg("Worker A finished, Worker B still running."));
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* wake.awaitTerminal()).status, "completed");
+
+        // Later, cmdB's live disk task flushes with growing output.
+        liveTasks = new Map([["task-2", { token: "512:2000", command: duplicateCmd }]]);
+        // At +30m from detach, cmdB's hold check must bind task-2 to cmdB (not stale completed cmdA) and extend.
+        yield* TestClock.adjust("25 minutes");
+        assert.equal(yield* Queue.take(agy.detachedCommandHoldChecks), "extended");
+        assert.deepEqual(
+          agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
+            .pendingBackgroundTasks,
+          [
+            {
+              taskId: cmdB.toolCallId,
+              kind: "command",
+              description: duplicateCmd,
+              awaited: true,
+            },
+          ],
+        );
+      }).pipe(Effect.provide(layerSession)),
   );
 
   it.effect("keeps an open prompt running when PLANNER_RESPONSE still has pending tool calls", () =>

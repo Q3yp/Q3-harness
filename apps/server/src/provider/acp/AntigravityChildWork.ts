@@ -10,8 +10,11 @@ import type {
   OrchestrationV2NativeChildWork,
 } from "@t3tools/contracts";
 import type {
+  AcpBackgroundCommandActivity,
+  AcpBackgroundCommandTaskProgress,
   AcpPromptBackgroundActivity,
   AcpSubagentTranscriptEntry,
+  AcpTerminatedBackgroundCommandTask,
 } from "@t3tools/provider-acp/server/adapter";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 import * as DateTime from "effect/DateTime";
@@ -1618,9 +1621,12 @@ interface DiskSwarmMember {
 }
 
 const BACKGROUND_TASK_STARTED = /^Tool is running as a background task with task id: (\S+)$/mu;
-const BACKGROUND_TASK_FINISHED = /^Task id "([^"]+)" finished with result:/u;
+const BACKGROUND_TASK_FINISHED = /^Task id "([^"]+)" (?:finished|was cancel(?:l)?ed) with result:/u;
+const BACKGROUND_TASKS_STOPPED_NOTICE =
+  /^\[Notice\] All your subagents and background tasks have been stopped\b/u;
 const BACKGROUND_TASK_CANCELLED =
   /^(?:Created At: .*\nCompleted At: .*\n)*Task "([^"]+)" cancelled\.\s*$/u;
+const BACKGROUND_TASK_LOG_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 const RUNNING_STEP_STATUSES = new Set(["RUNNING", "PENDING", "IN_PROGRESS"]);
 const isRunningStep = (step: TranscriptStep) =>
   RUNNING_STEP_STATUSES.has(step.status?.trim().toUpperCase() ?? "");
@@ -1634,7 +1640,7 @@ const recordedSince = (step: TranscriptStep, agentStartedAt: number) => {
  * and the task sends it itself, so the sender is the task id. The result text after it can quote
  * anything.
  */
-function finishedBackgroundTask(content: string) {
+function finishedBackgroundTask(content: string): string | "all" | undefined {
   const start = content.startsWith("[Message] ") ? 0 : content.indexOf("\n[Message] ") + 1;
   if (start === 0 && !content.startsWith("[Message] ")) return undefined;
   const end = content.indexOf("\n", start);
@@ -1646,8 +1652,136 @@ function finishedBackgroundTask(content: string) {
     .split(" ")
     .find((field) => field.startsWith("sender="))
     ?.slice("sender=".length);
-  const taskId = BACKGROUND_TASK_FINISHED.exec(header.slice(contentAt + " content=".length))?.[1];
+  const body = header.slice(contentAt + " content=".length);
+  if (sender === "system" && BACKGROUND_TASKS_STOPPED_NOTICE.test(body)) return "all";
+  const taskId = BACKGROUND_TASK_FINISHED.exec(body)?.[1];
   return taskId !== undefined && taskId === sender ? taskId : undefined;
+}
+
+function commandCallMetadata(call: NonNullable<TranscriptStep["tool_calls"]>[number] | undefined): {
+  readonly isDaemon: boolean;
+  readonly command?: string;
+} {
+  if (call === undefined || !EXECUTE_TOOL_NAMES.has(call.name.trim().toLowerCase())) {
+    return { isDaemon: false };
+  }
+  const args = toolArguments(call.args);
+  if (!Predicate.isObject(args)) return { isDaemon: false };
+  const record = args as Record<string, unknown>;
+  const command = stringField(record, ["CommandLine", "command_line", "commandLine", "command"]);
+  return {
+    isDaemon: record.IsDaemon === true,
+    ...(command === undefined ? {} : { command }),
+  };
+}
+
+interface TrackedBackgroundTask {
+  readonly createdAtMs: number;
+  readonly isDaemon: boolean;
+  readonly command?: string;
+}
+
+interface TranscriptBackgroundTaskCursor {
+  readonly dev: number;
+  readonly ino: number;
+  offset: number;
+  anchor: Uint8Array;
+  calls: ReadonlyArray<NonNullable<TranscriptStep["tool_calls"]>[number]>;
+  resultIndex: number;
+  readonly live: Map<string, TrackedBackgroundTask>;
+  readonly terminated: Map<string, TrackedBackgroundTask>;
+}
+
+const MAX_BACKGROUND_TRANSCRIPT_SCAN_BYTES = 32 * 1024 * 1024;
+const BACKGROUND_TRANSCRIPT_CHUNK_BYTES = 64 * 1024;
+const BACKGROUND_TRANSCRIPT_ANCHOR_BYTES = 64;
+const MAX_CACHED_BACKGROUND_CURSORS = 32;
+const MAX_TRACKED_TERMINATED_BACKGROUND_TASKS = 512;
+const backgroundTranscriptCursors = new Map<string, TranscriptBackgroundTaskCursor>();
+
+const sameBytes = (left: Uint8Array, right: Uint8Array): boolean => {
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false;
+  }
+  return true;
+};
+
+const recordTerminatedBackgroundTask = (
+  terminated: Map<string, TrackedBackgroundTask>,
+  taskId: string,
+  entry: TrackedBackgroundTask,
+) => {
+  terminated.delete(taskId);
+  terminated.set(taskId, entry);
+  if (terminated.size > MAX_TRACKED_TERMINATED_BACKGROUND_TASKS) {
+    const oldest = terminated.keys().next().value;
+    if (oldest !== undefined) terminated.delete(oldest);
+  }
+};
+
+function applyBackgroundTaskStep(
+  cursor: Pick<TranscriptBackgroundTaskCursor, "calls" | "resultIndex" | "live"> & {
+    readonly terminated?: Map<string, TrackedBackgroundTask>;
+  },
+  step: TranscriptStep,
+): void {
+  if (step.type === "CHECKPOINT") return;
+  // Results pair 1-to-1 with the planner's calls in order, as in the transcript projection.
+  if (NON_TOOL_RESULT_STEP_TYPES.has(step.type)) {
+    cursor.calls = step.type === "PLANNER_RESPONSE" ? (step.tool_calls ?? []) : [];
+    cursor.resultIndex = 0;
+    const finished =
+      step.type === "SYSTEM_MESSAGE" && step.content !== undefined
+        ? finishedBackgroundTask(step.content)
+        : undefined;
+    if (finished === "all") {
+      if (cursor.terminated !== undefined) {
+        for (const [id, entry] of cursor.live) {
+          recordTerminatedBackgroundTask(cursor.terminated, id, entry);
+        }
+      }
+      cursor.live.clear();
+    } else if (finished !== undefined) {
+      const existing = cursor.live.get(finished);
+      if (existing !== undefined) {
+        if (cursor.terminated !== undefined) {
+          recordTerminatedBackgroundTask(cursor.terminated, finished, existing);
+        }
+        cursor.live.delete(finished);
+      }
+    }
+    return;
+  }
+  const call = cursor.calls[cursor.resultIndex];
+  cursor.resultIndex += 1;
+  const content = step.content;
+  if (content === undefined) return;
+  if (call?.name === "manage_task") {
+    const cancelled = BACKGROUND_TASK_CANCELLED.exec(content)?.[1];
+    if (cancelled !== undefined) {
+      const existing = cursor.live.get(cancelled);
+      if (existing !== undefined) {
+        if (cursor.terminated !== undefined) {
+          recordTerminatedBackgroundTask(cursor.terminated, cancelled, existing);
+        }
+        cursor.live.delete(cancelled);
+      }
+    }
+    return;
+  }
+  if (!isRunningStep(step)) return;
+  const createdAt = parseTranscriptTimestamp(step.created_at);
+  if (createdAt === undefined) return;
+  const taskId = BACKGROUND_TASK_STARTED.exec(content)?.[1];
+  if (taskId === undefined) return;
+  const meta = commandCallMetadata(call);
+  cursor.terminated?.delete(taskId);
+  cursor.live.set(taskId, {
+    createdAtMs: DateTime.toEpochMillis(createdAt),
+    isDaemon: meta.isDaemon,
+    ...(meta.command === undefined ? {} : { command: meta.command }),
+  });
 }
 
 /**
@@ -1657,37 +1791,18 @@ function finishedBackgroundTask(content: string) {
  * agent process and died with it.
  */
 function hasLiveBackgroundTask(steps: ReadonlyArray<TranscriptStep>, agentStartedAt: number) {
-  const live = new Set<string>();
-  let calls: ReadonlyArray<string | undefined> = [];
-  let resultIndex = 0;
+  const state = {
+    calls: [] as ReadonlyArray<NonNullable<TranscriptStep["tool_calls"]>[number]>,
+    resultIndex: 0,
+    live: new Map<string, TrackedBackgroundTask>(),
+  };
   for (const step of steps) {
-    if (step.type === "CHECKPOINT") continue;
-    // Results pair 1-to-1 with the planner's calls in order, as in the transcript projection.
-    if (NON_TOOL_RESULT_STEP_TYPES.has(step.type)) {
-      calls =
-        step.type === "PLANNER_RESPONSE" ? (step.tool_calls ?? []).map((call) => call.name) : [];
-      resultIndex = 0;
-      const finished =
-        step.type === "SYSTEM_MESSAGE" && step.content !== undefined
-          ? finishedBackgroundTask(step.content)
-          : undefined;
-      if (finished !== undefined) live.delete(finished);
-      continue;
-    }
-    const call = calls[resultIndex];
-    resultIndex += 1;
-    const content = step.content;
-    if (content === undefined) continue;
-    if (call === "manage_task") {
-      const cancelled = BACKGROUND_TASK_CANCELLED.exec(content)?.[1];
-      if (cancelled !== undefined) live.delete(cancelled);
-      continue;
-    }
-    if (!isRunningStep(step) || !recordedSince(step, agentStartedAt)) continue;
-    const taskId = BACKGROUND_TASK_STARTED.exec(content)?.[1];
-    if (taskId !== undefined) live.add(taskId);
+    applyBackgroundTaskStep(state, step);
   }
-  return live.size > 0;
+  for (const entry of state.live.values()) {
+    if (entry.createdAtMs >= agentStartedAt) return true;
+  }
+  return false;
 }
 
 async function readDiskSwarmMembersByConversationId(
@@ -2503,6 +2618,201 @@ export const readAntigravityPromptBackgroundActivity = Effect.fn(
     }
     if (!atWork) return undefined;
     return { holdsDeadline, progressTokens };
+  };
+  return yield* Effect.tryPromise({
+    try: read,
+    catch: (cause) => new AntigravityChildWorkReadError({ cause }),
+  }).pipe(Effect.orElseSucceed(() => undefined));
+});
+
+/**
+ * Authoritative live non-daemon background command state for the root session.
+ * Scans `transcript.jsonl` incrementally from byte 0 (so long sessions >256 KiB never lose an
+ * earlier task's start record or `IsDaemon` flag) and stats each live task's `.log` file.
+ * Returns `undefined` when the transcript is missing, linked, unreadable, or exceeds the scan cap.
+ */
+export const readAntigravityBackgroundCommandActivity = Effect.fn(
+  "readAntigravityBackgroundCommandActivity",
+)(function* (input: {
+  readonly profileDirectory: string;
+  readonly rootSessionId: string;
+  readonly agentStartedAt: number;
+}): Effect.fn.Return<AcpBackgroundCommandActivity | undefined> {
+  if (!NATIVE_ID.test(input.rootSessionId)) return undefined;
+  const read = async (): Promise<AcpBackgroundCommandActivity | undefined> => {
+    const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+    if (profileRoot === undefined) return undefined;
+    const transcript = await antigravityManagedPath(
+      profileRoot,
+      [
+        "antigravity-acp",
+        "brain",
+        input.rootSessionId,
+        ".system_generated",
+        "logs",
+        "transcript.jsonl",
+      ],
+      "file",
+    );
+    if (transcript === undefined) return undefined;
+    const handle = await NodeFSP.open(
+      transcript.path,
+      NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
+    );
+    let cursor: TranscriptBackgroundTaskCursor;
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile() || stat.size > MAX_BACKGROUND_TRANSCRIPT_SCAN_BYTES) return undefined;
+      if (stat.size === 0) return { tasks: new Map(), terminatedTasks: new Map() };
+      const existing = backgroundTranscriptCursors.get(transcript.path);
+      let reusable = false;
+      if (
+        existing !== undefined &&
+        existing.dev === stat.dev &&
+        existing.ino === stat.ino &&
+        existing.offset <= stat.size
+      ) {
+        if (existing.offset === 0) {
+          reusable = true;
+        } else {
+          const anchorLen = existing.anchor.length;
+          const probe = Buffer.alloc(anchorLen);
+          const { bytesRead } = await handle.read(probe, 0, anchorLen, existing.offset - anchorLen);
+          reusable = bytesRead === anchorLen && sameBytes(probe, existing.anchor);
+        }
+      }
+      if (reusable && existing !== undefined) {
+        cursor = existing;
+        // Refresh LRU order.
+        backgroundTranscriptCursors.delete(transcript.path);
+        backgroundTranscriptCursors.set(transcript.path, cursor);
+      } else {
+        cursor = {
+          dev: stat.dev,
+          ino: stat.ino,
+          offset: 0,
+          anchor: new Uint8Array(0),
+          calls: [],
+          resultIndex: 0,
+          live: new Map(),
+          terminated: new Map(),
+        };
+        if (backgroundTranscriptCursors.size >= MAX_CACHED_BACKGROUND_CURSORS) {
+          const oldest = backgroundTranscriptCursors.keys().next().value;
+          if (oldest !== undefined) backgroundTranscriptCursors.delete(oldest);
+        }
+        backgroundTranscriptCursors.set(transcript.path, cursor);
+      }
+      // Split on raw 0x0A bytes before UTF-8 decoding so multi-byte characters straddling
+      // 64 KiB chunks or partial EOF writes are never corrupted into replacement characters.
+      const pendingParts: Array<Buffer> = [];
+      if (cursor.offset < stat.size) {
+        const chunk = Buffer.alloc(
+          Math.min(BACKGROUND_TRANSCRIPT_CHUNK_BYTES, stat.size - cursor.offset),
+        );
+        let position = cursor.offset;
+        let lastCompleteOffset = cursor.offset;
+        while (position < stat.size) {
+          const chunkStart = position;
+          const toRead = Math.min(chunk.length, stat.size - position);
+          const { bytesRead } = await handle.read(chunk, 0, toRead, position);
+          if (bytesRead <= 0) break;
+          position += bytesRead;
+          let lineStart = 0;
+          while (lineStart < bytesRead) {
+            const newlineIndex = chunk.indexOf(0x0a, lineStart);
+            if (newlineIndex === -1 || newlineIndex >= bytesRead) {
+              pendingParts.push(Buffer.from(chunk.subarray(lineStart, bytesRead)));
+              break;
+            }
+            const segment = chunk.subarray(lineStart, newlineIndex);
+            const line =
+              pendingParts.length === 0
+                ? segment.toString("utf8")
+                : Buffer.concat([...pendingParts, segment]).toString("utf8");
+            pendingParts.length = 0;
+            lastCompleteOffset = chunkStart + newlineIndex + 1;
+            lineStart = newlineIndex + 1;
+            if (line.trim().length === 0) continue;
+            const decoded = decodeTranscriptLine(line);
+            if (Option.isSome(decoded)) applyBackgroundTaskStep(cursor, decoded.value);
+          }
+        }
+        if (lastCompleteOffset > cursor.offset) {
+          cursor.offset = lastCompleteOffset;
+          const anchorLen = Math.min(BACKGROUND_TRANSCRIPT_ANCHOR_BYTES, lastCompleteOffset);
+          const anchorBuf = Buffer.alloc(anchorLen);
+          const { bytesRead } = await handle.read(
+            anchorBuf,
+            0,
+            anchorLen,
+            lastCompleteOffset - anchorLen,
+          );
+          cursor.anchor = new Uint8Array(anchorBuf.subarray(0, bytesRead));
+        }
+      }
+      // If the trailing line has no newline yet, parse it ephemerally without advancing offset.
+      const snapshotLive = new Map(cursor.live);
+      const snapshotTerminated = new Map(cursor.terminated);
+      if (pendingParts.length > 0) {
+        const trailing = Buffer.concat(pendingParts).toString("utf8");
+        if (trailing.trim().length > 0) {
+          const decoded = decodeTranscriptLine(trailing);
+          if (Option.isSome(decoded)) {
+            const temp = {
+              calls: cursor.calls,
+              resultIndex: cursor.resultIndex,
+              live: snapshotLive,
+              terminated: snapshotTerminated,
+            };
+            applyBackgroundTaskStep(temp, decoded.value);
+          }
+        }
+      }
+      const tasks = new Map<string, AcpBackgroundCommandTaskProgress>();
+      const terminatedTasks = new Map<string, AcpTerminatedBackgroundCommandTask>();
+      const prefix = `${input.rootSessionId}/`;
+      // Preserve chronological start order so concurrent duplicate commands bind 1-to-1.
+      const liveOrdered = [...snapshotLive.entries()].toSorted(
+        ([, left], [, right]) => left.createdAtMs - right.createdAtMs,
+      );
+      for (const [fullId, entry] of liveOrdered) {
+        if (entry.isDaemon || entry.createdAtMs < input.agentStartedAt) continue;
+        const taskName = fullId.startsWith(prefix) ? fullId.slice(prefix.length) : fullId;
+        if (!BACKGROUND_TASK_LOG_NAME.test(taskName)) continue;
+        const logFile = await antigravityManagedPath(
+          profileRoot,
+          [
+            "antigravity-acp",
+            "brain",
+            input.rootSessionId,
+            ".system_generated",
+            "tasks",
+            `${taskName}.log`,
+          ],
+          "file",
+        );
+        tasks.set(taskName, {
+          token:
+            logFile === undefined
+              ? "none"
+              : `${logFile.info.size}:${Math.trunc(logFile.info.mtimeMs)}`,
+          ...(entry.command === undefined ? {} : { command: entry.command }),
+        });
+      }
+      for (const [fullId, entry] of snapshotTerminated) {
+        if (entry.isDaemon || entry.createdAtMs < input.agentStartedAt) continue;
+        const taskName = fullId.startsWith(prefix) ? fullId.slice(prefix.length) : fullId;
+        if (!BACKGROUND_TASK_LOG_NAME.test(taskName)) continue;
+        terminatedTasks.set(
+          taskName,
+          entry.command === undefined ? {} : { command: entry.command },
+        );
+      }
+      return { tasks, terminatedTasks };
+    } finally {
+      await handle.close();
+    }
   };
   return yield* Effect.tryPromise({
     try: read,

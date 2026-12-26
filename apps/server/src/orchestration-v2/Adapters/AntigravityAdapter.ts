@@ -42,6 +42,7 @@ import {
   ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
   antigravitySubagentLaunches,
   describeAntigravitySubagentLaunches,
+  readAntigravityBackgroundCommandActivity,
   readAntigravityChildrenAtWork,
   readAntigravityDetachedChildrenAtWork,
   readAntigravityExecutedModel,
@@ -612,8 +613,8 @@ export function makeAntigravityAcpAdapterFlavor(
       : {
           // Verify silent prompts shortly after usage_update closes a reply instead of waiting 15m.
           unsettledReplyVerifyGrace: "10 seconds",
-          watchPromptOutcome: (sessionId, turnStart) =>
-            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
+          watchPromptOutcome: (sessionId, turnStart, watchOptions) =>
+            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart, watchOptions),
           subagentsOutlivingPrompt: ({
             sessionId,
             nativeTaskIds,
@@ -656,6 +657,12 @@ export function makeAntigravityAcpAdapterFlavor(
             }),
           readPromptBackgroundActivity: (sessionId: string, agentStartedAt: number) =>
             readAntigravityPromptBackgroundActivity({
+              profileDirectory,
+              rootSessionId: sessionId,
+              agentStartedAt,
+            }),
+          readBackgroundCommandActivity: (sessionId: string, agentStartedAt: number) =>
+            readAntigravityBackgroundCommandActivity({
               profileDirectory,
               rootSessionId: sessionId,
               agentStartedAt,

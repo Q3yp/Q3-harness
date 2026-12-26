@@ -9,6 +9,7 @@ import * as Path from "effect/Path";
 import {
   antigravitySubagentLaunches,
   describeAntigravitySubagentLaunches,
+  readAntigravityBackgroundCommandActivity,
   readAntigravityChildrenAtWork,
   readAntigravityChildWork,
   readAntigravityDetachedChildrenAtWork,
@@ -2219,6 +2220,250 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           { step_index: 9, type: "RUN_COMMAND", status: "RUNNING", content: "rendering..." },
         ]);
         expect((yield* activity())?.holdsDeadline).toBe(false);
+      }),
+  );
+
+  it.effect(
+    "reports live non-daemon background task log progress and ignores daemons and ended tasks",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fs.makeTempDirectoryScoped({
+          prefix: "t3-antigravity-bg-cmd-",
+        });
+        const writeFile = (segments: ReadonlyArray<string>, body: string) => {
+          const file = path.join(profile, "antigravity-acp", "brain", ...segments);
+          return fs
+            .makeDirectory(path.dirname(file), { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(file, body)));
+        };
+        const writeTranscript = (steps: ReadonlyArray<Record<string, unknown>>) =>
+          writeFile(
+            [ROOT, ".system_generated", "logs", "transcript.jsonl"],
+            `${steps.map((step) => JSON.stringify(step)).join("\n")}\n`,
+          );
+        const agentStartedAt = Date.parse("2026-12-24T12:00:00Z");
+        const readActivity = () =>
+          readAntigravityBackgroundCommandActivity({
+            profileDirectory: profile,
+            rootSessionId: ROOT,
+            agentStartedAt,
+          });
+
+        expect(yield* readActivity()).toBeUndefined();
+
+        const daemonStart = [
+          {
+            step_index: 0,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-12-24T12:01:00Z",
+            tool_calls: [
+              { name: "run_command", args: { CommandLine: '"vite"', IsDaemon: "true" } },
+            ],
+          },
+          {
+            step_index: 1,
+            type: "GENERIC",
+            status: "RUNNING",
+            created_at: "2026-12-24T12:01:01Z",
+            content: `Tool is running as a background task with task id: ${ROOT}/task-1`,
+          },
+        ];
+        yield* writeFile([ROOT, ".system_generated", "tasks", "task-1.log"], "server ready\n");
+        yield* writeTranscript(daemonStart);
+        expect(yield* readActivity()).toEqual({
+          tasks: new Map(),
+          terminatedTasks: new Map(),
+        });
+
+        const solverStart = [
+          ...daemonStart,
+          {
+            step_index: 2,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-12-24T12:02:00Z",
+            tool_calls: [{ name: "run_command", args: { CommandLine: '"python solve.py"' } }],
+          },
+          {
+            step_index: 3,
+            type: "GENERIC",
+            status: "RUNNING",
+            created_at: "2026-12-24T12:02:05Z",
+            content: `Tool is running as a background task with task id: ${ROOT}/task-3`,
+          },
+        ];
+        yield* writeFile([ROOT, ".system_generated", "tasks", "task-3.log"], "step 1\n");
+        yield* writeTranscript(solverStart);
+        const initial = yield* readActivity();
+        expect(initial?.tasks.size).toBe(1);
+        expect(initial?.tasks.get("task-3")?.command).toBe("python solve.py");
+        expect(initial?.tasks.get("task-3")?.token).toMatch(/^\d+:\d+$/);
+
+        yield* writeFile([ROOT, ".system_generated", "tasks", "task-3.log"], "step 1\nstep 2\n");
+        const advanced = yield* readActivity();
+        expect(advanced?.tasks.size).toBe(1);
+        expect(advanced?.tasks.get("task-3")?.token).not.toBe(initial?.tasks.get("task-3")?.token);
+
+        // Exceeding the 256 KiB tail cap after task start must not drop task-3 or daemon filtering.
+        const padding = "x".repeat(4_000);
+        const longSession = [
+          ...solverStart,
+          ...Array.from({ length: 80 }, (_, index) => ({
+            step_index: 10 + index,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            content: padding,
+          })),
+        ];
+        yield* writeTranscript(longSession);
+        const afterLongSession = yield* readActivity();
+        expect(afterLongSession?.tasks.size).toBe(1);
+        expect(afterLongSession?.tasks.get("task-3")?.command).toBe("python solve.py");
+        expect(afterLongSession?.tasks.has("task-1")).toBe(false);
+
+        yield* writeTranscript([
+          ...longSession,
+          {
+            step_index: 100,
+            type: "SYSTEM_MESSAGE",
+            status: "DONE",
+            content: `[Message] timestamp=2026-12-24T12:50:00Z sender=${ROOT}/task-3 priority=MESSAGE_PRIORITY_HIGH content=Task id "${ROOT}/task-3" finished with result:\nCommand exited with code 0.`,
+          },
+        ]);
+        expect(yield* readActivity()).toEqual({
+          tasks: new Map(),
+          terminatedTasks: new Map([["task-3", { command: "python solve.py" }]]),
+        });
+
+        yield* writeTranscript([
+          ...solverStart,
+          {
+            step_index: 4,
+            type: "SYSTEM_MESSAGE",
+            status: "DONE",
+            content:
+              "[Message] timestamp=2026-12-24T12:50:00Z sender=system priority=MESSAGE_PRIORITY_LOW content=[Notice] All your subagents and background tasks have been stopped due to user force cancellation.",
+          },
+        ]);
+        expect(yield* readActivity()).toEqual({
+          tasks: new Map(),
+          terminatedTasks: new Map([["task-3", { command: "python solve.py" }]]),
+        });
+      }),
+  );
+
+  it.effect(
+    "decodes multi-byte UTF-8 commands cleanly across 64 KiB chunk boundaries and partial EOF writes",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fs.makeTempDirectoryScoped({
+          prefix: "t3-antigravity-bg-utf8-",
+        });
+        const transcriptPath = path.join(
+          profile,
+          "antigravity-acp",
+          "brain",
+          ROOT,
+          ".system_generated",
+          "logs",
+          "transcript.jsonl",
+        );
+        yield* fs.makeDirectory(path.dirname(transcriptPath), { recursive: true });
+        const agentStartedAt = Date.parse("2026-12-24T12:00:00Z");
+        const readActivity = () =>
+          readAntigravityBackgroundCommandActivity({
+            profileDirectory: profile,
+            rootSessionId: ROOT,
+            agentStartedAt,
+          });
+
+        const chineseCommand = 'python "计算流体/求解器_主脚本.py"';
+        const plannerLine = `${JSON.stringify({
+          step_index: 1,
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          created_at: "2026-12-24T12:02:00Z",
+          tool_calls: [
+            { name: "run_command", args: { CommandLine: JSON.stringify(chineseCommand) } },
+          ],
+        })}\n`;
+        const runningLine = `${JSON.stringify({
+          step_index: 2,
+          type: "GENERIC",
+          status: "RUNNING",
+          created_at: "2026-12-24T12:02:01Z",
+          content: `Tool is running as a background task with task id: ${ROOT}/task-8`,
+        })}\n`;
+
+        // Pad the first line so a 3-byte UTF-8 Chinese character in plannerLine straddles byte 65536.
+        const chineseOffsetInPlanner = Buffer.from(plannerLine, "utf8").indexOf(
+          Buffer.from("计算", "utf8"),
+        );
+        const basePadStep = JSON.stringify({
+          step_index: 0,
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          content: "",
+        });
+        const padLength =
+          65_536 - (Buffer.byteLength(basePadStep, "utf8") + 1) - chineseOffsetInPlanner - 1;
+        const padLine = `${JSON.stringify({
+          step_index: 0,
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          content: "a".repeat(padLength),
+        })}\n`;
+        const fullBytes = Buffer.from(padLine + plannerLine + runningLine, "utf8");
+        expect(fullBytes[65_535]! & 0xc0).toBe(0xc0);
+        yield* fs.writeFile(transcriptPath, fullBytes);
+
+        const chunkSplit = yield* readActivity();
+        expect(chunkSplit?.tasks.get("task-8")?.command).toBe(chineseCommand);
+        expect(chunkSplit?.tasks.get("task-8")?.command?.includes("\uFFFD")).toBe(false);
+
+        // Now split a second Chinese command right across an incremental EOF write boundary.
+        const secondCommand = 'python "后处理/云图导出.py"';
+        const secondPlannerBytes = Buffer.from(
+          `${JSON.stringify({
+            step_index: 3,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-12-24T12:03:00Z",
+            tool_calls: [
+              { name: "run_command", args: { CommandLine: JSON.stringify(secondCommand) } },
+            ],
+          })}\n`,
+          "utf8",
+        );
+        const secondRunningBytes = Buffer.from(
+          `${JSON.stringify({
+            step_index: 4,
+            type: "GENERIC",
+            status: "RUNNING",
+            created_at: "2026-12-24T12:03:01Z",
+            content: `Tool is running as a background task with task id: ${ROOT}/task-9`,
+          })}\n`,
+          "utf8",
+        );
+        const splitAt = secondPlannerBytes.indexOf(Buffer.from("后处理", "utf8")) + 1;
+        yield* fs.writeFile(transcriptPath, secondPlannerBytes.subarray(0, splitAt), { flag: "a" });
+        const midWrite = yield* readActivity();
+        expect(midWrite?.tasks.get("task-8")?.command).toBe(chineseCommand);
+        expect(midWrite?.tasks.has("task-9")).toBe(false);
+
+        yield* fs.writeFile(
+          transcriptPath,
+          Buffer.concat([secondPlannerBytes.subarray(splitAt), secondRunningBytes]),
+          { flag: "a" },
+        );
+        const afterCompleteWrite = yield* readActivity();
+        expect(afterCompleteWrite?.tasks.get("task-9")?.command).toBe(secondCommand);
+        expect(afterCompleteWrite?.tasks.get("task-9")?.command?.includes("\uFFFD")).toBe(false);
       }),
   );
 });
