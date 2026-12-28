@@ -703,10 +703,15 @@ function McpGatewayServerRow({
   const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, { reportFailure: false });
   const save = useAtomCommand(serverEnvironment.updateSettings);
   const [signingOut, setSigningOut] = useState(false);
+  const gatewaySignedInAt = useAtomValue(
+    serverEnvironment.mcpGatewaySignedInAtAtom(environmentId, server.name),
+  );
   const projectId = project?.id;
   const input = { server: server.name, ...(projectId === undefined ? {} : { projectId }) };
   const { begin, dialog } = useMcpSignInDialog({
     server: server.name,
+    signedInAt: gatewaySignedInAt,
+    signedIn: server.signIn === "signed-in",
     start: async () => {
       const result = await start({ environmentId, input });
       return result._tag === "Failure"

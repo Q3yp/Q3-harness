@@ -425,6 +425,7 @@ export function applyServerConfigProjection(
       });
     case "agentWorkspacesUpdated":
     case "masterStateUpdated":
+    case "mcpGatewayUpdated":
       return Option.map(current, (projection) => ({
         config: projection.config,
         latestEvent: event,

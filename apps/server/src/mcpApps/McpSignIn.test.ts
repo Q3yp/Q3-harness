@@ -330,6 +330,7 @@ const withHarness = <A, E>(
       accessToken: () => Effect.undefined,
       holdsToken: (server) => Effect.succeed(server.name === "logs" && holdsToken),
       signOut: () => Effect.void,
+      subscribeChanges: Effect.succeed(Stream.empty),
     }),
   );
   const layerGateway = McpGateway.layer.pipe(Layer.provide(layerOAuth));
@@ -636,6 +637,7 @@ const withToolsHarness = <A, E, R = never>(
               calls.signedOut.push(server);
               signedIn.delete(grantOf(server));
             }),
+      subscribeChanges: Effect.succeed(Stream.empty),
     }),
   );
   const layerRealGateway = McpGateway.layer.pipe(Layer.provide(layerOAuth));

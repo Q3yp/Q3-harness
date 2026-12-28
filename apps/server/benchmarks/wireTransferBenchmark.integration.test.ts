@@ -218,6 +218,7 @@ const CLIENT_SERVER_CONFIG_OPT_INS = {
   checkStampDeltas: true,
   agentWorkspaces: true,
   masterState: true,
+  mcpGateway: true,
 } satisfies Required<
   Omit<typeof WsSubscribeServerConfigRpc.payloadSchema.Type, "knownConfigDigest">
 >;

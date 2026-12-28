@@ -39,6 +39,7 @@ import {
   mergeWithDefaultKeybindings,
 } from "@t3tools/shared/keybindings";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
@@ -50,6 +51,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -93,6 +95,7 @@ import type { RpcSession } from "../rpc/session.ts";
 import { mSource, msg, select, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { bumpMcpGatewayRevision, mcpGatewayRevision } from "./mcpGatewayRevision.ts";
+import { followStreamInEnvironment } from "./environmentStreams.ts";
 
 import * as EnvironmentServers from "./environmentServers.ts";
 import {
@@ -1338,13 +1341,89 @@ export function createServerEnvironmentAtoms<R, E>(
       };
     }).pipe(Atom.withEquality(sameData)),
   );
+  interface McpGatewayLiveState {
+    readonly revision: number;
+    readonly signedInAt: Readonly<Record<string, number>>;
+  }
+  const EMPTY_MCP_GATEWAY_LIVE_STATE: McpGatewayLiveState = { revision: 0, signedInAt: {} };
+  // Reuse the session's shared config stream (no args) so live MCP OAuth pushes open no extra WS subscription.
+  const mcpGatewayLiveUpdates = Atom.family((environmentId: EnvironmentId) => {
+    let state: McpGatewayLiveState = EMPTY_MCP_GATEWAY_LIVE_STATE;
+    return runtime
+      .atom(
+        followStreamInEnvironment(
+          environmentId,
+          Stream.unwrap(
+            EnvironmentSupervisor.EnvironmentSupervisor.pipe(
+              Effect.map((supervisor) =>
+                SubscriptionRef.changes(supervisor.session).pipe(
+                  Stream.switchMap(
+                    Option.match({
+                      onNone: () => Stream.empty,
+                      onSome: (session) =>
+                        session.subscribeServerConfig().pipe(
+                          Stream.filter((event) => event.type === "mcpGatewayUpdated"),
+                          Stream.catchCause(() => Stream.empty),
+                        ),
+                    }),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ).pipe(
+          Stream.mapEffect((event) =>
+            Effect.gen(function* () {
+              const signedInAt = { ...state.signedInAt };
+              if (event.payload.signedIn) {
+                const parsed =
+                  event.payload.signedInAt !== undefined
+                    ? Date.parse(event.payload.signedInAt)
+                    : Number.NaN;
+                const timestamp = Number.isFinite(parsed) ? parsed : yield* Clock.currentTimeMillis;
+                signedInAt[event.payload.server] = Math.max(
+                  signedInAt[event.payload.server] ?? 0,
+                  timestamp,
+                );
+              } else {
+                delete signedInAt[event.payload.server];
+              }
+              state = { revision: state.revision + 1, signedInAt };
+              return state;
+            }),
+          ),
+        ),
+        { initialValue: EMPTY_MCP_GATEWAY_LIVE_STATE },
+      )
+      .pipe(Atom.withLabel(`environment-data:server:mcp-gateway-live:${environmentId}`));
+  });
+  const mcpGatewayLiveStateAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) =>
+      AsyncResult.getOrElse(
+        get(mcpGatewayLiveUpdates(environmentId)),
+        () => EMPTY_MCP_GATEWAY_LIVE_STATE,
+      ),
+    ).pipe(Atom.withLabel(`environment-data:server:mcp-gateway-live-state:${environmentId}`)),
+  );
+  const mcpGatewaySignedInAtFamily = Atom.family((key: string) => {
+    const [environmentId, server] = JSON.parse(key) as [EnvironmentId, string];
+    return Atom.make(
+      (get) => get(mcpGatewayLiveStateAtom(environmentId)).signedInAt[server] ?? null,
+    ).pipe(
+      Atom.withLabel(`environment-data:server:mcp-gateway-signed-in-at:${environmentId}:${server}`),
+    );
+  });
+  const mcpGatewaySignedInAtAtom = (environmentId: EnvironmentId, server: string) =>
+    mcpGatewaySignedInAtFamily(JSON.stringify([environmentId, server]));
   const mcpGatewayInputs = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const settings = get(settingsValueAtom(environmentId));
       return {
         mcpServers: settings?.mcpServers ?? null,
         secretProviders: settings?.secretProviders ?? null,
-        revision: get(mcpGatewayRevision(environmentId)),
+        revision:
+          get(mcpGatewayRevision(environmentId)) +
+          get(mcpGatewayLiveStateAtom(environmentId)).revision,
       };
     }).pipe(Atom.withEquality(sameData)),
   );
@@ -1368,7 +1447,10 @@ export function createServerEnvironmentAtoms<R, E>(
         )
         .sort()
         .join("\n");
-      return `${get(mcpGatewayRevision(environmentId))}\n${addresses}`;
+      const revision =
+        get(mcpGatewayRevision(environmentId)) +
+        get(mcpGatewayLiveStateAtom(environmentId)).revision;
+      return `${revision}\n${addresses}`;
     }),
   );
   const bumpMcpGateway = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
@@ -1627,6 +1709,7 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.mcpGatewaySignOut,
       onSuccess: ({ environmentId }, registry) => bumpMcpGateway(registry, environmentId),
     }),
+    mcpGatewaySignedInAtAtom,
     providerAuthState: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:provider:auth-state",
       tag: WS_METHODS.providerAuthSubscribe,

@@ -187,6 +187,7 @@ import * as ThreadManagementService from "./orchestration-v2/ThreadManagementSer
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
+import * as McpClientOAuth from "./mcp/McpClientOAuth.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
@@ -2359,6 +2360,9 @@ export const layerServerConfigWsRpc = (options: {
       const masterMemory = Option.getOrUndefined(
         yield* Effect.serviceOption(MasterMemoryService.MasterMemoryService),
       );
+      const mcpClientOAuth = Option.getOrUndefined(
+        yield* Effect.serviceOption(McpClientOAuth.McpClientOAuth),
+      );
 
       const loadServerConfig = Effect.fn("ws.loadServerConfig")(function* (loadOptions: {
         readonly usageLimitsCommand: boolean;
@@ -2727,6 +2731,10 @@ export const layerServerConfigWsRpc = (options: {
                 input.masterState === true && masterMemory !== undefined
                   ? yield* masterMemory.subscribeChanges
                   : Stream.empty;
+              const mcpGatewayChanges =
+                input.mcpGateway === true && mcpClientOAuth !== undefined
+                  ? yield* mcpClientOAuth.subscribeChanges
+                  : Stream.empty;
               const remoteTargets = yield* Effect.forkScoped(remoteOpenTargets.resolveTargets(), {
                 startImmediately: true,
               });
@@ -2887,6 +2895,23 @@ export const layerServerConfigWsRpc = (options: {
                   type: "masterStateUpdated" as const,
                 })),
               );
+              const mcpGatewayUpdates = mcpGatewayChanges.pipe(
+                Stream.map((event) => ({
+                  version: 1 as const,
+                  type: "mcpGatewayUpdated" as const,
+                  payload:
+                    event.type === "signedIn"
+                      ? {
+                          server: event.server,
+                          signedIn: true,
+                          signedInAt: event.signedInAt,
+                        }
+                      : {
+                          server: event.server,
+                          signedIn: false,
+                        },
+                })),
+              );
 
               const liveUpdates = Stream.merge(
                 keybindingsUpdates,
@@ -2900,7 +2925,10 @@ export const layerServerConfigWsRpc = (options: {
                         usageLimitSourceUpdates,
                         Stream.merge(
                           hostPressureUpdates,
-                          Stream.merge(agentWorkspaceUpdates, masterStateUpdates),
+                          Stream.merge(
+                            agentWorkspaceUpdates,
+                            Stream.merge(masterStateUpdates, mcpGatewayUpdates),
+                          ),
                         ),
                       ),
                     ),

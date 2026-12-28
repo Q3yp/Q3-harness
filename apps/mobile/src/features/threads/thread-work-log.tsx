@@ -1126,6 +1126,7 @@ function HighlightedCodeText({
 
 // Rows that aren't sign-in notices read this, so every row reads an atom.
 const NOT_SIGNED_IN = Atom.make(false);
+const NO_SIGNED_IN_AT = Atom.make<number | null>(null);
 const NO_SETTINGS = Atom.make<ServerSettings | null>(null);
 const NO_STREAMING_TEXT = Atom.make<string | null>(null);
 const NO_TARGET = Atom.make(null);
@@ -1230,7 +1231,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   );
   const [mcpSignInOpen, setMcpSignInOpen] = useState(false);
   const signInNotice = row.projectedItem.item;
-  const mcpSignedIn = useAtomValue(
+  const mcpSignedInHere = useAtomValue(
     signInNotice.type === "system_notice" && signInNotice.mcpSignIn !== undefined
       ? threadEnvironment.mcpSignedInAtom(props.environmentId, {
           threadId: signInNotice.threadId,
@@ -1239,6 +1240,20 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         })
       : NOT_SIGNED_IN,
   );
+  const mcpGatewaySignedInAt = useAtomValue(
+    signInNotice.type === "system_notice" && signInNotice.mcpSignIn !== undefined
+      ? serverEnvironment.mcpGatewaySignedInAtAtom(
+          props.environmentId,
+          signInNotice.mcpSignIn.server,
+        )
+      : NO_SIGNED_IN_AT,
+  );
+  const mcpSignedIn =
+    mcpSignedInHere ||
+    (signInNotice.type === "system_notice" &&
+      signInNotice.mcpSignIn !== undefined &&
+      mcpGatewaySignedInAt !== null &&
+      DateTime.toEpochMillis(signInNotice.updatedAt) <= mcpGatewaySignedInAt);
   const noticeSettings = useAtomValue(
     signInNotice.type === "system_notice" && signInNotice.mcpSignIn !== undefined
       ? serverEnvironment.settingsValueAtom(props.environmentId)

@@ -559,6 +559,41 @@ describe("applyServerConfigProjection masterStateUpdated", () => {
   });
 });
 
+describe("applyServerConfigProjection mcpGatewayUpdated", () => {
+  it("preserves config identity while recording the live event", () => {
+    const config = {
+      providers: [],
+      settings: DEFAULT_SERVER_SETTINGS,
+    } as unknown as ServerConfig;
+    const initial = Option.some({
+      config,
+      latestEvent: {} as ServerConfigStreamEvent,
+      source: "live" as const,
+    });
+    const updated = applyServerConfigProjection(initial, {
+      version: 1,
+      type: "mcpGatewayUpdated",
+      payload: {
+        server: "tripo",
+        signedIn: true,
+        signedInAt: "2026-01-01T00:00:00.000Z",
+      },
+    });
+    const projection = Option.getOrThrow(updated);
+    expect(projection.config).toBe(config);
+    expect(projection.latestEvent).toEqual({
+      version: 1,
+      type: "mcpGatewayUpdated",
+      payload: {
+        server: "tripo",
+        signedIn: true,
+        signedInAt: "2026-01-01T00:00:00.000Z",
+      },
+    });
+    expect(projection.source).toBe("live");
+  });
+});
+
 describe("applyServerConfigProjection usageLimitSourcesUpdated", () => {
   type Source = NonNullable<ServerConfig["usageLimitSources"]>[number];
   const source = (usedPercent: number) =>

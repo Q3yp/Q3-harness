@@ -8,8 +8,11 @@ import type { ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -51,6 +54,10 @@ const oauthServer = (
           refresh: { readonly status: number; readonly body: unknown } | undefined;
           /** A refresh with a set answer says it arrived, and sends it once released. */
           held: { readonly arrived: () => void; readonly release: Promise<void> } | undefined;
+          /** An authorization_code exchange says it arrived, and answers once released. */
+          heldAuthCode:
+            | { readonly arrived: () => void; readonly release: Promise<void> }
+            | undefined;
           readonly close: () => void;
         }>((resolve) => {
           const discovery = options.discovery ?? "standard";
@@ -120,6 +127,15 @@ const oauthServer = (
                   mock.held.arrived();
                   return void mock.held.release.then(answer);
                 }
+                if (
+                  form.get("grant_type") === "authorization_code" &&
+                  mock.heldAuthCode !== undefined
+                ) {
+                  const answer = () =>
+                    json(200, { access_token: "first", expires_in: 60, refresh_token: "r" });
+                  mock.heldAuthCode.arrived();
+                  return void mock.heldAuthCode.release.then(answer);
+                }
                 return form.get("grant_type") === "refresh_token"
                   ? json(200, { access_token: "second", expires_in: 3600 })
                   : json(200, { access_token: "first", expires_in: 60, refresh_token: "r" });
@@ -134,6 +150,9 @@ const oauthServer = (
             tokenRequests,
             refresh: undefined as { readonly status: number; readonly body: unknown } | undefined,
             held: undefined as
+              | { readonly arrived: () => void; readonly release: Promise<void> }
+              | undefined,
+            heldAuthCode: undefined as
               | { readonly arrived: () => void; readonly release: Promise<void> }
               | undefined,
             close: () => server.close(),
@@ -557,4 +576,181 @@ it.effect("authenticates a confidential client with Basic when the server lists 
       { grant: "authorization_code", basic: true, secretInBody: false },
     ]);
   }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+const loopbackRequest = (url: string, method: "GET" | "POST" = "GET") =>
+  Effect.gen(function* () {
+    const http = yield* HttpClient.HttpClient;
+    const response = yield* http.execute(
+      method === "POST" ? HttpClientRequest.post(url) : HttpClientRequest.get(url),
+    );
+    const body = yield* response.text;
+    return { status: response.status, headers: response.headers, body };
+  });
+
+const assertLoopbackClosed = (url: string) =>
+  Effect.gen(function* () {
+    const result = yield* loopbackRequest(url).pipe(Effect.result);
+    assert.strictEqual(result._tag, "Failure");
+  });
+
+it.effect(
+  "completes sign-in automatically on its loopback callback, returns a clean page, emits a change, and closes its listener",
+  () =>
+    Effect.gen(function* () {
+      const mock = yield* oauthServer();
+      const oauth = yield* McpClientOAuth.McpClientOAuth;
+      const server: ResolvedMcpServer = {
+        name: "tripo",
+        transport: { type: "http", url: mock.url, headers: [] },
+      };
+      const changes = yield* oauth.subscribeChanges;
+      const nextChange = yield* changes.pipe(Stream.runHead, Effect.forkChild);
+
+      const { authorizationUrl } = yield* oauth.start(server);
+      const callback = approve(authorizationUrl);
+      callback.searchParams.set("code", "secret-one-time-code");
+
+      const response = yield* loopbackRequest(callback.toString()).pipe(Effect.orDie);
+      assert.strictEqual(response.status, 200);
+      assert.include(response.headers["content-type"] ?? "", "text/html");
+      assert.strictEqual(response.headers["cache-control"], "no-store");
+      assert.strictEqual(response.headers["x-frame-options"], "DENY");
+      assert.strictEqual(response.headers["referrer-policy"], "no-referrer");
+      assert.include(response.body, "You&#39;re signed in");
+      assert.notInclude(response.body, "secret-one-time-code");
+      assert.notInclude(response.body, "first");
+
+      assert.strictEqual(yield* oauth.status(server), "signedIn");
+      assert.strictEqual(yield* oauth.accessToken(server), "second");
+      assert.deepStrictEqual(mock.grants, ["authorization_code", "refresh_token"]);
+
+      const change = yield* Fiber.join(nextChange);
+      assert.strictEqual(change._tag, "Some");
+      if (change._tag === "Some") {
+        assert.strictEqual(change.value.type, "signedIn");
+        assert.strictEqual(change.value.server, "tripo");
+        assert.strictEqual(change.value.url, mock.url);
+        if (change.value.type === "signedIn") {
+          assert.strictEqual(change.value.via, "loopback");
+        }
+      }
+
+      yield* assertLoopbackClosed(`${callback.origin}/callback`);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect(
+  "ignores stray requests and invalid states on the loopback listener without breaking the active sign-in",
+  () =>
+    Effect.gen(function* () {
+      const mock = yield* oauthServer();
+      const oauth = yield* McpClientOAuth.McpClientOAuth;
+      const server: ResolvedMcpServer = {
+        name: "stray",
+        transport: { type: "http", url: mock.url, headers: [] },
+      };
+
+      const { authorizationUrl } = yield* oauth.start(server);
+      const callback = approve(authorizationUrl);
+
+      const favicon = yield* loopbackRequest(`${callback.origin}/favicon.ico`).pipe(Effect.orDie);
+      assert.strictEqual(favicon.status, 404);
+
+      const wrongMethod = yield* loopbackRequest(callback.toString(), "POST").pipe(Effect.orDie);
+      assert.strictEqual(wrongMethod.status, 405);
+
+      const wrongStateUrl = new URL(callback);
+      wrongStateUrl.searchParams.set("code", "leaked-code-should-not-echo");
+      wrongStateUrl.searchParams.set("state", "wrong-state");
+      const wrongState = yield* loopbackRequest(wrongStateUrl.toString()).pipe(Effect.orDie);
+      assert.strictEqual(wrongState.status, 400);
+      assert.notInclude(wrongState.body, "leaked-code-should-not-echo");
+      assert.notInclude(wrongState.body, "wrong-state");
+
+      const declinedUrl = new URL(callback.origin + callback.pathname);
+      declinedUrl.searchParams.set("state", callback.searchParams.get("state")!);
+      declinedUrl.searchParams.set("error", "access_denied");
+      const declined = yield* loopbackRequest(declinedUrl.toString()).pipe(Effect.orDie);
+      assert.strictEqual(declined.status, 400);
+      assert.include(declined.body, "was declined");
+
+      // The real callback still completes cleanly on the same listener.
+      const ok = yield* loopbackRequest(callback.toString()).pipe(Effect.orDie);
+      assert.strictEqual(ok.status, 200);
+      assert.isTrue(yield* oauth.holdsToken(server));
+      assert.deepStrictEqual(mock.grants, ["authorization_code"]);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect(
+  "exchanges a single-use authorization code only once when loopback callback and manual paste race",
+  () =>
+    Effect.gen(function* () {
+      const mock = yield* oauthServer();
+      const oauth = yield* McpClientOAuth.McpClientOAuth;
+      const server: ResolvedMcpServer = {
+        name: "raced",
+        transport: { type: "http", url: mock.url, headers: [] },
+      };
+
+      const { authorizationUrl } = yield* oauth.start(server);
+      const callback = approve(authorizationUrl);
+
+      const arrived = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      mock.heldAuthCode = { arrived: arrived.resolve, release: release.promise };
+
+      const viaLoopback = yield* loopbackRequest(callback.toString()).pipe(Effect.forkChild);
+      yield* Effect.promise(() => arrived.promise);
+      const viaManual = yield* oauth
+        .complete(server, callback.toString())
+        .pipe(Effect.result, Effect.forkChild);
+
+      mock.heldAuthCode = undefined;
+      release.resolve();
+
+      const httpResponse = yield* Fiber.join(viaLoopback).pipe(Effect.orDie);
+      const manualResult = yield* Fiber.join(viaManual);
+
+      assert.strictEqual(httpResponse.status, 200);
+      assert.strictEqual(manualResult._tag, "Failure");
+      assert.deepStrictEqual(mock.grants, ["authorization_code"]);
+      assert.isTrue(yield* oauth.holdsToken(server));
+      yield* assertLoopbackClosed(`${callback.origin}/callback`);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect(
+  "closes loopback listeners on replacement start, manual complete, signOut, and pending TTL expiry",
+  () =>
+    Effect.gen(function* () {
+      const mock = yield* oauthServer();
+      const oauth = yield* McpClientOAuth.McpClientOAuth;
+      const server: ResolvedMcpServer = {
+        name: "lifecycle",
+        transport: { type: "http", url: mock.url, headers: [] },
+      };
+
+      // 1. Replaced by a newer start: first listener closes immediately.
+      const first = approve((yield* oauth.start(server)).authorizationUrl);
+      const second = approve((yield* oauth.start(server)).authorizationUrl);
+      yield* assertLoopbackClosed(first.origin + "/callback");
+
+      // 2. Manual paste completion closes the listener immediately.
+      yield* oauth.complete(server, second.toString());
+      yield* assertLoopbackClosed(second.origin + "/callback");
+
+      // 3. signOut closes an active pending listener.
+      const third = approve((yield* oauth.start(server)).authorizationUrl);
+      yield* oauth.signOut(server);
+      yield* assertLoopbackClosed(third.origin + "/callback");
+
+      // 4. Pending TTL expiry closes the listener and invalidates the attempt.
+      const fourth = approve((yield* oauth.start(server)).authorizationUrl);
+      yield* TestClock.adjust("10 minutes");
+      yield* assertLoopbackClosed(fourth.origin + "/callback");
+      const expired = yield* Effect.flip(oauth.complete(server, fourth.toString()));
+      assert.include(expired.detail, "Start the sign-in");
+    }).pipe(Effect.scoped, Effect.provide(layer)),
 );

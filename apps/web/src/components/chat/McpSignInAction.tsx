@@ -38,9 +38,13 @@ export function McpSignInAction({
 }) {
   const gt = useGT();
   const allowed = useAtomValue(threadEnvironment.mcpSignInStart.permissionAtom(environmentId));
-  const signedIn = useAtomValue(
+  const signedInHere = useAtomValue(
     threadEnvironment.mcpSignedInAtom(environmentId, { threadId, server, noticeAt }),
   );
+  const gatewaySignedInAt = useAtomValue(
+    serverEnvironment.mcpGatewaySignedInAtAtom(environmentId, server),
+  );
+  const signedIn = signedInHere || (gatewaySignedInAt !== null && noticeAt <= gatewaySignedInAt);
   const canDismiss = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const dismissedServers = settings?.dismissedMcpSignIns;
@@ -121,11 +125,15 @@ export function McpSessionSignIn({
   const gt = useGT();
   const start = useAtomCommand(threadEnvironment.mcpSignInStart, { reportFailure: false });
   const complete = useAtomCommand(threadEnvironment.mcpSignInComplete, { reportFailure: false });
+  const gatewaySignedInAt = useAtomValue(
+    serverEnvironment.mcpGatewaySignedInAtAtom(environmentId, server),
+  );
   const input = target && { ...target, server };
   const { begin, dialog } = useMcpSignInDialog(
     input
       ? {
           server,
+          signedInAt: gatewaySignedInAt,
           start: async () => {
             const result = await start({ environmentId, input });
             return result._tag === "Failure"

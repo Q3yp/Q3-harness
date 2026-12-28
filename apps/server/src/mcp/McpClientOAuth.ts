@@ -1,11 +1,15 @@
+// oxlint-disable effecttsgo/node-builtin-import -- OAuth loopback callback listener uses node:http.
 // T3 Code signs agents' MCP servers in itself and keeps the tokens in its secret store.
 // Only the MCP gateway reads them, to add them to the upstream request; they never reach
 // provider config, logs, transcripts or tool output.
+import * as NodeHttp from "node:http";
+
 import type { ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
@@ -15,13 +19,17 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { transportErrorCode, UNTRUSTED_CERTIFICATE_CODES } from "../httpClientErrors.ts";
+import { renderMcpClientOAuthCallbackPage } from "./mcpClientOAuthHtml.ts";
 import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
 
 /** Safe to show: never carries a URL with a code, a token or a secret. */
@@ -76,6 +84,17 @@ interface Discovery {
   readonly basicAuthOnly: boolean;
 }
 
+interface LoopbackCallbackRequest {
+  readonly callbackUrl: string;
+  readonly response: NodeHttp.ServerResponse;
+}
+
+interface LoopbackListener {
+  readonly port: number;
+  readonly requests: Queue.Queue<LoopbackCallbackRequest>;
+  readonly close: () => void;
+}
+
 interface PendingSignIn {
   readonly startedAt: number;
   readonly configuredClient: boolean;
@@ -86,7 +105,23 @@ interface PendingSignIn {
   readonly issuedClientSecret: string | undefined;
   readonly discovery: Discovery;
   readonly url: string;
+  readonly listener: LoopbackListener | undefined;
+  claimed: boolean;
 }
+
+export type McpClientOAuthChange =
+  | {
+      readonly type: "signedIn";
+      readonly server: string;
+      readonly url: string;
+      readonly via: "loopback" | "manual";
+      readonly signedInAt: string;
+    }
+  | {
+      readonly type: "signedOut";
+      readonly server: string;
+      readonly url: string;
+    };
 
 const REFRESH_MARGIN_MS = 5 * 60_000;
 /** The background refresh waits at least this long, so a short-lived or unrefreshable token never spins. */
@@ -246,7 +281,7 @@ function discoveryFrom(
 export class McpClientOAuth extends Context.Service<
   McpClientOAuth,
   {
-    /** The page to approve on. Its redirect is a loopback address the user pastes back. */
+    /** The page to approve on. Listens on its loopback redirect when possible; pasting it back also works. */
     readonly start: (
       server: ResolvedMcpServer,
     ) => Effect.Effect<{ readonly authorizationUrl: string }, McpClientOAuthError>;
@@ -271,6 +306,12 @@ export class McpClientOAuth extends Context.Service<
     readonly holdsToken: (server: ResolvedMcpServer) => Effect.Effect<boolean>;
     /** Forgets T3's sign-in to the server, and any sign-in still waiting for its address. */
     readonly signOut: (server: ResolvedMcpServer) => Effect.Effect<void, McpClientOAuthError>;
+    /** Emits when a sign-in completes (via loopback or manual paste) or signs out. */
+    readonly subscribeChanges: Effect.Effect<
+      Stream.Stream<McpClientOAuthChange>,
+      never,
+      Scope.Scope
+    >;
   }
 >()("t3/mcp/McpClientOAuth") {}
 
@@ -283,6 +324,8 @@ const make = Effect.gen(function* () {
   const discovered = new Map<string, { readonly at: number; readonly value: Discovery | null }>();
   // Per server, so one slow sign-in server never holds another server's requests.
   const refreshLock = yield* KeyedLock.make<string>();
+  // Serializes loopback and manual completions per server so a single-use code is never exchanged twice.
+  const completeLock = yield* KeyedLock.make<string>();
   /** Grants a refresh rotated that couldn't be saved yet; they stay authoritative until saved. */
   const unsaved = new Map<string, StoredToken>();
   /** Sign-outs per server, so a start that began before one never publishes its attempt. */
@@ -296,6 +339,15 @@ const make = Effect.gen(function* () {
     { readonly server: ResolvedMcpServer; readonly expiresAt: number }
   >();
   const backgroundRefreshes = yield* FiberMap.make<string>();
+  const pendingFibers = yield* FiberMap.make<string>();
+  const changes = yield* PubSub.unbounded<McpClientOAuthChange>();
+
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      for (const attempt of pending.values()) attempt.listener?.close();
+      pending.clear();
+    }),
+  );
 
   // Name and URL: two projects can give one name different servers, each with its own grant.
   const keyOf = (server: ResolvedMcpServer) =>
@@ -502,6 +554,141 @@ const make = Effect.gen(function* () {
     return { clientId, issuedClientSecret: stringOf(response.body?.client_secret) };
   });
 
+  // Untraced: helper inside traced `start`.
+  const startLoopbackListener = Effect.fnUntraced(function* () {
+    const requests = yield* Queue.bounded<LoopbackCallbackRequest>(16);
+    return yield* Effect.callback<LoopbackListener | undefined>((resume) => {
+      let port = 0;
+      let closed = false;
+      const server = NodeHttp.createServer((request, response) => {
+        const incoming = URL.parse(request.url ?? "/", "http://127.0.0.1");
+        if (incoming === null || incoming.pathname !== "/callback") {
+          response.writeHead(404, { connection: "close" }).end();
+          return;
+        }
+        if (request.method !== "GET") {
+          response.writeHead(405, { allow: "GET", connection: "close" }).end();
+          return;
+        }
+        const callbackUrl = `http://127.0.0.1:${port}/callback${incoming.search}`;
+        if (!Queue.offerUnsafe(requests, { callbackUrl, response })) {
+          response.writeHead(429, { connection: "close" }).end();
+        }
+      });
+      const close = () => {
+        if (closed) return;
+        closed = true;
+        server.closeAllConnections();
+        server.close();
+      };
+      const onBindError = () => {
+        close();
+        resume(Effect.undefined);
+      };
+      server.once("error", onBindError);
+      server.listen(0, "127.0.0.1", () => {
+        server.off("error", onBindError);
+        server.on("error", close);
+        const address = server.address();
+        if (address === null || typeof address === "string") {
+          close();
+          resume(Effect.undefined);
+          return;
+        }
+        port = address.port;
+        server.unref();
+        resume(Effect.succeed({ port, requests, close }));
+      });
+      return Effect.sync(close);
+    });
+  });
+
+  const writeCallbackResponse = (
+    response: NodeHttp.ServerResponse,
+    status: number,
+    html: string,
+    nonce: string,
+  ) =>
+    Effect.callback<void>((resume) => {
+      if (response.destroyed || response.writableEnded) {
+        resume(Effect.void);
+        return;
+      }
+      response.writeHead(status, {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; base-uri 'none'; frame-ancestors 'none'`,
+        "x-frame-options": "DENY",
+        "cache-control": "no-store",
+        pragma: "no-cache",
+        "referrer-policy": "no-referrer",
+        "x-content-type-options": "nosniff",
+        connection: "close",
+      });
+      response.end(html, () => resume(Effect.void));
+    });
+
+  // Untraced: lasts for the pending sign-in window rather than a single RPC call.
+  const runPendingAttempt = Effect.fnUntraced(function* (
+    key: string,
+    server: ResolvedMcpServer,
+    attempt: PendingSignIn,
+  ) {
+    const expire = Effect.sleep(Duration.millis(PENDING_TTL_MS)).pipe(
+      Effect.andThen(
+        Effect.suspend(() => {
+          // Do not cut off an in-flight token exchange that already claimed this attempt.
+          if (attempt.claimed) return Effect.never;
+          if (pending.get(key) === attempt) pending.delete(key);
+          attempt.listener?.close();
+          return Effect.void;
+        }),
+      ),
+    );
+    const listener = attempt.listener;
+    if (listener === undefined) {
+      yield* expire;
+      return;
+    }
+    const serve = Effect.gen(function* () {
+      for (;;) {
+        const incoming = yield* Queue.take(listener.requests);
+        const nonce = yield* randomText(16);
+        const outcome = yield* completeAttempt(server, incoming.callbackUrl, {
+          via: "loopback",
+          expectedAttempt: attempt,
+        }).pipe(Effect.result);
+        if (outcome._tag === "Success") {
+          yield* writeCallbackResponse(
+            incoming.response,
+            200,
+            renderMcpClientOAuthCallbackPage({ ok: true, server: server.name, nonce }),
+            nonce,
+          );
+          listener.close();
+          return;
+        }
+        yield* writeCallbackResponse(
+          incoming.response,
+          400,
+          renderMcpClientOAuthCallbackPage({
+            ok: false,
+            server: server.name,
+            detail: outcome.failure.detail,
+            nonce,
+          }),
+          nonce,
+        );
+        if (pending.get(key) !== attempt || attempt.claimed) {
+          listener.close();
+          return;
+        }
+      }
+    });
+    yield* Effect.raceFirst(serve, expire).pipe(
+      Effect.ensuring(Effect.sync(() => listener.close())),
+    );
+  });
+
   const start = Effect.fn("McpClientOAuth.start")(function* (server: ResolvedMcpServer) {
     const key = yield* keyOf(server);
     const signOutsAtStart = signOuts.get(key) ?? 0;
@@ -516,159 +703,234 @@ const make = Effect.gen(function* () {
     if (!tokenEndpointTrusted(server, discovery.issuer, discovery.tokenEndpoint)) {
       return yield* refuseTrust(server);
     }
-    // Nothing listens here: the user pastes back the address the browser was sent to.
-    const port = yield* random.intBetween(20_000, 60_000);
-    const redirectUri = `http://127.0.0.1:${port}/callback`;
     const registered =
       server.transport.type === "http" ? server.transport.oauth?.clientId : undefined;
-    let client: { readonly clientId: string; readonly issuedClientSecret: string | undefined };
     if (registered !== undefined) {
       if (!configuredIssuerAllowed(server, discovery.issuer)) return yield* refuseTrust(server);
-      client = { clientId: registered, issuedClientSecret: undefined };
-    } else if (discovery.registrationEndpoint !== undefined) {
-      client = yield* register(server, discovery.registrationEndpoint, redirectUri);
-    } else {
+    } else if (discovery.registrationEndpoint === undefined) {
       return yield* fail(
         server,
         `${server.name} needs a client you register with it. Add its client ID (and secret) to the server.`,
       );
     }
-    const verifier = yield* randomText(32);
-    const state = yield* randomText(16);
-    const challenge = Base64Url.encode(
-      yield* digest.digest(Digest.sha256, new TextEncoder().encode(verifier)),
-    );
-    const authorization = new URL(discovery.authorizationEndpoint);
-    const params = authorization.searchParams;
-    params.set("response_type", "code");
-    params.set("client_id", client.clientId);
-    params.set("redirect_uri", redirectUri);
-    params.set("state", state);
-    params.set("code_challenge", challenge);
-    params.set("code_challenge_method", "S256");
-    params.set("resource", url);
-    if (discovery.scopes.length > 0) params.set("scope", discovery.scopes.join(" "));
-    // Google issues a refresh token only when asked for offline access.
-    if (authorization.hostname.endsWith("google.com")) {
-      params.set("access_type", "offline");
-      params.set("prompt", "consent");
-    }
-    const startedAt = yield* Clock.currentTimeMillis;
-    // Checked and published with nothing in between, so a sign-out can't land between the two.
-    if ((signOuts.get(key) ?? 0) !== signOutsAtStart) {
-      return yield* fail(server, `Start the sign-in to ${server.name} again.`);
-    }
-    pending.set(key, {
-      startedAt,
-      configuredClient: registered !== undefined,
-      state,
-      verifier,
-      redirectUri,
-      clientId: client.clientId,
-      issuedClientSecret: client.issuedClientSecret,
-      discovery,
-      url,
-    });
-    return { authorizationUrl: authorization.toString() };
+    // Listen on loopback so local browsers finish sign-in directly; if binding is unavailable
+    // (or the browser is remote), the user can still paste back the redirect address.
+    const listener = yield* startLoopbackListener();
+    let published = false;
+    return yield* Effect.gen(function* () {
+      let port: number;
+      if (listener !== undefined) {
+        port = listener.port;
+      } else {
+        yield* Effect.logWarning("mcp-client-oauth.loopback-bind-failed", { server: server.name });
+        port = yield* random.intBetween(20_000, 60_000);
+      }
+      const redirectUri = `http://127.0.0.1:${port}/callback`;
+      const client =
+        registered !== undefined
+          ? { clientId: registered, issuedClientSecret: undefined }
+          : yield* register(server, discovery.registrationEndpoint!, redirectUri);
+      const verifier = yield* randomText(32);
+      const state = yield* randomText(16);
+      const challenge = Base64Url.encode(
+        yield* digest.digest(Digest.sha256, new TextEncoder().encode(verifier)),
+      );
+      const authorization = new URL(discovery.authorizationEndpoint);
+      const params = authorization.searchParams;
+      params.set("response_type", "code");
+      params.set("client_id", client.clientId);
+      params.set("redirect_uri", redirectUri);
+      params.set("state", state);
+      params.set("code_challenge", challenge);
+      params.set("code_challenge_method", "S256");
+      params.set("resource", url);
+      if (discovery.scopes.length > 0) params.set("scope", discovery.scopes.join(" "));
+      // Google issues a refresh token only when asked for offline access.
+      if (authorization.hostname.endsWith("google.com")) {
+        params.set("access_type", "offline");
+        params.set("prompt", "consent");
+      }
+      const startedAt = yield* Clock.currentTimeMillis;
+      // Checked and published with nothing in between, so a sign-out can't land between the two.
+      if ((signOuts.get(key) ?? 0) !== signOutsAtStart) {
+        return yield* fail(server, `Start the sign-in to ${server.name} again.`);
+      }
+      const previous = pending.get(key);
+      const attempt: PendingSignIn = {
+        startedAt,
+        configuredClient: registered !== undefined,
+        state,
+        verifier,
+        redirectUri,
+        clientId: client.clientId,
+        issuedClientSecret: client.issuedClientSecret,
+        discovery,
+        url,
+        listener,
+        claimed: false,
+      };
+      pending.set(key, attempt);
+      published = true;
+      previous?.listener?.close();
+      yield* FiberMap.run(pendingFibers, key, runPendingAttempt(key, server, attempt));
+      return { authorizationUrl: authorization.toString() };
+    }).pipe(Effect.onExit(() => (published ? Effect.void : Effect.sync(() => listener?.close()))));
   });
 
-  const complete = Effect.fn("McpClientOAuth.complete")(function* (
+  const completeAttempt = Effect.fn("McpClientOAuth.complete")(function* (
     server: ResolvedMcpServer,
     callbackUrl: string,
+    options: {
+      readonly via: "loopback" | "manual";
+      readonly expectedAttempt?: PendingSignIn;
+    },
   ) {
     const key = yield* keyOf(server);
-    const attempt = pending.get(key);
-    const now = yield* Clock.currentTimeMillis;
-    // The attempt must still be fresh, for the same URL, client and trusted issuer.
-    if (
-      attempt === undefined ||
-      now - attempt.startedAt > PENDING_TTL_MS ||
-      attempt.url !== urlOf(server) ||
-      !grantMatches(server, {
-        configuredClient: attempt.configuredClient,
-        clientId: attempt.clientId,
-        issuer: attempt.discovery.issuer,
-        tokenEndpoint: attempt.discovery.tokenEndpoint,
-      })
-    ) {
-      // A newer attempt stored meanwhile stays: only this one is stale.
-      if (pending.get(key) === attempt) pending.delete(key);
-      return yield* fail(server, `Start the sign-in to ${server.name} again.`);
-    }
-    const callback = parsePasted(callbackUrl);
-    if (callback === undefined) {
-      return yield* fail(
-        server,
-        "That isn't an address. Paste the whole address from your browser.",
-      );
-    }
-    if (
-      `${callback.origin}${callback.pathname}` !== attempt.redirectUri ||
-      callback.searchParams.get("state") !== attempt.state
-    ) {
-      return yield* fail(
-        server,
-        "That address isn't from this sign-in. Paste the address your browser went to after you approved.",
-      );
-    }
-    const code = callback.searchParams.get("code");
-    if (code === null) {
-      return yield* fail(
-        server,
-        callback.searchParams.get("error") === "access_denied"
-          ? `The sign-in to ${server.name} was declined.`
-          : `${server.name} didn't finish the sign-in. Start again.`,
-      );
-    }
-    const granted = yield* tokenRequest(
-      server,
-      attempt.discovery.tokenEndpoint,
-      {
-        grant_type: "authorization_code",
-        code,
-        redirect_uri: attempt.redirectUri,
-        code_verifier: attempt.verifier,
-        resource: attempt.url,
-      },
-      {
-        id: attempt.clientId,
-        secret:
-          attempt.issuedClientSecret ??
-          (attempt.configuredClient ? configuredSecret(server) : undefined),
-      },
-      attempt.discovery.basicAuthOnly,
-    );
-    const grant: StoredToken = {
-      ...granted,
-      tokenEndpoint: attempt.discovery.tokenEndpoint,
-      clientId: attempt.clientId,
-      issuer: attempt.discovery.issuer,
-      ...(attempt.configuredClient ? { configuredClient: true } : {}),
-      ...(attempt.discovery.basicAuthOnly ? { basicAuth: true } : {}),
-      ...(attempt.issuedClientSecret === undefined
-        ? {}
-        : { issuedClientSecret: attempt.issuedClientSecret }),
-      resource: attempt.url,
-      url: attempt.url,
-    };
-    // Under the refresh lock: a refresh already running must not overwrite the new grant. The
-    // attempt must still be the current one, or a sign-out or a newer sign-in came meanwhile.
-    yield* refreshLock.withLock(
+    return yield* completeLock.withLock(
       key,
       Effect.gen(function* () {
-        if (pending.get(key) !== attempt) {
+        const attempt = pending.get(key);
+        const now = yield* Clock.currentTimeMillis;
+        // The attempt must still be fresh, unclaimed, for the same URL, client and trusted issuer.
+        if (
+          attempt === undefined ||
+          (options.expectedAttempt !== undefined && attempt !== options.expectedAttempt) ||
+          attempt.claimed ||
+          now - attempt.startedAt > PENDING_TTL_MS ||
+          attempt.url !== urlOf(server) ||
+          !grantMatches(server, {
+            configuredClient: attempt.configuredClient,
+            clientId: attempt.clientId,
+            issuer: attempt.discovery.issuer,
+            tokenEndpoint: attempt.discovery.tokenEndpoint,
+          })
+        ) {
+          // A newer attempt stored meanwhile stays: only this one is stale.
+          if (
+            attempt !== undefined &&
+            options.expectedAttempt === undefined &&
+            !attempt.claimed &&
+            pending.get(key) === attempt
+          ) {
+            pending.delete(key);
+            attempt.listener?.close();
+            if (options.via === "manual") yield* FiberMap.remove(pendingFibers, key);
+          }
           return yield* fail(server, `Start the sign-in to ${server.name} again.`);
         }
-        yield* writeStored(server, grant).pipe(
-          Effect.mapError(() => fail(server, `Couldn't save the sign-in to ${server.name}.`)),
+        const callback = parsePasted(callbackUrl);
+        if (callback === undefined) {
+          return yield* fail(
+            server,
+            "That isn't an address. Paste the whole address from your browser.",
+          );
+        }
+        if (
+          `${callback.origin}${callback.pathname}` !== attempt.redirectUri ||
+          callback.searchParams.get("state") !== attempt.state
+        ) {
+          return yield* fail(
+            server,
+            "That address isn't from this sign-in. Paste the address your browser went to after you approved.",
+          );
+        }
+        const code = callback.searchParams.get("code");
+        if (code === null) {
+          return yield* fail(
+            server,
+            callback.searchParams.get("error") === "access_denied"
+              ? `The sign-in to ${server.name} was declined.`
+              : `${server.name} didn't finish the sign-in. Start again.`,
+          );
+        }
+        attempt.claimed = true;
+        const granted = yield* tokenRequest(
+          server,
+          attempt.discovery.tokenEndpoint,
+          {
+            grant_type: "authorization_code",
+            code,
+            redirect_uri: attempt.redirectUri,
+            code_verifier: attempt.verifier,
+            resource: attempt.url,
+          },
+          {
+            id: attempt.clientId,
+            secret:
+              attempt.issuedClientSecret ??
+              (attempt.configuredClient ? configuredSecret(server) : undefined),
+          },
+          attempt.discovery.basicAuthOnly,
+        ).pipe(
+          Effect.onError(() =>
+            Effect.gen(function* () {
+              if (pending.get(key) === attempt) pending.delete(key);
+              if (options.via === "manual") {
+                attempt.listener?.close();
+                yield* FiberMap.remove(pendingFibers, key);
+              }
+            }),
+          ),
         );
-        unsaved.delete(key);
-        // A newer sign-in may have started while this one saved; leave its attempt alone.
-        if (pending.get(key) === attempt) pending.delete(key);
-        yield* keepFresh(key, server, grant);
-      }).pipe(Effect.uninterruptible),
+        const grant: StoredToken = {
+          ...granted,
+          tokenEndpoint: attempt.discovery.tokenEndpoint,
+          clientId: attempt.clientId,
+          issuer: attempt.discovery.issuer,
+          ...(attempt.configuredClient ? { configuredClient: true } : {}),
+          ...(attempt.discovery.basicAuthOnly ? { basicAuth: true } : {}),
+          ...(attempt.issuedClientSecret === undefined
+            ? {}
+            : { issuedClientSecret: attempt.issuedClientSecret }),
+          resource: attempt.url,
+          url: attempt.url,
+        };
+        const signedInAt = DateTime.formatIso(yield* DateTime.now);
+        // Under the refresh lock: a refresh already running must not overwrite the new grant. The
+        // attempt must still be the current one, or a sign-out or a newer sign-in came meanwhile.
+        yield* refreshLock.withLock(
+          key,
+          Effect.gen(function* () {
+            if (pending.get(key) !== attempt) {
+              return yield* fail(server, `Start the sign-in to ${server.name} again.`);
+            }
+            yield* writeStored(server, grant).pipe(
+              Effect.mapError(() => fail(server, `Couldn't save the sign-in to ${server.name}.`)),
+            );
+            unsaved.delete(key);
+            // A newer sign-in may have started while this one saved; leave its attempt alone.
+            if (pending.get(key) === attempt) pending.delete(key);
+            if (options.via === "manual") {
+              attempt.listener?.close();
+              yield* FiberMap.remove(pendingFibers, key);
+            }
+            yield* keepFresh(key, server, grant);
+          }).pipe(
+            Effect.onError(() =>
+              Effect.gen(function* () {
+                if (pending.get(key) === attempt) pending.delete(key);
+                if (options.via === "manual") {
+                  attempt.listener?.close();
+                  yield* FiberMap.remove(pendingFibers, key);
+                }
+              }),
+            ),
+            Effect.uninterruptible,
+          ),
+        );
+        yield* PubSub.publish(changes, {
+          type: "signedIn",
+          server: server.name,
+          url: attempt.url,
+          via: options.via,
+          signedInAt,
+        });
+      }),
     );
   });
+
+  const complete = (server: ResolvedMcpServer, callbackUrl: string) =>
+    completeAttempt(server, callbackUrl, { via: "manual" });
 
   /**
    * A token good for a few more minutes, refreshed when it isn't or when the upstream just
@@ -841,11 +1103,15 @@ const make = Effect.gen(function* () {
 
   const signOut = Effect.fn("McpClientOAuth.signOut")(function* (server: ResolvedMcpServer) {
     const key = yield* keyOf(server);
+    const url = urlOf(server);
     yield* refreshLock.withLock(
       key,
       Effect.gen(function* () {
         signOuts.set(key, (signOuts.get(key) ?? 0) + 1);
+        const previous = pending.get(key);
         pending.delete(key);
+        previous?.listener?.close();
+        yield* FiberMap.remove(pendingFibers, key);
         // Unlike a lapsed grant's cleanup, a sign-out the user asked for must not pretend.
         yield* store
           .remove(key)
@@ -856,9 +1122,22 @@ const make = Effect.gen(function* () {
         yield* FiberMap.remove(backgroundRefreshes, key);
       }).pipe(Effect.uninterruptible),
     );
+    if (url !== undefined) {
+      yield* PubSub.publish(changes, { type: "signedOut", server: server.name, url });
+    }
   });
 
-  return McpClientOAuth.of({ start, complete, status, accessToken, holdsToken, signOut });
+  return McpClientOAuth.of({
+    start,
+    complete,
+    status,
+    accessToken,
+    holdsToken,
+    signOut,
+    get subscribeChanges() {
+      return PubSub.subscribe(changes).pipe(Effect.map(Stream.fromSubscription));
+    },
+  });
 });
 
 export const layer = Layer.effect(McpClientOAuth, make);

@@ -2689,6 +2689,8 @@ export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerCon
     agentWorkspaces: Schema.optional(Schema.Boolean),
     /** Emit `masterStateUpdated` when Master catalog or managed change history updates; older clients reject the event type. */
     masterState: Schema.optional(Schema.Boolean),
+    /** Emit `mcpGatewayUpdated` when MCP gateway OAuth sign-in state changes; older clients reject the event type. */
+    mcpGateway: Schema.optional(Schema.Boolean),
     /**
      * Digest from `serverConfigSnapshotDigest` of the `ServerConfig` this client already holds.
      * When it matches, the server replies with `snapshotUnchanged` instead of resending the

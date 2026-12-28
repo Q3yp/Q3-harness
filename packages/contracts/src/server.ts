@@ -1655,6 +1655,18 @@ export const ServerConfigStreamMasterStateUpdatedEvent = Schema.Struct({
 export type ServerConfigStreamMasterStateUpdatedEvent =
   typeof ServerConfigStreamMasterStateUpdatedEvent.Type;
 
+export const ServerConfigStreamMcpGatewayUpdatedEvent = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("mcpGatewayUpdated"),
+  payload: Schema.Struct({
+    server: TrimmedNonEmptyString,
+    signedIn: Schema.Boolean,
+    signedInAt: Schema.optionalKey(IsoDateTime),
+  }),
+});
+export type ServerConfigStreamMcpGatewayUpdatedEvent =
+  typeof ServerConfigStreamMcpGatewayUpdatedEvent.Type;
+
 export const ServerConfigStreamEvent = Schema.Union([
   ServerConfigStreamSnapshotEvent,
   ServerConfigStreamCompactSnapshotEvent,
@@ -1671,6 +1683,7 @@ export const ServerConfigStreamEvent = Schema.Union([
   ServerConfigStreamCheckStampsUpdatedEvent,
   ServerConfigStreamAgentWorkspacesUpdatedEvent,
   ServerConfigStreamMasterStateUpdatedEvent,
+  ServerConfigStreamMcpGatewayUpdatedEvent,
 ]);
 export type ServerConfigStreamEvent = typeof ServerConfigStreamEvent.Type;
 

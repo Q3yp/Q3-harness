@@ -36,6 +36,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
@@ -182,6 +183,16 @@ const make = Effect.gen(function* () {
   const startLocks = yield* KeyedLock.make<string>();
   const ownerKey = (input: ProviderMcpSignInStartInput) =>
     `${input.threadId}\u0000${input.providerThreadId}\u0000${input.server}`;
+  type PendingLoopbackTarget =
+    | { readonly kind: "gateway"; readonly input: McpGatewayServerInput }
+    | {
+        readonly kind: "thread";
+        readonly input: ProviderMcpSignInStartInput;
+        readonly ownerKey: string;
+        readonly owner: { readonly owner: "t3" | "agent" };
+      };
+  const pendingLoopbacks = new Map<string, PendingLoopbackTarget>();
+  const loopbackTargetKey = (server: string, url: string) => `${server}\u0000${url}`;
 
   /**
    * The server, when T3 signs it in itself for the gateway rather than the agent: no
@@ -335,7 +346,16 @@ const make = Effect.gen(function* () {
       if (target !== undefined) {
         const started = yield* target.oauth.start(target.server).pipe(Effect.result);
         if (started._tag === "Success") {
-          owners.set(key, { owner: "t3" });
+          const owner = { owner: "t3" as const };
+          owners.set(key, owner);
+          if (target.server.transport.type === "http") {
+            pendingLoopbacks.set(loopbackTargetKey(input.server, target.server.transport.url), {
+              kind: "thread",
+              input,
+              ownerKey: key,
+              owner,
+            });
+          }
           return { authorizationUrl: started.success.authorizationUrl, signedInAt: null };
         }
         // T3 refused where the server sends its sign-in: nothing else may sign it in either.
@@ -625,23 +645,10 @@ const make = Effect.gen(function* () {
     return { server, oauth: oauth.value };
   });
 
-  const gatewaySignInStart = Effect.fn("McpSignIn.gatewaySignInStart")(function* (
+  const afterGatewaySignedIn = Effect.fn("McpSignIn.afterGatewaySignedIn")(function* (
     input: McpGatewayServerInput,
+    client: McpClientOAuth.McpClientOAuth["Service"],
   ) {
-    const { server, oauth: client } = yield* gatewayServer(input);
-    const { authorizationUrl } = yield* client
-      .start(server)
-      .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
-    return { authorizationUrl };
-  });
-
-  const gatewaySignInComplete = Effect.fn("McpSignIn.gatewaySignInComplete")(function* (
-    input: McpGatewaySignInCompleteInput,
-  ) {
-    const { server, oauth: client } = yield* gatewayServer(input);
-    yield* client
-      .complete(server, input.callbackUrl)
-      .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
     yield* signedIn(input.server, input);
     // Live sessions offered the server connect it now, as after a thread's own sign-in. Each is
     // best effort: one that can't still picks the sign-in up when it next opens.
@@ -679,6 +686,35 @@ const make = Effect.gen(function* () {
         { discard: true },
       );
     }
+  });
+
+  const gatewaySignInStart = Effect.fn("McpSignIn.gatewaySignInStart")(function* (
+    input: McpGatewayServerInput,
+  ) {
+    const { server, oauth: client } = yield* gatewayServer(input);
+    const { authorizationUrl } = yield* client
+      .start(server)
+      .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
+    if (server.transport.type === "http") {
+      pendingLoopbacks.set(loopbackTargetKey(input.server, server.transport.url), {
+        kind: "gateway",
+        input,
+      });
+    }
+    return { authorizationUrl };
+  });
+
+  const gatewaySignInComplete = Effect.fn("McpSignIn.gatewaySignInComplete")(function* (
+    input: McpGatewaySignInCompleteInput,
+  ) {
+    const { server, oauth: client } = yield* gatewayServer(input);
+    yield* client
+      .complete(server, input.callbackUrl)
+      .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
+    if (server.transport.type === "http") {
+      pendingLoopbacks.delete(loopbackTargetKey(input.server, server.transport.url));
+    }
+    yield* afterGatewaySignedIn(input, client);
     return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
   });
 
@@ -878,6 +914,34 @@ const make = Effect.gen(function* () {
       return saved;
     }).pipe(Effect.uninterruptible);
   });
+
+  if (Option.isSome(oauth)) {
+    const oauthClient = oauth.value;
+    const changes = yield* oauthClient.subscribeChanges;
+    yield* changes.pipe(
+      Stream.runForEach((event) => {
+        const targetKey = loopbackTargetKey(event.server, event.url);
+        if (event.type === "signedOut") {
+          pendingLoopbacks.delete(targetKey);
+          return Effect.void;
+        }
+        const pending = pendingLoopbacks.get(targetKey);
+        if (pending !== undefined) pendingLoopbacks.delete(targetKey);
+        if (event.via !== "loopback" || pending === undefined) return Effect.void;
+        if (pending.kind === "gateway") {
+          return afterGatewaySignedIn(pending.input, oauthClient).pipe(Effect.ignoreCause);
+        }
+        if (owners.get(pending.ownerKey) === pending.owner) {
+          owners.delete(pending.ownerKey);
+        }
+        return Effect.gen(function* () {
+          yield* signedIn(pending.input.server, pending.input);
+          yield* connectSignedIn(pending.input);
+        }).pipe(Effect.ignoreCause);
+      }),
+      Effect.forkScoped,
+    );
+  }
 
   return McpSignIn.of({
     start,

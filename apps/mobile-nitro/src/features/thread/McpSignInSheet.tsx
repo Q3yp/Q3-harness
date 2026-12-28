@@ -21,7 +21,7 @@ import { T3UIKit } from "app-t3uikit";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-i18n";
 import * as Atom from "effect/reactivity/Atom";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { renderRoot, Text, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -45,6 +45,7 @@ type McpSignInTarget =
   | { readonly gateway: true; readonly server: string; readonly projectId?: ProjectId };
 
 const NOT_SIGNED_IN = Atom.make(false);
+const NO_SIGNED_IN_AT = Atom.make<number | null>(null);
 const NO_SETTINGS = Atom.make<ServerSettings | null>(null);
 
 /**
@@ -58,7 +59,7 @@ export function useMcpSignIn(environmentId: EnvironmentId, item: OrchestrationV2
       ? NOT_SIGNED_IN
       : threadEnvironment.mcpSignInStart.permissionAtom(environmentId),
   );
-  const signedIn = useAtomValue(
+  const signedInHere = useAtomValue(
     notice === null || notice.mcpSignIn === undefined
       ? NOT_SIGNED_IN
       : threadEnvironment.mcpSignedInAtom(environmentId, {
@@ -67,6 +68,16 @@ export function useMcpSignIn(environmentId: EnvironmentId, item: OrchestrationV2
           noticeAt: DateTime.toEpochMillis(notice.updatedAt),
         }),
   );
+  const gatewaySignedInAt = useAtomValue(
+    notice === null || notice.mcpSignIn === undefined
+      ? NO_SIGNED_IN_AT
+      : serverEnvironment.mcpGatewaySignedInAtAtom(environmentId, notice.mcpSignIn.server),
+  );
+  const signedIn =
+    signedInHere ||
+    (notice !== null &&
+      gatewaySignedInAt !== null &&
+      DateTime.toEpochMillis(notice.updatedAt) <= gatewaySignedInAt);
   const settings = useAtomValue(
     notice === null ? NO_SETTINGS : serverEnvironment.settingsValueAtom(environmentId),
   );
@@ -166,6 +177,10 @@ function McpSignIn(props: {
   const [hasCallback, setHasCallback] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const gatewaySignedInAt = useAtomValue(
+    serverEnvironment.mcpGatewaySignedInAtAtom(props.environmentId, target.server),
+  );
+  const startedSignedInAt = useRef<number | null>(null);
   const closed = () => !isOpen(props.session);
   const close = () => {
     if (closed()) return;
@@ -185,11 +200,20 @@ function McpSignIn(props: {
     impactHaptic();
     close();
   };
+  useEffect(() => {
+    if (url === null || !isOpen(props.session)) return;
+    if (gatewaySignedInAt !== null && gatewaySignedInAt !== startedSignedInAt.current) {
+      impactHaptic();
+      appAtomRegistry.set(sheetTargetAtom, null);
+      uikit().dismissSheet();
+    }
+  }, [url, gatewaySignedInAt, props.session]);
   const openSignInPage = async () => {
     setBusy(true);
     setError(null);
     let page = url;
     if (page === null) {
+      startedSignedInAt.current = gatewaySignedInAt;
       const result = gateway
         ? await runAtomCommand(
             appAtomRegistry,

@@ -1,6 +1,6 @@
 import { T, useGT } from "gt-react";
 import { CheckIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ensureLocalApi } from "../../localApi";
@@ -37,6 +37,10 @@ export function useMcpSignInDialog(
     readonly server: string;
     readonly start: () => Promise<McpSignInStep<string | null>>;
     readonly complete: (callbackUrl: string) => Promise<McpSignInStep<unknown>>;
+    /** Latest environment-pushed sign-in timestamp (epoch ms) for this server, if any. */
+    readonly signedInAt?: number | null;
+    /** Whether the server is already reported signed in by the environment. */
+    readonly signedIn?: boolean;
   } | null,
 ) {
   const gt = useGT();
@@ -46,8 +50,12 @@ export function useMcpSignInDialog(
   const [callbackUrl, setCallbackUrl] = useState("");
   // Counts attempts, so a result that lands after a close or a restart changes nothing.
   const attempt = useRef(0);
+  const startedSignedInAt = useRef<number | null>(null);
+  const startedSignedIn = useRef(false);
   // A second thread may report the same failure while the browser is open.
   const [active, setActive] = useState<typeof options>(null);
+  const liveSignedInAt = options?.signedInAt ?? null;
+  const liveSignedIn = options?.signedIn ?? false;
 
   const close = () => {
     attempt.current += 1;
@@ -62,6 +70,8 @@ export function useMcpSignInDialog(
     const flow = active ?? options;
     if (!flow) return;
     const current = ++attempt.current;
+    startedSignedInAt.current = liveSignedInAt;
+    startedSignedIn.current = liveSignedIn;
     setActive(flow);
     setSignIn({ phase: "starting" });
     setCallbackUrl("");
@@ -75,6 +85,18 @@ export function useMcpSignInDialog(
       setSignIn({ phase: "ready", url: result.value });
     }
   };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the dialog when the environment finishes sign-in via loopback callback
+  useEffect(() => {
+    if (active === null || signIn === null || signIn.phase === "starting") return;
+    const completedExternally =
+      (liveSignedInAt !== null && liveSignedInAt !== startedSignedInAt.current) ||
+      (liveSignedIn && !startedSignedIn.current);
+    if (!completedExternally) return;
+    attempt.current += 1;
+    setSignIn(null);
+    setActive(null);
+    toastManager.add({ type: "success", title: gt`Signed in to ${{ server: active.server }}` });
+  }, [active, signIn, liveSignedInAt, liveSignedIn, gt]);
   const finish = async (url: string) => {
     if (!active || callbackUrl.trim().length === 0) return;
     const current = attempt.current;

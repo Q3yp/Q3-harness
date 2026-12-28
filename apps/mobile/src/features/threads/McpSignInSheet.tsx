@@ -16,7 +16,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ScrollView } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -95,6 +95,10 @@ export function McpSignInSheet(props: {
   const [callbackUrl, setCallbackUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const gatewaySignedInAt = useAtomValue(
+    serverEnvironment.mcpGatewaySignedInAtAtom(props.environmentId, server),
+  );
+  const startedSignedInAt = useRef<number | null>(null);
   // A result that lands after the sheet closed must not open a browser or report anything.
   const closed = useRef(false);
   const [open, setOpen] = useState(true);
@@ -115,11 +119,21 @@ export function McpSignInSheet(props: {
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     close();
   };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the sheet when the environment finishes sign-in via loopback callback
+  useEffect(() => {
+    if (url === null || closed.current) return;
+    if (gatewaySignedInAt !== null && gatewaySignedInAt !== startedSignedInAt.current) {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      closed.current = true;
+      setOpen(false);
+    }
+  }, [url, gatewaySignedInAt]);
   const openSignInPage = async () => {
     setBusy(true);
     setError(null);
     let page = url;
     if (page === null) {
+      startedSignedInAt.current = gatewaySignedInAt;
       const result = gateway
         ? await startGateway({ environmentId: props.environmentId, input: gatewayInput })
         : await start({ environmentId: props.environmentId, input: target });
