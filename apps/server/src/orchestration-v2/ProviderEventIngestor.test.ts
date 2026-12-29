@@ -248,4 +248,222 @@ describe("ProviderEventIngestor progress writes", () => {
         assert.deepEqual(replayed, stored);
       }).pipe(Effect.provide(layer)),
   );
+
+  it.effect(
+    "preserves original run linkage when rehydrating historical root-owned native subagent records",
+    () =>
+      Effect.gen(function* () {
+        yield* createThread;
+        const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+        const driver = ProviderDriverKind.make("antigravity");
+        const startedAt = DateTime.makeUnsafe("2026-03-01T10:00:00Z");
+        const laterAt = DateTime.makeUnsafe("2026-03-01T10:05:00Z");
+        const subagentId = NodeId.make("node:rehydrate:l1");
+        const turn1RootNodeId = NodeId.make("node:rehydrate:turn1-root");
+        const turn2RootNodeId = NodeId.make("node:rehydrate:turn2-root");
+        const itemId = TurnItemId.make("item:rehydrate:l1");
+        const childThreadId = ThreadId.make("thread:rehydrate:l1");
+        const nativeItemRef = { driver, nativeId: "call_l1", strength: "strong" as const };
+
+        const ingest = (event: ProviderEventIngestor.ProviderEventIngestInput["event"]) =>
+          ingestor.ingestNormalized({
+            providerSessionId: ProviderSessionId.make("provider-session:rehydrate"),
+            providerInstanceId: instanceId,
+            threadId,
+            event,
+          });
+
+        // Seed Turn 1 running records on the root thread.
+        yield* ingest({
+          type: "node.updated",
+          driver,
+          node: {
+            id: subagentId,
+            threadId,
+            runId: originRunId,
+            parentNodeId: turn1RootNodeId,
+            rootNodeId: turn1RootNodeId,
+            kind: "subagent",
+            status: "running",
+            countsForRun: false,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef,
+            runtimeRequestId: null,
+            checkpointScopeId: null,
+            startedAt,
+            completedAt: null,
+          },
+        });
+        yield* ingest({
+          type: "subagent.updated",
+          driver,
+          subagent: {
+            id: subagentId,
+            threadId,
+            runId: originRunId,
+            parentNodeId: turn1RootNodeId,
+            origin: "provider_native",
+            createdBy: "agent",
+            driver,
+            providerInstanceId: instanceId,
+            providerThreadId: null,
+            childThreadId,
+            nativeTaskRef: nativeItemRef,
+            prompt: "Research",
+            title: "Researcher",
+            model: "gemini-4-neon",
+            status: "running",
+            result: null,
+            startedAt,
+            completedAt: null,
+            updatedAt: startedAt,
+          },
+        });
+        yield* ingest({
+          type: "turn_item.updated",
+          driver,
+          turnItem: {
+            id: itemId,
+            threadId,
+            runId: originRunId,
+            nodeId: subagentId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef,
+            parentItemId: null,
+            ordinal: 1,
+            status: "running",
+            title: "Researcher",
+            startedAt,
+            completedAt: null,
+            updatedAt: startedAt,
+            type: "subagent",
+            subagentId,
+            origin: "provider_native",
+            driver,
+            providerInstanceId: instanceId,
+            childThreadId,
+            prompt: "Research",
+            result: null,
+          },
+        });
+
+        // Cold-start rehydration emits settled root records with runId: null and Turn 2's root node.
+        const [rehydratedNode] = yield* ingestor.normalize({
+          providerSessionId: ProviderSessionId.make("provider-session:rehydrate"),
+          providerInstanceId: instanceId,
+          threadId,
+          runId: laterRunId,
+          event: {
+            type: "node.updated",
+            driver,
+            node: {
+              id: subagentId,
+              threadId,
+              runId: null,
+              parentNodeId: turn2RootNodeId,
+              rootNodeId: turn2RootNodeId,
+              kind: "subagent",
+              status: "idle",
+              countsForRun: false,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef,
+              runtimeRequestId: null,
+              checkpointScopeId: null,
+              startedAt: laterAt,
+              completedAt: laterAt,
+            },
+          },
+        });
+        assert(rehydratedNode?.type === "node.updated");
+        assert.equal(rehydratedNode.payload.runId, originRunId);
+        assert.equal(rehydratedNode.payload.parentNodeId, turn1RootNodeId);
+        assert.equal(rehydratedNode.payload.status, "idle");
+        assert.deepEqual(rehydratedNode.payload.startedAt, startedAt);
+
+        const [rehydratedSubagent] = yield* ingestor.normalize({
+          providerSessionId: ProviderSessionId.make("provider-session:rehydrate"),
+          providerInstanceId: instanceId,
+          threadId,
+          runId: laterRunId,
+          event: {
+            type: "subagent.updated",
+            driver,
+            subagent: {
+              id: subagentId,
+              threadId,
+              runId: null,
+              parentNodeId: turn2RootNodeId,
+              origin: "provider_native",
+              createdBy: "agent",
+              driver,
+              providerInstanceId: instanceId,
+              providerThreadId: null,
+              childThreadId,
+              nativeTaskRef: nativeItemRef,
+              prompt: "Research",
+              title: null,
+              model: null,
+              status: "idle",
+              result: "Finished report",
+              startedAt: laterAt,
+              completedAt: laterAt,
+              updatedAt: laterAt,
+            },
+          },
+        });
+        assert(rehydratedSubagent?.type === "subagent.updated");
+        assert.equal(rehydratedSubagent.payload.runId, originRunId);
+        assert.equal(rehydratedSubagent.payload.parentNodeId, turn1RootNodeId);
+        assert.equal(rehydratedSubagent.payload.model, "gemini-4-neon");
+        assert.equal(rehydratedSubagent.payload.title, "Researcher");
+        assert.equal(rehydratedSubagent.payload.result, "Finished report");
+        assert.equal(rehydratedSubagent.payload.status, "idle");
+
+        const [rehydratedItem] = yield* ingestor.normalize({
+          providerSessionId: ProviderSessionId.make("provider-session:rehydrate"),
+          providerInstanceId: instanceId,
+          threadId,
+          runId: laterRunId,
+          event: {
+            type: "turn_item.updated",
+            driver,
+            turnItem: {
+              id: itemId,
+              threadId,
+              runId: null,
+              nodeId: turn2RootNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef,
+              parentItemId: null,
+              ordinal: 99,
+              status: "idle",
+              title: null,
+              startedAt: laterAt,
+              completedAt: laterAt,
+              updatedAt: laterAt,
+              type: "subagent",
+              subagentId,
+              origin: "provider_native",
+              driver,
+              providerInstanceId: instanceId,
+              childThreadId,
+              prompt: "Research",
+              result: "Finished report",
+            },
+          },
+        });
+        assert(
+          rehydratedItem?.type === "turn-item.updated" &&
+            rehydratedItem.payload.type === "subagent",
+        );
+        assert.equal(rehydratedItem.payload.runId, originRunId);
+        assert.equal(rehydratedItem.payload.nodeId, subagentId);
+        assert.equal(rehydratedItem.payload.ordinal, 1);
+        assert.equal(rehydratedItem.payload.result, "Finished report");
+      }).pipe(Effect.provide(layer)),
+  );
 });

@@ -784,30 +784,89 @@ export const layer: Layer.Layer<
                   nodeId: input.event.providerTurn.nodeId,
                 }),
               ];
-            case "node.updated":
+            case "node.updated": {
+              let node = input.event.node;
+              if (node.kind === "subagent" && node.runId === null) {
+                const stored = yield* projections
+                  .getThreadRecords(node.threadId, ["nodes"], { nodeIds: [node.id] })
+                  .pipe(
+                    Effect.catchTags({
+                      ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
+                    }),
+                  );
+                const existing = stored?.nodes[0];
+                if (existing !== undefined && existing.runId !== null) {
+                  const keepCompleted = existing.status === "completed" && node.status === "idle";
+                  node = {
+                    ...node,
+                    runId: existing.runId,
+                    parentNodeId: existing.parentNodeId,
+                    rootNodeId: existing.rootNodeId,
+                    providerThreadId: node.providerThreadId ?? existing.providerThreadId,
+                    providerTurnId: existing.providerTurnId,
+                    startedAt: existing.startedAt,
+                    ...(keepCompleted
+                      ? { status: existing.status, completedAt: existing.completedAt }
+                      : {}),
+                  };
+                }
+              }
               // Adapters send an unchanged node again with each text delta. Compare with the
               // stored node, not the last one sent, because the server also writes nodes.
-              if (!compareAtCommit && (yield* projections.isNodeStored(input.event.node)))
-                return [];
+              if (!compareAtCommit && (yield* projections.isNodeStored(node))) return [];
               return [
                 yield* makeDomainEvent(input, {
                   type: "node.updated",
-                  threadId: input.event.node.threadId,
-                  payload: input.event.node,
-                  runId: input.event.node.runId,
-                  nodeId: input.event.node.id,
+                  threadId: node.threadId,
+                  payload: node,
+                  runId: node.runId,
+                  nodeId: node.id,
                 }),
               ];
-            case "subagent.updated":
+            }
+            case "subagent.updated": {
+              let subagent = input.event.subagent;
+              if (subagent.origin === "provider_native" && subagent.runId === null) {
+                const stored = yield* projections
+                  .getThreadRecords(subagent.threadId, ["subagents"], {
+                    subagentIds: [subagent.id],
+                  })
+                  .pipe(
+                    Effect.catchTags({
+                      ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
+                    }),
+                  );
+                const existing = stored?.subagents[0];
+                if (existing !== undefined && existing.runId !== null) {
+                  const keepCompleted =
+                    existing.status === "completed" && subagent.status === "idle";
+                  const modelSelection = subagent.modelSelection ?? existing.modelSelection;
+                  subagent = {
+                    ...subagent,
+                    runId: existing.runId,
+                    parentNodeId: existing.parentNodeId,
+                    providerThreadId: subagent.providerThreadId ?? existing.providerThreadId,
+                    title: subagent.title ?? existing.title,
+                    model: subagent.model ?? existing.model,
+                    ...(modelSelection === undefined ? {} : { modelSelection }),
+                    result: subagent.result ?? existing.result,
+                    startedAt: existing.startedAt,
+                    ...(keepCompleted
+                      ? { status: existing.status, completedAt: existing.completedAt }
+                      : {}),
+                  };
+                }
+              }
               return [
                 yield* makeDomainEvent(input, {
                   type: "subagent.updated",
-                  threadId: input.event.subagent.threadId,
-                  payload: input.event.subagent,
-                  runId: input.event.subagent.runId,
-                  nodeId: input.event.subagent.id,
+                  threadId: subagent.threadId,
+                  payload: subagent,
+                  runId: subagent.runId,
+                  nodeId: subagent.id,
                 }),
               ];
+            }
             case "message.updated":
               return [
                 yield* makeDomainEvent(input, {
@@ -850,17 +909,47 @@ export const layer: Layer.Layer<
                 toolItems.set(outputKey, items);
                 if (toolItems.size > 4096) toolItems.delete(toolItems.keys().next().value!);
               }
+              let turnItem = input.event.turnItem;
+              if (
+                turnItem.type === "subagent" &&
+                turnItem.origin === "provider_native" &&
+                turnItem.runId === null
+              ) {
+                const existing = yield* projections
+                  .getTurnItem({ threadId: turnItem.threadId, itemId: turnItem.id })
+                  .pipe(
+                    Effect.catchTags({
+                      ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
+                    }),
+                  );
+                if (existing !== null && existing.type === "subagent" && existing.runId !== null) {
+                  const keepCompleted =
+                    existing.status === "completed" && turnItem.status === "idle";
+                  turnItem = {
+                    ...turnItem,
+                    runId: existing.runId,
+                    nodeId: existing.nodeId,
+                    providerThreadId: turnItem.providerThreadId ?? existing.providerThreadId,
+                    providerTurnId: existing.providerTurnId,
+                    ordinal: existing.ordinal,
+                    title: turnItem.title ?? existing.title,
+                    result: turnItem.result ?? existing.result,
+                    startedAt: existing.startedAt,
+                    ...(keepCompleted
+                      ? { status: existing.status, completedAt: existing.completedAt }
+                      : {}),
+                  };
+                }
+              }
               return [
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
-                  threadId: input.event.turnItem.threadId,
+                  threadId: turnItem.threadId,
                   payload: capToolItemForStorage(
-                    boundFileChangeForStorage(
-                      stripUnservedToolOutputImageBytes(input.event.turnItem),
-                    ),
+                    boundFileChangeForStorage(stripUnservedToolOutputImageBytes(turnItem)),
                   ),
-                  runId: input.event.turnItem.runId,
-                  nodeId: input.event.turnItem.nodeId,
+                  runId: turnItem.runId,
+                  nodeId: turnItem.nodeId,
                 }),
               ];
             }

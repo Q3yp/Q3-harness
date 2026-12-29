@@ -309,4 +309,145 @@ it.layer(
       expect(yield* readChildren(runRootEarlierId, rolledBack)).toEqual([]);
     }),
   );
+
+  it.effect("resolves the owning root session through ancestors for runless L2+ children", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const now = yield* DateTime.now;
+      const { profile } = yield* resolveAntigravityInstanceDirectories(config.stateDir, instanceId);
+      const l2ThreadId = ThreadId.make("thread-l2");
+      const l2SubagentId = NodeId.make("subagent-l2");
+      const l1ChildRootNodeId = NodeId.make("node:l1-root");
+      const l2SessionId = "219be879-07b1-49e5-ac06-82541c411748";
+      const l3SessionId = "06f48d24-39bd-45b2-a3f4-b518b5b4866b";
+      const brainFile = (...segments: ReadonlyArray<string>) =>
+        `${profile}/antigravity-acp/brain/${segments.join("/")}`;
+      const fs = yield* Effect.promise(() => import("node:fs/promises"));
+      const path = yield* Effect.promise(() => import("node:path"));
+      const writeJson = async (segments: ReadonlyArray<string>, body: unknown) => {
+        const target = brainFile(...segments);
+        await fs.mkdir(path.dirname(target), { recursive: true });
+        await fs.writeFile(target, JSON.stringify(body), "utf8");
+      };
+      yield* Effect.promise(async () => {
+        await writeJson([ROOT, ".system_generated", "subagents", `${CHILD}.json`], {
+          conversationId: CHILD,
+          subagentDescriptor: { typeName: "self", role: "L1" },
+          state: "SUBAGENT_STATE_ALIVE",
+        });
+        await writeJson([CHILD, ".system_generated", "subagents", `${l2SessionId}.json`], {
+          conversationId: l2SessionId,
+          subagentDescriptor: { typeName: "self", role: "L2 Director" },
+          state: "SUBAGENT_STATE_ALIVE",
+        });
+        await writeJson([l2SessionId, ".system_generated", "messages", "launch.json"], {
+          id: "launch",
+          sender: CHILD,
+          recipient: l2SessionId,
+          timestamp: "2026-12-28T07:00:00Z",
+          content: "Direct scene",
+          sourceMetadata: {
+            tool: {
+              conversationId: CHILD,
+              toolCall: {
+                id: "call_l2",
+                name: "invoke_subagent",
+                argumentsJson: JSON.stringify({ Role: "L2 Director", Prompt: "Direct scene" }),
+              },
+            },
+          },
+        });
+        await writeJson([l2SessionId, ".system_generated", "subagents", `${l3SessionId}.json`], {
+          conversationId: l3SessionId,
+          subagentDescriptor: { typeName: "self", role: "L3 Producer" },
+          state: "SUBAGENT_STATE_ALIVE",
+        });
+        const transcriptPath = brainFile(
+          l2SessionId,
+          ".system_generated",
+          "logs",
+          "transcript.jsonl",
+        );
+        await fs.mkdir(path.dirname(transcriptPath), { recursive: true });
+        await fs.writeFile(
+          transcriptPath,
+          `${JSON.stringify({ step_index: 0, type: "SYSTEM_MESSAGE", status: "DONE", content: "Direct scene" })}\n${JSON.stringify({ step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", content: "Scene directed." })}\n`,
+          "utf8",
+        );
+      });
+
+      const runtime = ProviderReplayHarness.layerWithRegistry(
+        { name: "native-child-work-query-nested" },
+        ProviderAdapterRegistry.layerFromAdapters([]),
+        { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false },
+      );
+      const layer = Layer.mergeAll(
+        runtime,
+        NativeChildWorkQuery.layer.pipe(
+          Layer.provide(Layer.mergeAll(runtime, Layer.succeed(ServerConfig.ServerConfig, config))),
+        ),
+      );
+      const children = yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        yield* sink.write({
+          events: [
+            ...seedEvents(now, runOtherId, ROOT),
+            threadCreatedEvent(
+              "native-child:l2-thread",
+              makeThread(l2ThreadId, now, {
+                providerInstanceId: instanceId,
+                modelSelection,
+                createdBy: "agent",
+                creationSource: "provider",
+                lineage: {
+                  parentThreadId: childThreadId,
+                  relationshipToParent: "subagent",
+                  rootThreadId: parentThreadId,
+                },
+                forkedFrom: { type: "node", nodeId: l2SubagentId },
+              }),
+              now,
+            ),
+            {
+              id: EventId.make("native-child:subagent-l2"),
+              type: "subagent.updated",
+              threadId: childThreadId,
+              nodeId: l2SubagentId,
+              occurredAt: now,
+              payload: {
+                id: l2SubagentId,
+                threadId: childThreadId,
+                runId: null,
+                parentNodeId: l1ChildRootNodeId,
+                origin: "provider_native",
+                createdBy: "agent",
+                driver,
+                providerInstanceId: instanceId,
+                providerThreadId: null,
+                childThreadId: l2ThreadId,
+                nativeTaskRef: {
+                  driver,
+                  nativeId: `${CHILD}:call_l2`,
+                  strength: "strong",
+                },
+                title: "L2 Director",
+                prompt: "Direct scene",
+                model: null,
+                status: "idle",
+                result: null,
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+              },
+            },
+          ],
+        });
+        const query = yield* NativeChildWorkQuery.NativeChildWorkQuery;
+        return (yield* query.getNativeChildWork({ threadId: l2ThreadId })).children;
+      }).pipe(Effect.provide(layer));
+
+      expect(children.map((child) => child.conversationId)).toEqual([l2SessionId]);
+      expect(children[0]?.steps?.[0]?.text).toBe("Scene directed.");
+    }),
+  );
 });

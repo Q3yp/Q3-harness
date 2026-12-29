@@ -593,6 +593,26 @@ export const layer: Layer.Layer<
                 }).pipe(Effect.as(0)),
               ),
             ),
+        resolvePersistedSubagentTaskId: (query: {
+          readonly threadId: ThreadId;
+          readonly providerThreadId: OrchestrationV2ProviderThread["id"];
+        }) =>
+          projectionStore.getThreadRecords(query.threadId, ["subagents"]).pipe(
+            Effect.map(
+              (records) =>
+                records.subagents.find(
+                  (candidate) =>
+                    candidate.origin === "provider_native" &&
+                    candidate.providerThreadId === query.providerThreadId,
+                )?.nativeTaskRef?.nativeId ?? undefined,
+            ),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Failed to read stored subagent task identity.", {
+                threadId: query.threadId,
+                cause,
+              }).pipe(Effect.as(undefined)),
+            ),
+          ),
         shouldStartProviderTurn: () => isCurrentAttemptInStatus("running"),
         shouldFinalizeRun: () => isCurrentAttemptIn(["starting", "running"]),
         hasUnpairedRunInterruptRequest: () =>
@@ -3974,6 +3994,7 @@ export const layer: Layer.Layer<
             sameNativeThread &&
             !acceptedAttempts.some((source) => source.nativeThreadId !== undefined)),
         readLatestProviderTurnOrdinal: runControls.readLatestProviderTurnOrdinal,
+        resolvePersistedSubagentTaskId: runControls.resolvePersistedSubagentTaskId,
         shouldStartProviderTurn: runControls.shouldStartProviderTurn,
         shouldFinalizeRun: runControls.shouldFinalizeRun,
         hasUnpairedRunInterruptRequest: runControls.hasUnpairedRunInterruptRequest,

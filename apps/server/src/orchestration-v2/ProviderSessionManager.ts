@@ -3906,14 +3906,23 @@ export const layerWithOptions = (
                       const current = (yield* Ref.get(sessions)).get(
                         sessionKey(entry.runtime.providerSessionId),
                       );
+                      if (current?.runtime !== entry.runtime) return;
                       if (
-                        current?.runtime !== entry.runtime ||
-                        ((event.type === "provider_thread.updated" ||
+                        (event.type === "provider_thread.updated" ||
                           event.type === "subagent.updated" ||
                           (event.type === "turn_item.updated" && event.sessionScoped === true)) &&
-                          !current.attachedThreadIds.has(threadId))
-                      )
-                        return;
+                        !current.attachedThreadIds.has(threadId)
+                      ) {
+                        const descendant = yield* projectionStore
+                          .findThread(threadId)
+                          .pipe(Effect.orElseSucceed(() => null));
+                        if (
+                          descendant === null ||
+                          !current.attachedThreadIds.has(descendant.lineage.rootThreadId)
+                        ) {
+                          return;
+                        }
+                      }
                       yield* providerEventIngestor
                         .ingestNormalized({
                           providerSessionId: entry.runtime.providerSessionId,

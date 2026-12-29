@@ -49,6 +49,7 @@ import {
   readAntigravityPendingReply,
   readAntigravityPromptBackgroundActivity,
   readAntigravitySubagentTranscript,
+  readAntigravitySubagentTree,
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
 import { antigravitySessionBelongsToOtherWorkspace } from "../../provider/acp/AntigravitySessionFiles.ts";
@@ -644,6 +645,7 @@ export function makeAntigravityAcpAdapterFlavor(
             childSessionIds,
             parkedChildrenOnly,
             parkedTaskIds,
+            reconcileToken,
           }) =>
             readAntigravityChildrenAtWork({
               profileDirectory,
@@ -652,10 +654,21 @@ export function makeAntigravityAcpAdapterFlavor(
               ...(childSessionIds === undefined ? {} : { childSessionIds }),
               ...(parkedChildrenOnly === undefined ? {} : { parkedChildrenOnly }),
               ...(parkedTaskIds === undefined ? {} : { parkedTaskIds }),
+              ...(reconcileToken === undefined ? {} : { reconcileToken }),
             }),
           toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
-          outlivingSubagentsAtWork: ({ sessionId }) =>
-            readAntigravityDetachedChildrenAtWork({ profileDirectory, rootSessionId: sessionId }),
+          outlivingSubagentsAtWork: ({ sessionId, includeSettled, reconcileToken }) =>
+            includeSettled === true
+              ? readAntigravitySubagentTree({
+                  profileDirectory,
+                  rootSessionId: sessionId,
+                  ...(reconcileToken === undefined ? {} : { reconcileToken }),
+                })
+              : readAntigravityDetachedChildrenAtWork({
+                  profileDirectory,
+                  rootSessionId: sessionId,
+                  ...(reconcileToken === undefined ? {} : { reconcileToken }),
+                }),
           readSubagentTranscript: Effect.fn("AntigravityAdapter.readSubagentTranscript")(
             function* ({ sessionId, ...input }) {
               const transcript = yield* readAntigravitySubagentTranscript({

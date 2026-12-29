@@ -56,7 +56,6 @@ const make = Effect.gen(function* () {
       if (
         subagent?.driver !== "antigravity" ||
         subagent.origin !== "provider_native" ||
-        subagent.runId === null ||
         !nativeTaskId
       ) {
         return NO_CHILDREN;
@@ -68,14 +67,62 @@ const make = Effect.gen(function* () {
           candidate.origin === "provider_native" &&
           candidate.providerInstanceId === subagent.providerInstanceId,
       );
-      const { runs, providerThreads } = yield* threads.getThreadRecords(
-        parentThreadId,
+
+      // Runless L2+ subagents inherit their owning native session from the root ancestor thread.
+      let ownerThreadId = parentThreadId;
+      let ownerRunId = subagent.runId;
+      const visited = new Set([thread.id, parentThreadId]);
+      while (ownerRunId === null) {
+        const { thread: ancestor } = yield* threads.getThreadRecords(ownerThreadId, []);
+        const nextParentId = ancestor.lineage.parentThreadId;
+        if (
+          !isProviderNativeSubagentThread(ancestor) ||
+          nextParentId === null ||
+          ancestor.forkedFrom?.type !== "node" ||
+          visited.has(nextParentId)
+        ) {
+          break;
+        }
+        visited.add(nextParentId);
+        const ancestorNodeId = ancestor.forkedFrom.nodeId;
+        const { subagents: ancestorSubagents } = yield* threads.getThreadRecords(nextParentId, [
+          "subagents",
+        ]);
+        const ancestorSubagent = ancestorSubagents.find(
+          (candidate) => candidate.id === ancestorNodeId && candidate.childThreadId === ancestor.id,
+        );
+        if (
+          ancestorSubagent?.driver !== "antigravity" ||
+          ancestorSubagent.origin !== "provider_native" ||
+          ancestorSubagent.providerInstanceId !== subagent.providerInstanceId
+        ) {
+          return NO_CHILDREN;
+        }
+        ownerThreadId = nextParentId;
+        ownerRunId = ancestorSubagent.runId;
+      }
+
+      const ownerRecords = yield* threads.getThreadRecords(
+        ownerThreadId,
         ["runs", "providerThreads"],
-        { runIds: [subagent.runId, ...others.flatMap((other) => other.runId ?? [])] },
+        ownerRunId === null
+          ? undefined
+          : {
+              runIds: [
+                ownerRunId,
+                ...(ownerThreadId === parentThreadId
+                  ? others.flatMap((other) => other.runId ?? [])
+                  : []),
+              ],
+            },
       );
-      const { attempts } = yield* threads.getThreadRecords(parentThreadId, ["attempts"], {
-        attemptIds: runs.flatMap((run) => run.activeAttemptId ?? []),
-      });
+      const { thread: ownerThread, runs, providerThreads } = ownerRecords;
+      const { attempts } =
+        runs.length === 0
+          ? { attempts: [] }
+          : yield* threads.getThreadRecords(ownerThreadId, ["attempts"], {
+              attemptIds: runs.flatMap((run) => run.activeAttemptId ?? []),
+            });
       const providerThreadOf = (runId: string | null) => {
         const providerThreadId = runs.find((run) => run.id === runId)?.providerThreadId;
         return providerThreads.find((candidate) => candidate.id === providerThreadId);
@@ -88,8 +135,21 @@ const make = Effect.gen(function* () {
           providerThreadOf(runId)?.nativeThreadRef?.nativeId
         );
       };
-      const providerThread = providerThreadOf(subagent.runId);
-      const rootSessionId = sessionOf(subagent.runId);
+      const providerThread =
+        ownerRunId !== null
+          ? providerThreadOf(ownerRunId)
+          : (providerThreads.find(
+              (candidate) =>
+                candidate.id === ownerThread.activeProviderThreadId &&
+                candidate.providerInstanceId === subagent.providerInstanceId,
+            ) ??
+            providerThreads.find(
+              (candidate) =>
+                candidate.providerInstanceId === subagent.providerInstanceId &&
+                candidate.nativeThreadRef?.nativeId !== undefined,
+            ));
+      const rootSessionId =
+        ownerRunId !== null ? sessionOf(ownerRunId) : providerThread?.nativeThreadRef?.nativeId;
       if (!rootSessionId || providerThread?.providerInstanceId !== subagent.providerInstanceId) {
         return NO_CHILDREN;
       }
@@ -108,7 +168,11 @@ const make = Effect.gen(function* () {
         // Only batches from the same agent session can share its records.
         siblings: others.flatMap((other) => {
           const id = other.nativeTaskRef?.nativeId;
-          return id && sessionOf(other.runId) === rootSessionId
+          const sameSession =
+            ownerThreadId !== parentThreadId ||
+            (ownerRunId === null && other.runId === null) ||
+            sessionOf(other.runId) === rootSessionId;
+          return id && sameSession
             ? [{ nativeTaskId: id, title: other.title, prompt: other.prompt }]
             : [];
         }),

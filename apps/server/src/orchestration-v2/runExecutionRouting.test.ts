@@ -715,4 +715,148 @@ describe("RunExecutionService provider event routing", () => {
       { id: TurnItemId.make("turn-item:selection:cancelled"), runId: cancelled.id },
     ]);
   });
+
+  it("adopts runless nested subagents on wake, evicts descendants on handoff, and routes settled root rehydration", () => {
+    const run2 = identityFor("nested-wake", "2");
+    const run3 = RunId.make("run:nested-wake:3");
+    const root = run2.threadId;
+    const rootTurnId = ProviderTurnId.make("provider-turn:nested-wake:2");
+    const l1 = ThreadId.make("thread:nested-wake:l1");
+    const l2 = ThreadId.make("thread:nested-wake:l2");
+    const l3 = ThreadId.make("thread:nested-wake:l3");
+
+    const l1Wake = subagentUpdated(
+      subagent({ threadId: root, runId: run2.runId, childThreadId: l1 }),
+    );
+    const l2Wake = subagentUpdated({
+      ...subagent({ threadId: l1, runId: run2.runId, childThreadId: l2 }),
+      runId: null,
+    });
+    const l3Wake = subagentUpdated({
+      ...subagent({ threadId: l2, runId: run2.runId, childThreadId: l3 }),
+      runId: null,
+    });
+
+    const initial = makeProviderEventRoutingState({ identity: run2, providerTurnId: rootTurnId });
+    const [l1Ok, afterL1] = route(l1Wake, run2, initial);
+    const [l2Ok, afterL2] = route(l2Wake, run2, afterL1);
+    const [l3Ok, afterL3] = route(l3Wake, run2, afterL2);
+    assert.isTrue(l1Ok);
+    assert.isTrue(l2Ok);
+    assert.isTrue(l3Ok);
+    assert.isTrue(accepts(assistantMessage(l2, null), run2, afterL3));
+    assert.isTrue(accepts(assistantMessage(l3, null), run2, afterL3));
+
+    const providerThreadUpdated = (id: ProviderThreadId, appThreadId: ThreadId): Event => ({
+      type: "provider_thread.updated",
+      driver,
+      providerThread: {
+        id,
+        providerInstanceId,
+        appThreadId,
+        ownerNodeId: null,
+        providerSessionId: null,
+        driver,
+        nativeThreadRef: null,
+        nativeConversationHeadRef: null,
+        firstRunOrdinal: null,
+        lastRunOrdinal: null,
+        handoffIds: [],
+        forkedFrom: null,
+        status: "idle",
+        createdAt: at,
+        updatedAt: at,
+      },
+    });
+    const l2ProviderThread = ProviderThreadId.make("provider-thread:nested-wake:l2");
+    const l3ProviderThread = ProviderThreadId.make("provider-thread:nested-wake:l3");
+    const l3ProviderTurn = ProviderTurnId.make("provider-turn:nested-wake:l3");
+    const [, withL2Pt] = route(providerThreadUpdated(l2ProviderThread, l2), run2, afterL3);
+    const [, withL3Pt] = route(providerThreadUpdated(l3ProviderThread, l3), run2, withL2Pt);
+    const [l3TurnOk, withL3Turn] = route(
+      providerTurn({
+        id: l3ProviderTurn,
+        providerThreadId: l3ProviderThread,
+        runAttemptId: null,
+        status: "running",
+        threadId: l3,
+      }),
+      run2,
+      withL3Pt,
+    );
+    assert.isTrue(l3TurnOk);
+
+    const filter = makeProviderSnapshotFilter(run2, [], rootTurnId);
+    assert.isTrue(filter(l1Wake));
+    assert.isTrue(filter(l2Wake));
+    assert.isTrue(filter(assistantMessage(l2, null)));
+    assert.isTrue(filter(l3Wake));
+    assert.isTrue(filter(assistantMessage(l3, null)));
+
+    // Moving L1 to a newer run evicts L1 and its nested descendants' threads, provider threads, and turns.
+    const [movedOk, afterEvict] = route(
+      subagentUpdated(subagent({ threadId: root, runId: run3, childThreadId: l1 })),
+      run2,
+      withL3Turn,
+    );
+    assert.isFalse(movedOk);
+    assert.isFalse(accepts(assistantMessage(l1, null), run2, afterEvict));
+    assert.isFalse(accepts(assistantMessage(l2, null), run2, afterEvict));
+    assert.isFalse(accepts(assistantMessage(l3, null), run2, afterEvict));
+    assert.isFalse(afterEvict.ownedProviderThreadIds.has(l2ProviderThread));
+    assert.isFalse(afterEvict.ownedProviderThreadIds.has(l3ProviderThread));
+    assert.isFalse(afterEvict.ownedProviderTurns.has(l3ProviderTurn));
+
+    // Settled root L1 rehydration (runId: null) routes while root turn is active, not after it ends.
+    const settledL1 = ThreadId.make("thread:nested-wake:settled-l1");
+    const settledSubagent = subagentUpdated({
+      ...subagent({ threadId: root, runId: run2.runId, childThreadId: settledL1 }),
+      runId: null,
+      status: "idle",
+    });
+    const settledNode: Event = {
+      type: "node.updated",
+      driver,
+      node: {
+        id: NodeId.make("node:nested-wake:settled-l1"),
+        threadId: root,
+        runId: null,
+        parentNodeId: NodeId.make("node:root"),
+        rootNodeId: NodeId.make("node:root"),
+        kind: "subagent",
+        status: "idle",
+        countsForRun: false,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        runtimeRequestId: null,
+        checkpointScopeId: null,
+        startedAt: at,
+        completedAt: at,
+      },
+    };
+    const settledItem: Event = {
+      type: "turn_item.updated",
+      driver,
+      turnItem: {
+        ...subagentItem({
+          id: TurnItemId.make("turn-item:nested-wake:settled-l1"),
+          threadId: root,
+          runId: run2.runId,
+          status: "idle",
+        }),
+        runId: null,
+      },
+    };
+    const [rehydratedOk, afterRehydrated] = route(settledSubagent, run2, initial);
+    assert.isTrue(rehydratedOk);
+    assert.isTrue(accepts(settledNode, run2, afterRehydrated));
+    assert.isTrue(accepts(settledItem, run2, afterRehydrated));
+    assert.isTrue(accepts(assistantMessage(settledL1, null), run2, afterRehydrated));
+
+    const ended = route(rootTerminal(run2, rootTurnId), run2, initial)[1];
+    assert.isFalse(accepts(settledSubagent, run2, ended));
+    assert.isFalse(accepts(settledNode, run2, ended));
+    assert.isFalse(accepts(settledItem, run2, ended));
+  });
 });

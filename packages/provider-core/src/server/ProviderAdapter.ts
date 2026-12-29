@@ -806,6 +806,11 @@ export interface ProviderAdapterTurnInput {
     readonly threadId: ThreadId;
     readonly providerThreadId: ProviderThreadId;
   }) => Effect.Effect<number>;
+  /** Persisted native task ID for a previously projected child provider thread on this thread. */
+  readonly resolvePersistedSubagentTaskId?: (input: {
+    readonly threadId: ThreadId;
+    readonly providerThreadId: ProviderThreadId;
+  }) => Effect.Effect<string | undefined>;
 }
 
 export type ProviderAdapterResumeTurnInput = Omit<

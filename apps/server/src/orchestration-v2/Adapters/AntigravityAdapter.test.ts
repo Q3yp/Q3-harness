@@ -4196,6 +4196,685 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect(
+    "projects 3-level nested subagents with true parent-child lineage, live transcripts, outliving settlement, and send_message wake without duplicate registration",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-ag-nested-3lvl-");
+        const l1Id = "27c93034-0d11-412b-8901-2dbbbf098c51";
+        const l2Id = "219be879-07b1-49e5-ac06-82541c411748";
+        const l3Id = "06f48d24-39bd-45b2-a3f4-b518b5b4866b";
+        const seedNested = (
+          parentId: string,
+          childId: string,
+          callId: string,
+          role: string,
+          prompt: string,
+          timestamp: string,
+        ) =>
+          Effect.all([
+            profile.writeJson(parentId, "subagents", `${childId}.json`, {
+              conversationId: childId,
+              subagentDescriptor: { typeName: "self", role },
+              state: "SUBAGENT_STATE_ALIVE",
+            }),
+            profile.writeJson(childId, "messages", "launch.json", {
+              id: "launch",
+              sender: parentId,
+              recipient: childId,
+              timestamp,
+              content: prompt,
+              sourceMetadata: {
+                tool: {
+                  conversationId: parentId,
+                  toolCall: {
+                    id: callId,
+                    name: "invoke_subagent",
+                    argumentsJson: JSON.stringify({ Role: role, Prompt: prompt }),
+                  },
+                },
+              },
+            }),
+          ]);
+
+        yield* seedNested(
+          SESSION_ID,
+          l1Id,
+          "call_research",
+          "Lead Screenwriter A",
+          "Draft scene outline and delegate direction.",
+          "2026-12-28T07:00:00Z",
+        );
+        yield* seedNested(
+          l1Id,
+          l2Id,
+          "call_l2_director",
+          "Film Director",
+          "Direct visual breakdown and delegate previs.",
+          "2026-12-28T07:00:02Z",
+        );
+        yield* seedNested(
+          l2Id,
+          l3Id,
+          "call_l3_previs",
+          "3D Previs Producer",
+          "Build 3D camera blocking.",
+          "2026-12-28T07:00:04Z",
+        );
+        yield* profile.writeTranscript(l1Id, [
+          tStep(0, "SYSTEM_MESSAGE", "Draft scene outline and delegate direction."),
+          tStep(1, "PLANNER_RESPONSE", undefined, {
+            model: "gemini-4-neon-high",
+            thinking: "Launching Film Director.",
+            tool_calls: [
+              {
+                name: "invoke_subagent",
+                args: {
+                  Role: '"Film Director"',
+                  Prompt: '"Direct visual breakdown and delegate previs."',
+                },
+              },
+            ],
+          }),
+          tStep(2, "GENERIC", "Subagent launched."),
+          tStep(3, "PLANNER_RESPONSE", "Screenplay outline ready."),
+        ]);
+        yield* profile.writeTranscript(l2Id, [
+          tStep(0, "SYSTEM_MESSAGE", "Direct visual breakdown and delegate previs."),
+          tStep(1, "PLANNER_RESPONSE", undefined, {
+            model: "gemini-4-neon-high",
+            thinking: "Delegating to 3D Previs Producer.",
+            tool_calls: [
+              {
+                name: "invoke_subagent",
+                args: {
+                  Role: '"3D Previs Producer"',
+                  Prompt: '"Build 3D camera blocking."',
+                },
+              },
+            ],
+          }),
+          tStep(2, "GENERIC", "Subagent launched."),
+        ]);
+        yield* profile.writeTranscript(l3Id, [
+          tStep(0, "SYSTEM_MESSAGE", "Build 3D camera blocking."),
+          tStep(1, "PLANNER_RESPONSE", undefined, {
+            model: "gemini-4-neon-high",
+            thinking: "Checking camera rig.",
+            tool_calls: [{ name: "read_file", args: { Path: '"/project/rig.json"' } }],
+          }),
+          tStep(2, "GENERIC", '{"fov":35}'),
+        ]);
+
+        const agy = yield* openRunningCommand(
+          {},
+          {
+            profileDirectory: profile.dir,
+            detachedChild: true,
+            onFollowUpPrompt: ({ send }) =>
+              Effect.gen(function* () {
+                yield* send(
+                  u.tc("call_wake_l2", "Run send_message", "other", "completed", {
+                    Recipient: l2Id,
+                    Message: "Revise shot 2 framing.",
+                  }),
+                );
+                yield* send(u.msg("Sent revision request to Film Director."));
+                yield* send(AGY_USAGE);
+                return END_TURN;
+              }),
+          },
+        );
+
+        const turn1 = yield* agy.thread.startTurn("Kick off screenplay pipeline");
+        yield* Queue.take(agy.promptSettledWithBackgroundWork);
+        yield* TestClock.adjust("1 second");
+
+        const createdThreads = agy.harness.eventsOf("app_thread.created").map((e) => e.appThread);
+        const byTitle = (title: string) =>
+          createdThreads.findLast((thread) => thread.title === title);
+        const l1Thread = byTitle("Lead Screenwriter A") ?? byTitle("Researcher");
+        const l2Thread = byTitle("Film Director");
+        const l3Thread = byTitle("3D Previs Producer");
+        assert.isDefined(l1Thread);
+        assert.isDefined(l2Thread);
+        assert.isDefined(l3Thread);
+
+        // True direct parent-child lineage across all 3 levels.
+        assert.equal(l1Thread!.lineage.parentThreadId, agy.threadId);
+        assert.equal(l1Thread!.lineage.rootThreadId, agy.threadId);
+        assert.equal(l2Thread!.lineage.parentThreadId, l1Thread!.id);
+        assert.equal(l2Thread!.lineage.rootThreadId, agy.threadId);
+        assert.equal(l3Thread!.lineage.parentThreadId, l2Thread!.id);
+        assert.equal(l3Thread!.lineage.rootThreadId, agy.threadId);
+
+        const latestSubagentFor = (childThreadId: ThreadId) =>
+          agy.harness
+            .eventsOf("subagent.updated")
+            .findLast((e) => e.subagent.childThreadId === childThreadId)?.subagent;
+        const l1Sub = latestSubagentFor(l1Thread!.id);
+        const l2Sub = latestSubagentFor(l2Thread!.id);
+        const l3Sub = latestSubagentFor(l3Thread!.id);
+        assert.equal(l1Sub?.threadId, agy.threadId);
+        assert.equal(l2Sub?.threadId, l1Thread!.id);
+        assert.equal(l2Sub?.runId, null);
+        assert.equal(l3Sub?.threadId, l2Thread!.id);
+        assert.equal(l3Sub?.runId, null);
+
+        // Nested subagent parentNodeId points to its direct parent's root_turn node.
+        const rootNodeOf = (threadId: ThreadId) =>
+          agy.harness
+            .eventsOf("node.updated")
+            .find((e) => e.node.threadId === threadId && e.node.kind === "root_turn")?.node.id;
+        assert.equal(l2Sub?.parentNodeId, rootNodeOf(l1Thread!.id));
+        assert.equal(l3Sub?.parentNodeId, rootNodeOf(l2Thread!.id));
+
+        // L1 and L2 timelines project subagent cards instead of raw invoke_subagent dynamic_tools.
+        const l1Items = agy.harness.turnItems().filter((i) => i.threadId === l1Thread!.id);
+        const l2Items = agy.harness.turnItems().filter((i) => i.threadId === l2Thread!.id);
+        const l3Items = agy.harness.turnItems().filter((i) => i.threadId === l3Thread!.id);
+        assert.isTrue(
+          l1Items.some((i) => i.type === "subagent" && i.childThreadId === l2Thread!.id),
+        );
+        assert.isFalse(
+          l1Items.some((i) => i.type === "dynamic_tool" && i.toolName === "invoke_subagent"),
+        );
+        assert.isTrue(
+          l2Items.some((i) => i.type === "subagent" && i.childThreadId === l3Thread!.id),
+        );
+        assert.isFalse(
+          l2Items.some((i) => i.type === "dynamic_tool" && i.toolName === "invoke_subagent"),
+        );
+        assert.isTrue(l3Items.some((i) => i.type === "dynamic_tool" && i.toolName === "Read"));
+
+        // L1 and L2 report interim updates while L3 is still working: none of L1/L2/L3 may settle yet.
+        yield* profile.writeJson(SESSION_ID, "messages", "l1-interim.json", {
+          id: "l1-interim",
+          sender: l1Id,
+          recipient: SESSION_ID,
+          timestamp: "2026-12-28T07:01:00Z",
+          content: "Interim status from L1",
+        });
+        yield* profile.writeJson(l1Id, "messages", "l2-interim.json", {
+          id: "l2-interim",
+          sender: l2Id,
+          recipient: l1Id,
+          timestamp: "2026-12-28T07:01:05Z",
+          content: "Interim status from L2",
+        });
+        yield* TestClock.adjust("5 seconds");
+        assert.equal(latestSubagentFor(l1Thread!.id)?.status, "running");
+        assert.equal(latestSubagentFor(l2Thread!.id)?.status, "running");
+        assert.equal(latestSubagentFor(l3Thread!.id)?.status, "running");
+
+        // L3 finishes -> L3 settles to idle; L1 and L2 also settle because their interim reports are now final.
+        yield* profile.writeTranscript(l3Id, [
+          tStep(0, "SYSTEM_MESSAGE", "Build 3D camera blocking."),
+          tStep(1, "PLANNER_RESPONSE", undefined, {
+            model: "gemini-4-neon-high",
+            thinking: "Checking camera rig.",
+            tool_calls: [{ name: "read_file", args: { Path: '"/project/rig.json"' } }],
+          }),
+          tStep(2, "GENERIC", '{"fov":35}'),
+          tStep(3, "PLANNER_RESPONSE", "3D camera blocking complete."),
+        ]);
+        yield* Queue.clear(agy.scheduledFinalizes);
+        yield* profile.writeJson(l2Id, "messages", "l3-done.json", {
+          id: "l3-done",
+          sender: l3Id,
+          recipient: l2Id,
+          timestamp: "2026-12-28T07:02:00Z",
+          content: "3D camera blocking complete.",
+        });
+        yield* TestClock.adjust("5 seconds");
+        assert.equal(yield* Queue.take(agy.scheduledFinalizes), "3000 millis");
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+        assert.equal(latestSubagentFor(l3Thread!.id)?.status, "idle");
+        assert.equal(latestSubagentFor(l3Thread!.id)?.result, "3D camera blocking complete.");
+        assert.equal(latestSubagentFor(l2Thread!.id)?.status, "idle");
+        assert.equal(latestSubagentFor(l1Thread!.id)?.status, "idle");
+
+        // Turn 2: Root wakes L2 via send_message -> L2 (and ancestor L1) wake to running on the
+        // SAME childThreadId with zero duplicate registration and intact parent lineage.
+        yield* Queue.clear(agy.scheduledFinalizes);
+        yield* Queue.clear(agy.promptSettledWithBackgroundWork);
+        yield* profile.writeJson(l2Id, "messages", "wake-l2.json", {
+          id: "wake-l2",
+          sender: SESSION_ID,
+          recipient: l2Id,
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-28T07:03:00Z",
+          content: "Revise shot 2 framing.",
+        });
+        const turn2 = yield* agy.thread.startTurn("Revise shot 2");
+        yield* Queue.take(agy.promptSettledWithBackgroundWork);
+        const l2Woken = latestSubagentFor(l2Thread!.id);
+        assert.equal(l2Woken?.status, "running");
+        assert.equal(l2Woken?.threadId, l1Thread!.id);
+        assert.equal(l2Woken?.runId, null);
+        assert.equal(l2Woken?.parentNodeId, rootNodeOf(l1Thread!.id));
+        assert.equal(latestSubagentFor(l1Thread!.id)?.status, "running");
+
+        // L2 writes its Turn-2 reply and reports -> both settle; no duplicate child threads were created.
+        yield* profile.writeTranscript(l2Id, [
+          tStep(0, "SYSTEM_MESSAGE", "Direct visual breakdown and delegate previs."),
+          tStep(1, "PLANNER_RESPONSE", undefined, {
+            model: "gemini-4-neon-high",
+            thinking: "Delegating to 3D Previs Producer.",
+            tool_calls: [
+              {
+                name: "invoke_subagent",
+                args: {
+                  Role: '"3D Previs Producer"',
+                  Prompt: '"Build 3D camera blocking."',
+                },
+              },
+            ],
+          }),
+          tStep(2, "GENERIC", "Subagent launched."),
+          tStep(
+            3,
+            "SYSTEM_MESSAGE",
+            `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-28T07:03:00Z sender=${SESSION_ID} priority=MESSAGE_PRIORITY_HIGH content=Revise shot 2 framing.\n</SYSTEM_MESSAGE>`,
+          ),
+          tStep(4, "PLANNER_RESPONSE", "Updated shot 2 framing to 50mm lens."),
+        ]);
+        yield* profile.writeJson(l1Id, "messages", "l2-revised.json", {
+          id: "l2-revised",
+          sender: l2Id,
+          recipient: l1Id,
+          timestamp: "2026-12-28T07:04:00Z",
+          content: "Updated shot 2 framing to 50mm lens.",
+        });
+        yield* TestClock.adjust("5 seconds");
+        assert.equal(yield* Queue.take(agy.scheduledFinalizes), "3000 millis");
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* turn2.awaitTerminal()).status, "completed");
+        assert.equal(latestSubagentFor(l2Thread!.id)?.status, "idle");
+        assert.equal(
+          latestSubagentFor(l2Thread!.id)?.result,
+          "Updated shot 2 framing to 50mm lens.",
+        );
+        assert.equal(latestSubagentFor(l1Thread!.id)?.status, "idle");
+        // S6: waking only L2 preserves L1's own Turn 1 result instead of wiping it.
+        assert.equal(latestSubagentFor(l1Thread!.id)?.result, "Screenplay outline ready.");
+
+        const distinctChildThreads = new Set(
+          agy.harness.eventsOf("app_thread.created").map((e) => e.appThread.id),
+        );
+        assert.equal(distinctChildThreads.size, 3);
+        // S8: model discovery never re-emits a non-createOnly app_thread.created that could clobber titles.
+        assert.lengthOf(
+          agy.harness
+            .eventsOf("app_thread.created")
+            .filter((e) => e.appThread.id === l2Thread!.id && e.createOnly !== true),
+          1,
+        );
+        // S1: Turn 2 re-establishes routing ownership parent-first (L1 before L2) via createOnly handshakes.
+        const turn2CreateOnlyIds = agy.harness
+          .eventsOf("app_thread.created")
+          .filter((e) => e.createOnly === true)
+          .map((e) => e.appThread.id);
+        assert.deepEqual(turn2CreateOnlyIds, [l1Thread!.id, l2Thread!.id]);
+
+        // S4: a previously idle tracked L2 wakes and reports idle BEFORE its closing reply flushes
+        // to transcript.jsonl -> trailing drain captures the delayed reply without duplicate threads.
+        yield* profile.writeJson(l2Id, "messages", "fast-wake.json", {
+          id: "fast-wake",
+          sender: SESSION_ID,
+          recipient: l2Id,
+          timestamp: "2026-12-28T07:05:00Z",
+          priority: "MESSAGE_PRIORITY_HIGH",
+          content: "Quick color grade tweak.",
+        });
+        yield* profile.writeJson(l1Id, "messages", "l2-fast-done.json", {
+          id: "l2-fast-done",
+          sender: l2Id,
+          recipient: l1Id,
+          timestamp: "2026-12-28T07:05:05Z",
+          content: "Applied warm film LUT to shot 2.",
+        });
+
+        const turn3 = yield* agy.thread.startTurn("Check fast wake reply");
+        assert.equal((yield* turn3.awaitTerminal()).status, "completed");
+        // Delayed closing reply flushes after the idle report; trailing drain picks it up.
+        yield* profile.writeTranscript(l2Id, [
+          tStep(0, "SYSTEM_MESSAGE", "Direct visual breakdown and delegate previs."),
+          tStep(1, "PLANNER_RESPONSE", undefined, {
+            model: "gemini-4-neon-high",
+            thinking: "Delegating to 3D Previs Producer.",
+            tool_calls: [
+              {
+                name: "invoke_subagent",
+                args: {
+                  Role: '"3D Previs Producer"',
+                  Prompt: '"Build 3D camera blocking."',
+                },
+              },
+            ],
+          }),
+          tStep(2, "GENERIC", "Subagent launched."),
+          tStep(
+            3,
+            "SYSTEM_MESSAGE",
+            `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-28T07:03:00Z sender=${SESSION_ID} priority=MESSAGE_PRIORITY_HIGH content=Revise shot 2 framing.\n</SYSTEM_MESSAGE>`,
+          ),
+          tStep(4, "PLANNER_RESPONSE", "Updated shot 2 framing to 50mm lens."),
+          tStep(
+            5,
+            "SYSTEM_MESSAGE",
+            `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-28T07:05:00Z sender=${SESSION_ID} priority=MESSAGE_PRIORITY_HIGH content=Quick color grade tweak.\n</SYSTEM_MESSAGE>`,
+          ),
+          tStep(6, "PLANNER_RESPONSE", "Applied warm film LUT to shot 2."),
+        ]);
+        yield* TestClock.adjust("1 second");
+        yield* agy.harness.awaitEventOf(
+          "subagent.updated",
+          (e) =>
+            e.subagent.childThreadId === l2Thread!.id &&
+            e.subagent.result === "Applied warm film LUT to shot 2.",
+          "delayed L2 trailing drain reply",
+        );
+        assert.equal(latestSubagentFor(l2Thread!.id)?.status, "idle");
+        assert.equal(latestSubagentFor(l2Thread!.id)?.result, "Applied warm film LUT to shot 2.");
+        assert.equal(latestSubagentFor(l1Thread!.id)?.result, "Screenplay outline ready.");
+        assert.equal(
+          new Set(agy.harness.eventsOf("app_thread.created").map((e) => e.appThread.id)).size,
+          3,
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "cascades Stop interruption and disk kill across all nested subagent levels without leaving orphan running nodes",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-ag-nested-stop-");
+        const l1Id = "27c93034-0d11-412b-8901-2dbbbf098c52";
+        const l2Id = "219be879-07b1-49e5-ac06-82541c411749";
+        const l3Id = "06f48d24-39bd-45b2-a3f4-b518b5b4866c";
+        const seedLevel = (parentId: string, childId: string, callId: string, role: string) =>
+          Effect.all([
+            profile.writeJson(parentId, "subagents", `${childId}.json`, {
+              conversationId: childId,
+              subagentDescriptor: { typeName: "self", role },
+              state: "SUBAGENT_STATE_ALIVE",
+            }),
+            profile.writeJson(childId, "messages", "launch.json", {
+              id: "launch",
+              sender: parentId,
+              recipient: childId,
+              timestamp: "2026-12-28T07:00:00Z",
+              content: `Work as ${role}`,
+              sourceMetadata: {
+                tool: {
+                  conversationId: parentId,
+                  toolCall: {
+                    id: callId,
+                    name: "invoke_subagent",
+                    argumentsJson: JSON.stringify({ Role: role, Prompt: `Work as ${role}` }),
+                  },
+                },
+              },
+            }),
+          ]);
+        yield* seedLevel(SESSION_ID, l1Id, "call_research", "L1 Coordinator");
+        yield* seedLevel(l1Id, l2Id, "call_l2", "L2 Director");
+        yield* seedLevel(l2Id, l3Id, "call_l3", "L3 Producer");
+        yield* profile.writeTranscript(l3Id, [
+          tStep(0, "SYSTEM_MESSAGE", "Work as L3 Producer"),
+          tStep(1, "PLANNER_RESPONSE", undefined, {
+            tool_calls: [
+              { name: "run_command", args: { CommandLine: '"blender -b scene.blend"' } },
+            ],
+          }),
+          tStep(2, "GENERIC", "rendering...", { status: "RUNNING" }),
+        ]);
+
+        const agy = yield* openRunningCommand(
+          {},
+          { profileDirectory: profile.dir, detachedChild: true },
+        );
+        const turn = yield* agy.thread.startTurn("Render scene");
+        yield* agy.awaitPromptSettled();
+        yield* TestClock.adjust("1 second");
+
+        const childThreads = [
+          ...new Set(agy.harness.eventsOf("app_thread.created").map((e) => e.appThread.id)),
+        ];
+        assert.lengthOf(childThreads, 3);
+
+        yield* turn.interrupt({ requestRuntimeRestart: true });
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+
+        for (const childThreadId of childThreads) {
+          const lastSub = agy.harness
+            .eventsOf("subagent.updated")
+            .findLast((e) => e.subagent.childThreadId === childThreadId)?.subagent;
+          assert.equal(lastSub?.status, "interrupted");
+          const lastRootNode = agy.harness
+            .eventsOf("node.updated")
+            .findLast(
+              (e) => e.node.threadId === childThreadId && e.node.kind === "root_turn",
+            )?.node;
+          assert.equal(lastRootNode?.status, "interrupted");
+        }
+        const l3ThreadId = agy.harness
+          .eventsOf("app_thread.created")
+          .find((e) => e.appThread.title === "L3 Producer")?.appThread.id;
+        const l3Cmd = agy.harness
+          .turnItems()
+          .findLast((i) => i.threadId === l3ThreadId && i.type === "command_execution");
+        assert.equal(l3Cmd?.status, "interrupted");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "recursively rehydrates multi-level subagent lineage, statuses, and transcripts from disk on session/resume",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-ag-nested-resume-");
+        const l1Id = "27c93034-0d11-412b-8901-2dbbbf098c53";
+        const l2Id = "219be879-07b1-49e5-ac06-82541c411750";
+        const l3Id = "06f48d24-39bd-45b2-a3f4-b518b5b4866d";
+        const seedLevel = (parentId: string, childId: string, callId: string, role: string) =>
+          Effect.all([
+            profile.writeJson(parentId, "subagents", `${childId}.json`, {
+              conversationId: childId,
+              subagentDescriptor: { typeName: "self", role },
+              state: "SUBAGENT_STATE_ALIVE",
+            }),
+            profile.writeJson(childId, "messages", "launch.json", {
+              id: "launch",
+              sender: parentId,
+              recipient: childId,
+              timestamp: "2026-12-28T07:00:00Z",
+              content: `Resume task for ${role}`,
+              sourceMetadata: {
+                tool: {
+                  conversationId: parentId,
+                  toolCall: {
+                    id: callId,
+                    name: "invoke_subagent",
+                    argumentsJson: JSON.stringify({
+                      Role: role,
+                      Prompt: `Resume task for ${role}`,
+                    }),
+                  },
+                },
+              },
+            }),
+          ]);
+
+        // L1 and L2 are still running; L3 already finished and reported before the restart.
+        // Also seed a roster-only swarm worker with an active helper to verify S1 on cold resume.
+        const swarmWorkerId = "33333333-0d11-412b-8901-2dbbbf098c54";
+        const swarmHelperId = "44444444-07b1-49e5-ac06-82541c411751";
+        yield* seedLevel(SESSION_ID, l1Id, "call_l1_resumed", "Lead Screenwriter A");
+        yield* seedLevel(l1Id, l2Id, "call_l2_resumed", "Film Director");
+        yield* seedLevel(l2Id, l3Id, "call_l3_resumed", "3D Previs Producer");
+        yield* seedLevel(swarmWorkerId, swarmHelperId, "call_helper_resumed", "Swarm Helper");
+        yield* profile.writeJson(l2Id, "messages", "l3-done.json", {
+          id: "l3-done",
+          sender: l3Id,
+          recipient: l2Id,
+          timestamp: "2026-12-28T07:01:00Z",
+          content: "Previs assets ready.",
+        });
+        yield* profile.writeJson(swarmWorkerId, "messages", "helper-done.json", {
+          id: "helper-done",
+          sender: swarmHelperId,
+          recipient: swarmWorkerId,
+          timestamp: "2026-12-28T07:01:00Z",
+          content: "Helper report ready.",
+        });
+        yield* profile.writeJson(SESSION_ID, "swarm", "members.json", {
+          title: "Swarm",
+          members: {
+            scout: {
+              conversation_id: swarmWorkerId,
+              role: "worker",
+              desired_state: "RUNNING",
+              phase: "RUNNING",
+              wake_mode: "mentions",
+            },
+          },
+        });
+        yield* profile.writeTranscript(l1Id, [
+          tStep(0, "SYSTEM_MESSAGE", "Resume task for Lead Screenwriter A"),
+          tStep(1, "PLANNER_RESPONSE", "Waiting for Film Director."),
+        ]);
+        yield* profile.writeTranscript(l2Id, [
+          tStep(0, "SYSTEM_MESSAGE", "Resume task for Film Director"),
+          tStep(1, "PLANNER_RESPONSE", "Reviewing previs assets."),
+        ]);
+        yield* profile.writeTranscript(l3Id, [
+          tStep(0, "SYSTEM_MESSAGE", "Resume task for 3D Previs Producer"),
+          tStep(1, "PLANNER_RESPONSE", "Previs assets ready."),
+        ]);
+        yield* profile.writeTranscript(swarmHelperId, [
+          tStep(0, "SYSTEM_MESSAGE", "Resume task for Swarm Helper"),
+          tStep(1, "PLANNER_RESPONSE", "Helper report ready."),
+        ]);
+
+        const agy = yield* openAgyHarness({
+          profileDirectory: profile.dir,
+          initialNativeThreadId: SESSION_ID,
+          runtime: {
+            onPrompt: (_payload, _opts, ctrl) =>
+              Effect.gen(function* () {
+                yield* ctrl.emitSessionUpdate(u.msg("Resumed pipeline status."));
+                yield* ctrl.emitSessionUpdate(AGY_USAGE);
+                return END_TURN;
+              }),
+          },
+        });
+        const turn = yield* agy.thread.startTurn("Status update after restart");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message" && e.turnItem.status === "completed",
+        );
+
+        const createdEvents = agy.harness.eventsOf("app_thread.created");
+        // S7: every resumed child (running, parked, and settled) uses createOnly to preserve titles.
+        assert.isTrue(createdEvents.every((e) => e.createOnly === true));
+        const created = createdEvents.map((e) => e.appThread);
+        const l1Thread = created.find((t) => t.title === "Lead Screenwriter A");
+        const l2Thread = created.find((t) => t.title === "Film Director");
+        const l3Thread = created.find((t) => t.title === "3D Previs Producer");
+        const workerThread = created.find((t) => t.title === "@scout");
+        const helperThread = created.find((t) => t.title === "Swarm Helper");
+        assert.isDefined(l1Thread);
+        assert.isDefined(l2Thread);
+        assert.isDefined(l3Thread);
+        assert.isDefined(workerThread);
+        assert.isDefined(helperThread);
+        assert.equal(l1Thread!.lineage.parentThreadId, agy.threadId);
+        assert.equal(l2Thread!.lineage.parentThreadId, l1Thread!.id);
+        assert.equal(l3Thread!.lineage.parentThreadId, l2Thread!.id);
+        assert.equal(workerThread!.lineage.parentThreadId, agy.threadId);
+        assert.equal(helperThread!.lineage.parentThreadId, workerThread!.id);
+
+        const latestSubagentFor = (childThreadId: ThreadId) =>
+          agy.harness
+            .eventsOf("subagent.updated")
+            .findLast((e) => e.subagent.childThreadId === childThreadId)?.subagent;
+        assert.equal(latestSubagentFor(l1Thread!.id)?.status, "running");
+        assert.equal(latestSubagentFor(l2Thread!.id)?.status, "running");
+        assert.equal(latestSubagentFor(l3Thread!.id)?.status, "idle");
+        assert.equal(latestSubagentFor(l3Thread!.id)?.result, "Previs assets ready.");
+        assert.equal(latestSubagentFor(helperThread!.id)?.result, "Helper report ready.");
+
+        // S5: an interrupted child (killed L3) that wakes and finishes between polls updates both
+        // its subagent status and its root_turn execution node from interrupted -> idle.
+        yield* profile.writeJson(l2Id, "subagents", `${l3Id}.json`, {
+          conversationId: l3Id,
+          subagentDescriptor: { typeName: "self", role: "3D Previs Producer" },
+          state: "SUBAGENT_STATE_KILLED",
+        });
+        yield* TestClock.adjust("5 seconds");
+        // Finish L2 and L1 -> turn settles cleanly.
+        yield* profile.writeJson(l1Id, "messages", "l2-done.json", {
+          id: "l2-done",
+          sender: l2Id,
+          recipient: l1Id,
+          timestamp: "2026-12-28T07:02:00Z",
+          content: "Director done.",
+        });
+        yield* profile.writeJson(SESSION_ID, "messages", "l1-done.json", {
+          id: "l1-done",
+          sender: l1Id,
+          recipient: SESSION_ID,
+          timestamp: "2026-12-28T07:02:05Z",
+          content: "Screenwriter done.",
+        });
+        yield* TestClock.adjust("5 seconds");
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.equal(latestSubagentFor(l2Thread!.id)?.status, "idle");
+        assert.equal(latestSubagentFor(l1Thread!.id)?.status, "idle");
+
+        // Now simulate L3 revived as ALIVE, woken, replied, and reported before Turn 2's reconcile.
+        yield* profile.writeJson(l2Id, "subagents", `${l3Id}.json`, {
+          conversationId: l3Id,
+          subagentDescriptor: { typeName: "self", role: "3D Previs Producer" },
+          state: "SUBAGENT_STATE_ALIVE",
+        });
+        yield* profile.writeJson(l3Id, "messages", "revive-l3.json", {
+          id: "revive-l3",
+          sender: SESSION_ID,
+          recipient: l3Id,
+          timestamp: "2026-12-28T07:03:00Z",
+          priority: "MESSAGE_PRIORITY_HIGH",
+          content: "Re-render lighting.",
+        });
+        yield* profile.writeTranscript(l3Id, [
+          tStep(0, "SYSTEM_MESSAGE", "Resume task for 3D Previs Producer"),
+          tStep(1, "PLANNER_RESPONSE", "Previs assets ready."),
+          tStep(2, "PLANNER_RESPONSE", "Lighting re-rendered."),
+        ]);
+        yield* profile.writeJson(l2Id, "messages", "l3-revived-done.json", {
+          id: "l3-revived-done",
+          sender: l3Id,
+          recipient: l2Id,
+          timestamp: "2026-12-28T07:03:05Z",
+          content: "Lighting re-rendered.",
+        });
+        const turn2 = yield* agy.thread.startTurn("Check revived L3");
+        assert.equal((yield* turn2.awaitTerminal()).status, "completed");
+        assert.equal(latestSubagentFor(l3Thread!.id)?.status, "idle");
+        assert.equal(latestSubagentFor(l3Thread!.id)?.result, "Lighting re-rendered.");
+        assert.equal(
+          agy.harness
+            .eventsOf("node.updated")
+            .findLast((e) => e.node.threadId === l3Thread!.id && e.node.kind === "root_turn")?.node
+            .status,
+          "idle",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect.each([
     { ending: "Stop", cancels: 1, status: "interrupted" },
     { ending: "a new message", cancels: 0, status: "interrupted" },

@@ -79,6 +79,8 @@ import { userFacingDatabaseErrorMessage } from "./UserFacingErrors.ts";
 
 export interface ProviderEventRoutingState {
   readonly ownedThreadIds: ReadonlySet<ThreadId>;
+  readonly ownedThreadParents: ReadonlyMap<ThreadId, ThreadId>;
+  readonly providerThreadOwners: ReadonlyMap<ProviderThreadId, ThreadId>;
   // After root settlement, new children belong to the live run unless their coordinator still holds this run open.
   readonly rootTurnEnded: boolean;
   readonly workflowMemberParents: ReadonlyMap<ThreadId, ThreadId>;
@@ -409,6 +411,8 @@ export function makeProviderEventRoutingState(input: {
 }): ProviderEventRoutingState {
   return {
     ownedThreadIds: new Set([input.identity.threadId, ...(input.relatedThreadIds ?? [])]),
+    ownedThreadParents: new Map(),
+    providerThreadOwners: new Map([[input.identity.providerThreadId, input.identity.threadId]]),
     rootTurnEnded: false,
     workflowMemberParents: new Map(),
     ownedProviderThreadIds: new Set([
@@ -450,8 +454,15 @@ export function makeProviderSnapshotFilter(
         break;
       }
       case "subagent.updated":
-        if (event.subagent.runId === identity.runId && event.subagent.childThreadId !== null)
+        if (
+          event.subagent.childThreadId !== null &&
+          (event.subagent.runId === identity.runId ||
+            (event.subagent.runId === null &&
+              event.subagent.origin === "provider_native" &&
+              threads.has(event.subagent.threadId)))
+        ) {
           threads.add(event.subagent.childThreadId);
+        }
         break;
       case "provider_turn.updated":
         if (event.providerTurn.runAttemptId === identity.attemptId)
@@ -486,10 +497,58 @@ export function routeProviderEvent(
   // thread reported. Only an active root turn adopts those rows, never a lingering run.
   const adoptsEarlierPlan = (threadId: ThreadId): boolean =>
     threadId === input.threadId && !state.rootTurnEnded;
-  const addProviderThread = (providerThreadId: ProviderThreadId): ProviderEventRoutingState => ({
-    ...state,
-    ownedProviderThreadIds: new Set([...state.ownedProviderThreadIds, providerThreadId]),
-  });
+  const adoptsRehydratedRootSubagent = (threadId: ThreadId, runId: string | null): boolean =>
+    threadId === input.threadId && runId === null && !state.rootTurnEnded;
+  const adoptChildThread = (
+    current: ProviderEventRoutingState,
+    childThreadId: ThreadId,
+    parentThreadId: ThreadId,
+  ): ProviderEventRoutingState => {
+    if (
+      current.ownedThreadIds.has(childThreadId) &&
+      current.ownedThreadParents.get(childThreadId) === parentThreadId
+    ) {
+      return current;
+    }
+    const ownedThreadIds = new Set(current.ownedThreadIds);
+    ownedThreadIds.add(childThreadId);
+    const ownedThreadParents = new Map(current.ownedThreadParents);
+    ownedThreadParents.set(childThreadId, parentThreadId);
+    return { ...current, ownedThreadIds, ownedThreadParents };
+  };
+  const evictSubtree = (
+    rootChildThreadId: ThreadId,
+    ownedThreadIds: Set<ThreadId>,
+    ownedThreadParents: Map<ThreadId, ThreadId>,
+  ): ReadonlySet<ThreadId> => {
+    const evicted = new Set<ThreadId>();
+    const queue: Array<ThreadId> = [rootChildThreadId];
+    for (let cursor = 0; cursor < queue.length; cursor += 1) {
+      const current = queue[cursor]!;
+      if (evicted.has(current)) continue;
+      evicted.add(current);
+      ownedThreadIds.delete(current);
+      ownedThreadParents.delete(current);
+      for (const [child, parent] of ownedThreadParents) {
+        if (parent === current) queue.push(child);
+      }
+    }
+    return evicted;
+  };
+  const addProviderThread = (
+    providerThreadId: ProviderThreadId,
+    ownerThreadId?: ThreadId | null,
+  ): ProviderEventRoutingState => {
+    const providerThreadOwners =
+      ownerThreadId == null || state.providerThreadOwners.get(providerThreadId) === ownerThreadId
+        ? state.providerThreadOwners
+        : new Map(state.providerThreadOwners).set(providerThreadId, ownerThreadId);
+    return {
+      ...state,
+      ownedProviderThreadIds: new Set([...state.ownedProviderThreadIds, providerThreadId]),
+      providerThreadOwners,
+    };
+  };
   const addProviderTurn = (
     providerTurnId: ProviderTurnId,
     providerThreadId: ProviderThreadId,
@@ -520,10 +579,7 @@ export function routeProviderEvent(
       }
       return [
         true,
-        {
-          ...state,
-          ownedThreadIds: new Set([...state.ownedThreadIds, event.appThread.id]),
-        },
+        adoptChildThread(state, event.appThread.id, event.appThread.lineage.parentThreadId),
       ];
     }
     case "thread_model_selection.updated":
@@ -532,7 +588,9 @@ export function routeProviderEvent(
       const belongs =
         state.ownedProviderThreadIds.has(event.providerThread.id) ||
         (event.providerThread.appThreadId !== null && ownsThread(event.providerThread.appThreadId));
-      return belongs ? [true, addProviderThread(event.providerThread.id)] : [false, state];
+      return belongs
+        ? [true, addProviderThread(event.providerThread.id, event.providerThread.appThreadId)]
+        : [false, state];
     }
     case "provider_turn.updated": {
       const isRoot = event.providerTurn.runAttemptId === input.attemptId;
@@ -553,12 +611,14 @@ export function routeProviderEvent(
       const belongs =
         ownsRun(event.node.runId) ||
         ownsChildThread(event.node.threadId) ||
+        (event.node.kind === "subagent" &&
+          adoptsRehydratedRootSubagent(event.node.threadId, event.node.runId)) ||
         ((event.node.kind === "todo_list" || event.node.kind === "plan") &&
           adoptsEarlierPlan(event.node.threadId));
       if (!belongs || event.node.providerThreadId === null) {
         return [belongs, state];
       }
-      return [true, addProviderThread(event.node.providerThreadId)];
+      return [true, addProviderThread(event.node.providerThreadId, event.node.threadId)];
     }
     case "subagent.updated": {
       const moved = event.subagent;
@@ -571,30 +631,66 @@ export function routeProviderEvent(
         ownsChildThread(moved.childThreadId)
       ) {
         const ownedThreadIds = new Set(state.ownedThreadIds);
-        ownedThreadIds.delete(moved.childThreadId);
+        const ownedThreadParents = new Map(state.ownedThreadParents);
+        const evictedThreads = evictSubtree(
+          moved.childThreadId,
+          ownedThreadIds,
+          ownedThreadParents,
+        );
         const ownedProviderThreadIds = new Set(state.ownedProviderThreadIds);
-        if (moved.providerThreadId !== null) ownedProviderThreadIds.delete(moved.providerThreadId);
+        const providerThreadOwners = new Map(state.providerThreadOwners);
+        const evictedProviderThreads = new Set<ProviderThreadId>();
+        if (moved.providerThreadId !== null) {
+          evictedProviderThreads.add(moved.providerThreadId);
+        }
+        for (const [providerThreadId, ownerThreadId] of providerThreadOwners) {
+          if (evictedThreads.has(ownerThreadId)) {
+            evictedProviderThreads.add(providerThreadId);
+          }
+        }
+        for (const providerThreadId of evictedProviderThreads) {
+          ownedProviderThreadIds.delete(providerThreadId);
+          providerThreadOwners.delete(providerThreadId);
+        }
         const ownedProviderTurns = new Map(state.ownedProviderTurns);
         for (const [turnId, threadId] of ownedProviderTurns) {
-          if (threadId === moved.providerThreadId) ownedProviderTurns.delete(turnId);
+          if (evictedProviderThreads.has(threadId)) ownedProviderTurns.delete(turnId);
         }
-        return [false, { ...state, ownedThreadIds, ownedProviderThreadIds, ownedProviderTurns }];
+        return [
+          false,
+          {
+            ...state,
+            ownedThreadIds,
+            ownedThreadParents,
+            providerThreadOwners,
+            ownedProviderThreadIds,
+            ownedProviderTurns,
+          },
+        ];
       }
-      const belongs = ownsRun(event.subagent.runId) || ownsChildThread(event.subagent.threadId);
       const coordinator = event.subagent;
-      // Resumes reattribute child threads to the live run, which may not have observed their creation.
-      const adopted =
-        ownsRun(coordinator.runId) &&
-        !state.rootTurnEnded &&
-        isOrchestrationV2WorkActive(coordinator.status) &&
+      const rehydratedRoot =
+        coordinator.origin === "provider_native" &&
+        adoptsRehydratedRootSubagent(coordinator.threadId, coordinator.runId);
+      const ownsRunlessNested =
+        coordinator.origin === "provider_native" &&
+        coordinator.runId === null &&
+        ownsChildThread(coordinator.threadId);
+      const belongs =
+        ownsRun(coordinator.runId) || ownsChildThread(coordinator.threadId) || rehydratedRoot;
+      // Resumes reattribute root children and rehydrate/wake runless descendants under this run.
+      const shouldAdoptChild =
         coordinator.origin === "provider_native" &&
         coordinator.childThreadId !== null &&
-        !ownsThread(coordinator.childThreadId)
-          ? {
-              ...state,
-              ownedThreadIds: new Set([...state.ownedThreadIds, coordinator.childThreadId]),
-            }
-          : state;
+        ((ownsRun(coordinator.runId) &&
+          !state.rootTurnEnded &&
+          isOrchestrationV2WorkActive(coordinator.status)) ||
+          rehydratedRoot ||
+          (ownsRunlessNested &&
+            (!state.rootTurnEnded || isOrchestrationV2WorkActive(coordinator.status))));
+      const adopted = shouldAdoptChild
+        ? adoptChildThread(state, coordinator.childThreadId, coordinator.threadId)
+        : state;
       if (
         !ownsRun(coordinator.runId) ||
         coordinator.workflow === undefined ||
@@ -618,6 +714,9 @@ export function routeProviderEvent(
       if (
         ownsRun(event.turnItem.runId) ||
         ownsChildThread(event.turnItem.threadId) ||
+        (event.turnItem.type === "subagent" &&
+          event.turnItem.origin === "provider_native" &&
+          adoptsRehydratedRootSubagent(event.turnItem.threadId, event.turnItem.runId)) ||
         ((event.turnItem.type === "todo_list" || event.turnItem.type === "proposed_plan") &&
           adoptsEarlierPlan(event.turnItem.threadId))
       ) {
@@ -756,6 +855,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly relatedThreadIds?: ReadonlyArray<ThreadId>;
   readonly relatedProviderThreadIds?: ReadonlyArray<ProviderThreadId>;
   readonly readLatestProviderTurnOrdinal?: ProviderAdapter.ProviderAdapterTurnInput["readLatestProviderTurnOrdinal"];
+  readonly resolvePersistedSubagentTaskId?: ProviderAdapter.ProviderAdapterTurnInput["resolvePersistedSubagentTaskId"];
   readonly shouldStartProviderTurn?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly shouldFinalizeRun?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly hasUnpairedRunInterruptRequest?: () => Effect.Effect<boolean, never>;
@@ -2014,22 +2114,32 @@ export const layer: Layer.Layer<
             !routing.ownedThreadIds.has(event.subagent.childThreadId)
           ) {
             const moved = event.subagent;
+            const evictedThreads = new Set(
+              [...previous.ownedThreadIds].filter((id) => !routing.ownedThreadIds.has(id)),
+            );
             const detached = yield* Ref.modify(openRunOwnedSubagents, (current) => {
               const subagentIds = new Set([moved.id]);
               for (const subagent of current.subagents.values()) {
-                if (subagent.threadId === moved.childThreadId) subagentIds.add(subagent.id);
+                if (
+                  evictedThreads.has(subagent.threadId) ||
+                  (subagent.childThreadId !== null && evictedThreads.has(subagent.childThreadId))
+                ) {
+                  subagentIds.add(subagent.id);
+                }
               }
               const childTurnItems = new Map(
                 [...current.childTurnItems].filter(
-                  ([, item]) => item.threadId !== moved.childThreadId,
+                  ([, item]) => !evictedThreads.has(item.threadId),
                 ),
               );
               const turnItems = new Map(current.turnItems);
-              turnItems.delete(moved.id);
+              for (const subagentId of subagentIds) turnItems.delete(subagentId);
               const detachedItems = new Set(
                 [...current.childTurnItems.values(), ...current.turnItems.values()]
                   .filter(
-                    (item) => item.threadId === moved.childThreadId || item.nodeId === moved.id,
+                    (item) =>
+                      evictedThreads.has(item.threadId) ||
+                      (item.nodeId !== null && subagentIds.has(item.nodeId)),
                   )
                   .map((item) => item.id),
               );
@@ -2041,11 +2151,11 @@ export const layer: Layer.Layer<
                   childTurnItems,
                   nodes: new Map(
                     [...current.nodes].filter(
-                      ([id, node]) => id !== moved.id && node.threadId !== moved.childThreadId,
+                      ([id, node]) => !subagentIds.has(id) && !evictedThreads.has(node.threadId),
                     ),
                   ),
                   linkedChildThreadIds: new Set(
-                    [...current.linkedChildThreadIds].filter((id) => id !== moved.childThreadId),
+                    [...current.linkedChildThreadIds].filter((id) => !evictedThreads.has(id)),
                   ),
                 },
               ];
@@ -2056,7 +2166,7 @@ export const layer: Layer.Layer<
                 new Map(
                   [...current].filter(
                     ([id, threadId]) =>
-                      !detached.subagentIds.has(id) && threadId !== moved.childThreadId,
+                      !detached.subagentIds.has(id) && !evictedThreads.has(threadId),
                   ),
                 ),
             );
@@ -2830,6 +2940,9 @@ export const layer: Layer.Layer<
           ...(input.readLatestProviderTurnOrdinal === undefined
             ? {}
             : { readLatestProviderTurnOrdinal: input.readLatestProviderTurnOrdinal }),
+          ...(input.resolvePersistedSubagentTaskId === undefined
+            ? {}
+            : { resolvePersistedSubagentTaskId: input.resolvePersistedSubagentTaskId }),
         };
         const compact =
           input.message.attachments.length === 0 &&
