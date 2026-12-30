@@ -1313,7 +1313,9 @@ export function buildThreadListItems(input: {
   sortSectionsReusingLast ??= createMemoizedSectionThreadSorters<EnvironmentThreadShell>();
   const partition = partitionThreadList({
     threads: input.threads.filter(
-      (thread) => !(thread.launchedByMaster === true && thread.createdBy !== "user"),
+      (thread) =>
+        thread.settledOverride === "settled" ||
+        !(thread.launchedByMaster === true && thread.createdBy !== "user"),
     ),
     now,
     environmentId: input.environmentId,

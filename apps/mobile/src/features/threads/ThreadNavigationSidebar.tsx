@@ -350,8 +350,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const regularLaunchingThreads = showMasterSlot
     ? launchingThreads.filter(
         (thread) =>
-          !isMasterThreadShell(thread, master.masterProjectKeys) &&
-          !isMasterDerivedChildShell(thread, master.masterProjectKeys),
+          thread.settledOverride === "settled" ||
+          (!isMasterThreadShell(thread, master.masterProjectKeys) &&
+            !isMasterDerivedChildShell(thread, master.masterProjectKeys)),
       )
     : launchingThreads;
   const listedThreadGroups = readListedThreadGroups(regularLaunchingThreads);

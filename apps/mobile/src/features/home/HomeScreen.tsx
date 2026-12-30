@@ -420,8 +420,9 @@ export function HomeScreen(props: HomeScreenProps) {
   const regularThreads = showMasterSlot
     ? props.threads.filter(
         (thread) =>
-          !isMasterThreadShell(thread, master.masterProjectKeys) &&
-          !isMasterDerivedChildShell(thread, master.masterProjectKeys),
+          thread.settledOverride === "settled" ||
+          (!isMasterThreadShell(thread, master.masterProjectKeys) &&
+            !isMasterDerivedChildShell(thread, master.masterProjectKeys)),
       )
     : props.threads;
   const projectScopes = useMemo(
